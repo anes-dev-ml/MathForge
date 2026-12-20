@@ -27,7 +27,9 @@ from mathforge.application.calculator import (
 )
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculus_fields import CalculusFields
+from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.math_renderer import render_math
+from mathforge.ui.matrix_fields import MatrixFields
 
 
 class MainWindow(QMainWindow):
@@ -58,7 +60,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
         self.statusBar().addPermanentWidget(QLabel("Offline"))
         self._focus_shortcut = QShortcut(QKeySequence("Ctrl+L"), self)
-        self._focus_shortcut.activated.connect(self.expression_input.setFocus)
+        self._focus_shortcut.activated.connect(self._focus_input)
         self._calculate_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._calculate_shortcut.activated.connect(self._calculate)
         self._cancel_shortcut = QShortcut(QKeySequence("Escape"), self)
@@ -80,7 +82,15 @@ class MainWindow(QMainWindow):
         self.calculator_nav = QPushButton("Calculator")
         self.algebra_nav = QPushButton("Algebra")
         self.calculus_nav = QPushButton("Calculus")
-        for button in (self.calculator_nav, self.algebra_nav, self.calculus_nav):
+        self.equations_nav = QPushButton("Equations")
+        self.matrices_nav = QPushButton("Linear algebra")
+        for button in (
+            self.calculator_nav,
+            self.algebra_nav,
+            self.calculus_nav,
+            self.equations_nav,
+            self.matrices_nav,
+        ):
             button.setObjectName("navigationButton")
             button.setCheckable(True)
             layout.addWidget(button)
@@ -88,6 +98,8 @@ class MainWindow(QMainWindow):
         self.calculator_nav.clicked.connect(lambda: self._select_workspace("calculator"))
         self.algebra_nav.clicked.connect(lambda: self._select_workspace("algebra"))
         self.calculus_nav.clicked.connect(lambda: self._select_workspace("calculus"))
+        self.equations_nav.clicked.connect(lambda: self._select_workspace("equations"))
+        self.matrices_nav.clicked.connect(lambda: self._select_workspace("linear algebra"))
         layout.addStretch()
         return sidebar
 
@@ -109,6 +121,9 @@ class MainWindow(QMainWindow):
         self.calculus_fields = CalculusFields()
         self.calculus_fields.hide()
         layout.addWidget(self.calculus_fields)
+        self.equation_fields = EquationFields()
+        self.equation_fields.hide()
+        layout.addWidget(self.equation_fields)
 
         card = QFrame()
         card.setObjectName("card")
@@ -116,7 +131,7 @@ class MainWindow(QMainWindow):
         card_layout.setContentsMargins(20, 14, 20, 14)
         card_layout.setSpacing(10)
 
-        label = QLabel("&Expression")
+        label = self.expression_label = QLabel("&Expression")
         label.setObjectName("fieldLabel")
         self.expression_input = QLineEdit()
         self.expression_input.setObjectName("expressionInput")
@@ -143,6 +158,9 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self._clear_expression)
         input_row.addWidget(self.clear_button)
         card_layout.addLayout(input_row)
+        self.matrix_fields = MatrixFields()
+        self.matrix_fields.hide()
+        card_layout.addWidget(self.matrix_fields)
 
         self.calculate_button = QPushButton("Calculate")
         self.calculate_button.setObjectName("primaryButton")
@@ -211,6 +229,8 @@ class MainWindow(QMainWindow):
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
         self.calculus_fields.changed.connect(self._operation_changed)
+        self.equation_fields.changed.connect(self._operation_changed)
+        self.matrix_fields.changed.connect(self._operation_changed)
 
         layout.addStretch()
         return workspace
@@ -220,7 +240,11 @@ class MainWindow(QMainWindow):
         self.calculator_nav.setChecked(workspace == "calculator")
         self.algebra_nav.setChecked(workspace == "algebra")
         self.calculus_nav.setChecked(workspace == "calculus")
+        self.equations_nav.setChecked(workspace == "equations")
+        self.matrices_nav.setChecked(workspace == "linear algebra")
         self.page_title.setText(workspace.capitalize())
+        self.equation_fields.setVisible(workspace == "equations")
+        self.matrix_fields.setVisible(workspace == "linear algebra")
         self.operation_choice.setVisible(workspace != "calculator")
         self.calculus_fields.setVisible(workspace == "calculus")
         self.calculus_help.setVisible(workspace == "calculus")
@@ -239,6 +263,24 @@ class MainWindow(QMainWindow):
                     ("Definite integral", CalculationOperation.DEFINITE_INTEGRAL),
                     ("Limit", CalculationOperation.LIMIT),
                 )
+            elif workspace == "equations":
+                operations = (
+                    ("Solve polynomial equation", CalculationOperation.SOLVE),
+                    ("Solve linear system", CalculationOperation.LINEAR_SYSTEM),
+                )
+            elif workspace == "linear algebra":
+                operations = (
+                    ("A + B", CalculationOperation.MATRIX_ADD),
+                    ("A − B", CalculationOperation.MATRIX_SUBTRACT),
+                    ("A × B", CalculationOperation.MATRIX_MULTIPLY),
+                    ("Transpose", CalculationOperation.TRANSPOSE),
+                    ("Determinant", CalculationOperation.DETERMINANT),
+                    ("Inverse", CalculationOperation.INVERSE),
+                    ("Rank", CalculationOperation.RANK),
+                    ("Reduced row echelon form", CalculationOperation.RREF),
+                    ("Eigenvalues", CalculationOperation.EIGENVALUES),
+                    ("Eigenvectors", CalculationOperation.EIGENVECTORS),
+                )
             else:
                 operations = ()
             for label, operation in operations:
@@ -248,25 +290,69 @@ class MainWindow(QMainWindow):
                 "calculator": "e.g. 1/3 + 1/6",
                 "algebra": "e.g. (x + 2)^2",
                 "calculus": "e.g. x*exp(x^2)",
+                "equations": "e.g. x^2 - 4 = 0",
+                "linear algebra": "",
             }[workspace]
         )
-        height = 112 if workspace != "calculator" else 72
+        height = (
+            216 if workspace == "linear algebra" else (112 if workspace != "calculator" else 72)
+        )
         self.result_output.setFixedHeight(height)
         self.result_stack.setFixedHeight(height)
+        self.result_output.setPlaceholderText(
+            "Enter matrix entries and calculate."
+            if workspace == "linear algebra"
+            else "Enter an equation to solve."
+            if workspace == "equations"
+            else "Enter an expression to calculate."
+        )
         self._operation_changed()
-        self.expression_input.setFocus()
+        self._focus_input()
 
     def _operation_changed(self) -> None:
         if self._workspace == "calculus" and self.operation_choice.currentData():
             self.calculus_fields.configure(
                 CalculationOperation(self.operation_choice.currentData())
             )
+        operation = self.operation_choice.currentData()
+        if self._workspace == "equations" and operation:
+            self.equation_fields.configure(CalculationOperation(operation))
+        if self._workspace == "linear algebra" and operation:
+            self.matrix_fields.configure(CalculationOperation(operation))
+        expression_visible = self._workspace != "linear algebra" and not self._is_system()
+        self.expression_label.setVisible(expression_visible)
+        self.expression_input.setVisible(expression_visible)
+        self.clear_button.setVisible(expression_visible)
+        self.expression_label.setText(
+            "&Equation" if self._workspace == "equations" else "&Expression"
+        )
         self._update_draft_state(self.expression_input.text())
+
+    def _is_system(self) -> bool:
+        return (
+            self._workspace == "equations"
+            and self.operation_choice.currentData() == CalculationOperation.LINEAR_SYSTEM.value
+        )
+
+    def _focus_input(self) -> None:
+        if self._workspace == "linear algebra":
+            self.matrix_fields.a.table.setFocus()
+        elif self._is_system():
+            self.equation_fields.equations.setFocus()
+        else:
+            self.expression_input.setFocus()
+
+    def _has_input(self) -> bool:
+        if self._workspace == "linear algebra":
+            return True
+        if self._is_system():
+            return bool(self.equation_fields.equations.toPlainText().strip())
+        return bool(self.expression_input.text().strip())
 
     def _update_draft_state(self, text: str) -> None:
         self._result = None
         self.clear_button.setEnabled(bool(text))
-        self.calculate_button.setEnabled(bool(text.strip()))
+        self.calculate_button.setEnabled(not self._worker.busy and self._has_input())
         # Edited input invalidates the previous output; never imply it still matches.
         self.result_output.clear()
         self.formula_label.clear()
@@ -286,15 +372,20 @@ class MainWindow(QMainWindow):
 
     def _calculate(self) -> None:
         expression = self.expression_input.text()
-        if not expression.strip() or self._worker.busy:
+        if not self._has_input() or self._worker.busy:
             return
         if self._workspace != "calculator":
             operation = CalculationOperation(self.operation_choice.currentData())
-            request = (
-                self.calculus_fields.request(expression, operation)
-                if self._workspace == "calculus"
-                else CalculationRequest(expression, operation)
-            )
+            if self._workspace == "calculus":
+                request = self.calculus_fields.request(expression, operation)
+            elif self._workspace == "equations":
+                request = self.equation_fields.request(expression, operation)
+            elif self._workspace == "linear algebra":
+                # Commit the active cell editor before taking the request snapshot.
+                self.calculate_button.setFocus()
+                request = self.matrix_fields.request(operation)
+            else:
+                request = CalculationRequest(expression, operation)
             self._update_draft_state(expression)
             self._set_busy(True)
             self._worker.start(request)
@@ -307,12 +398,16 @@ class MainWindow(QMainWindow):
             self.algebra_nav,
             self.calculus_nav,
             self.calculus_fields,
+            self.equations_nav,
+            self.matrices_nav,
+            self.equation_fields,
+            self.matrix_fields,
             self.operation_choice,
             self.expression_input,
         ):
             widget.setEnabled(not busy)
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))
-        self.calculate_button.setEnabled(not busy and bool(self.expression_input.text().strip()))
+        self.calculate_button.setEnabled(not busy and self._has_input())
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         if busy:
@@ -373,7 +468,7 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(result.status.value.capitalize())
 
-        if self._workspace == "calculus":
+        if self._workspace in ("calculus", "equations", "linear algebra"):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
 
     def _copy_result(self) -> None:

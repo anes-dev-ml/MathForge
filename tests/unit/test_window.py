@@ -215,3 +215,52 @@ def test_calculus_limit_direction_and_status(window):
     _wait_until(lambda: window.calculate_button.isEnabled())
     assert window.result_title.text() == "Calculation error"
     assert not window.copy_button.isEnabled()
+
+
+def test_equations_workspace_and_domain(window):
+    window.equations_nav.click()
+    window.expression_input.setText("x^2+1=0")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "EmptySet"
+    window.equation_fields.domain.setCurrentText("Complex numbers")
+    assert not window.copy_button.isEnabled()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "{-I, I}"
+    window.operation_choice.setCurrentText("Solve linear system")
+    assert not window.expression_input.isVisible()
+    assert not window.calculate_button.isEnabled()
+    window.equation_fields.variables.setText("x,y")
+    window.equation_fields.equations.setPlainText("x+y=5\n2*x-y=1")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "{(2, 3)}"
+
+
+def test_matrix_workspace_edit_resize_calculate(window):
+    window.matrices_nav.click()
+    assert not window.expression_input.isVisible()
+    assert window.matrix_fields.b.isVisible()
+    editor = window.matrix_fields.a
+    for row, values in enumerate((("1", "2"), ("3", "4"))):
+        for col, value in enumerate(values):
+            editor.table.item(row, col).setText(value)
+    editor.columns.setValue(3)
+    assert editor.table.item(0, 0).text() == "1"
+    assert editor.table.item(0, 2).text() == "0"
+    editor.columns.setValue(2)
+    window.operation_choice.setCurrentText("Determinant")
+    assert not window.matrix_fields.b.isVisible()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "-2"
+    editor.table.item(0, 0).setText("2")
+    assert not window.copy_button.isEnabled()
+    window.operation_choice.setCurrentText("Inverse")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert "Matrix" in window._result.text
+    window.calculator_nav.click()
+    assert window.expression_input.isVisible()
+    assert not window.matrix_fields.isVisible()

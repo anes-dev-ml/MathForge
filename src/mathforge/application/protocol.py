@@ -13,8 +13,9 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -89,7 +90,16 @@ def _check_text(value: object, limit: int, field: str) -> None:
 def _request(data: dict) -> CalculationRequest:
     if set(data) != {field.name for field in fields(CalculationRequest)}:
         raise ProtocolError("Unexpected or missing request fields.")
-    for name in ("expression", "variable", "lower", "upper", "point", "direction"):
+    for name in (
+        "expression",
+        "variable",
+        "lower",
+        "upper",
+        "point",
+        "direction",
+        "variables",
+        "domain",
+    ):
         _check_text(data[name], MAX_REQUEST_FIELD, name)
     if type(data["order"]) is not int or not 1 <= data["order"] <= 10:
         raise ProtocolError("Order must be an integer from 1 to 10.")
@@ -97,7 +107,22 @@ def _request(data: dict) -> CalculationRequest:
         op = CalculationOperation(data["operation"])
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown operation.") from error
-    return CalculationRequest(**{**data, "operation": op})
+    matrices = {}
+    for name in ("matrix_a", "matrix_b"):
+        matrix = data[name]
+        if not isinstance(matrix, tuple | list):
+            raise ProtocolError("Matrix must be an array of rows.")
+        if len(matrix) > MAX_MATRIX_SIZE:
+            raise ProtocolLimit("Too many matrix rows.")
+        for row in matrix:
+            if not isinstance(row, tuple | list):
+                raise ProtocolError("Matrix row must be an array.")
+            if len(row) > MAX_MATRIX_SIZE:
+                raise ProtocolLimit("Too many matrix columns.")
+            for cell in row:
+                _check_text(cell, MAX_CELL_LENGTH, name)
+        matrices[name] = tuple(tuple(row) for row in matrix)
+    return CalculationRequest(**{**data, **matrices, "operation": op})
 
 
 def _result(data: dict) -> CalculationResult:
