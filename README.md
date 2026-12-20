@@ -325,10 +325,20 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 Direct dependencies are pinned for this initial Python 3.12 baseline. A full
 transitive lock, offline installer and native Windows visual validation are
-future steps. Windows CI runs lint, formatting and desktop smoke tests.
+future steps. Windows CI runs lint, formatting and desktop smoke tests when requested.
 
 ## Development workflow
 
 Create one feature branch per vertical slice. Open each PR against `main`
 and leave it unmerged for review. Do not introduce empty future layers or
 scientific dependencies before they are needed.
+
+
+### GitHub Actions budget
+
+Routine pull requests and merges do not automatically start a Windows runner.
+Run the local checks above for every slice. For platform-sensitive changes or
+milestones, open GitHub **Actions → Windows CI → Run workflow**, and choose the
+feature branch. Use **Windows release → Run workflow** for frozen executable and
+installer checks. A manual build produces artifacts but never publishes a
+release. Pushing a matching version tag still triggers the release workflow.

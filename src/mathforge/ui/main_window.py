@@ -1,5 +1,7 @@
 """Calculator workspace and presentation of application results."""
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -26,6 +29,7 @@ from mathforge.application.calculator import (
     CalculationStatus,
     calculate,
 )
+from mathforge.engine.parsing import MAX_LITERAL_DIGITS
 from mathforge.storage.local_store import (
     Entry,
     LocalStore,
@@ -39,8 +43,17 @@ from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
-from mathforge.ui.math_renderer import render_math
+from mathforge.ui.math_renderer import decimal_preview, render_math
 from mathforge.ui.matrix_fields import MatrixFields
+from mathforge.ui.navigation import WorkspaceNavigation
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceDraft:
+    expression: str = ""
+    operation: str | None = None
+    result: CalculationResult | None = None
+    cursor: int = 0
 
 
 class MainWindow(QMainWindow):
@@ -53,7 +66,8 @@ class MainWindow(QMainWindow):
         self._pending_request: CalculationRequest | None = None
         self._pending_colors: tuple[str, ...] = ()
         self._storage_warning = storage_warning
-        self._workspace = "calculator"
+        self._workspace = ""
+        self._drafts: dict[str, WorkspaceDraft] = {}
         self._result: CalculationResult | None = None
         self._worker = CalculationWorker(self)
         self._worker.finished.connect(self._show_result)
@@ -68,7 +82,26 @@ class MainWindow(QMainWindow):
         root_layout = QHBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        root_layout.addWidget(self._build_sidebar())
+        self.navigation = WorkspaceNavigation(self)
+        self.navigation.requested.connect(self._select_workspace)
+        root_layout.addWidget(self.navigation.sidebar)
+        # Stable named navigation controls are also used by smoke tests.
+        for name, workspace in (
+            ("calculator", "calculator"),
+            ("algebra", "algebra"),
+            ("calculus", "calculus"),
+            ("equations", "equations"),
+            ("matrices", "linear algebra"),
+            ("graph", "graphing"),
+            ("advanced", "advanced"),
+            ("library", "library"),
+        ):
+            setattr(self, f"{name}_nav", self.navigation.buttons[workspace])
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        content_layout.addWidget(self.navigation.tabs)
         self.workspace_scroll = QScrollArea()
         self.workspace_scroll.setObjectName("workspaceScroll")
         self.workspace_scroll.setWidgetResizable(True)
@@ -92,7 +125,8 @@ class MainWindow(QMainWindow):
         self.library_scroll.setWidgetResizable(True)
         self.library_scroll.setWidget(self.library_workspace)
         self.pages.addWidget(self.library_scroll)
-        root_layout.addWidget(self.pages, 1)
+        content_layout.addWidget(self.pages, 1)
+        root_layout.addWidget(content, 1)
         self.setCentralWidget(root)
 
         self.statusBar().showMessage("Ready")
@@ -107,58 +141,24 @@ class MainWindow(QMainWindow):
         self._calculate_shortcut.activated.connect(self._calculate)
         self._cancel_shortcut = QShortcut(QKeySequence("Escape"), self)
         self._cancel_shortcut.activated.connect(self._cancel_calculation)
+        self._tab_shortcuts = []
+        for sequence, offset in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(lambda step=offset: self.navigation.cycle(step))
+            self._tab_shortcuts.append(shortcut)
         self._select_workspace(self._preferences.startup_workspace)
+        self.navigation.resize_for_window(self.width())
 
-    def _build_sidebar(self) -> QFrame:
-        sidebar = QFrame()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(18, 24, 18, 24)
-        layout.setSpacing(5)
-
-        brand = QLabel("MathForge")
-        brand.setObjectName("brand")
-        layout.addWidget(brand)
-
-        self.calculator_nav = QPushButton("Calculator")
-        self.algebra_nav = QPushButton("Algebra")
-        self.calculus_nav = QPushButton("Calculus")
-        self.equations_nav = QPushButton("Equations")
-        self.matrices_nav = QPushButton("Linear algebra")
-        self.graph_nav = QPushButton("Graphing")
-        self.library_nav = QPushButton("Library")
-        self.advanced_nav = QPushButton("Advanced")
-        for button in (
-            self.calculator_nav,
-            self.algebra_nav,
-            self.calculus_nav,
-            self.equations_nav,
-            self.matrices_nav,
-            self.graph_nav,
-            self.advanced_nav,
-            self.library_nav,
-        ):
-            button.setObjectName("navigationButton")
-            button.setCheckable(True)
-            layout.addWidget(button)
-        self.calculator_nav.setChecked(True)
-        self.calculator_nav.clicked.connect(lambda: self._select_workspace("calculator"))
-        self.algebra_nav.clicked.connect(lambda: self._select_workspace("algebra"))
-        self.calculus_nav.clicked.connect(lambda: self._select_workspace("calculus"))
-        self.equations_nav.clicked.connect(lambda: self._select_workspace("equations"))
-        self.matrices_nav.clicked.connect(lambda: self._select_workspace("linear algebra"))
-        self.graph_nav.clicked.connect(lambda: self._select_workspace("graphing"))
-        self.library_nav.clicked.connect(lambda: self._select_workspace("library"))
-        self.advanced_nav.clicked.connect(lambda: self._select_workspace("advanced"))
-        layout.addStretch()
-        return sidebar
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "navigation"):
+            self.navigation.resize_for_window(event.size().width())
 
     def _build_workspace(self) -> QWidget:
         workspace = QWidget()
         workspace.setObjectName("workspace")
         layout = QVBoxLayout(workspace)
-        layout.setContentsMargins(36, 20, 36, 20)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
         self.page_title = QLabel("Calculator")
@@ -182,7 +182,7 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(20, 14, 20, 14)
+        card_layout.setContentsMargins(16, 16, 16, 16)
         card_layout.setSpacing(10)
 
         label = self.expression_label = QLabel("&Expression")
@@ -218,6 +218,7 @@ class MainWindow(QMainWindow):
 
         self.calculate_button = QPushButton("Calculate")
         self.calculate_button.setObjectName("primaryButton")
+        self.calculate_button.setToolTip("Calculate (Ctrl+Enter)")
         self.calculate_button.setEnabled(False)
         self.calculate_button.clicked.connect(self._calculate)
         self.expression_input.returnPressed.connect(self._calculate)
@@ -237,7 +238,7 @@ class MainWindow(QMainWindow):
         result_card = QFrame()
         result_card.setObjectName("card")
         result_layout = QVBoxLayout(result_card)
-        result_layout.setContentsMargins(20, 14, 20, 14)
+        result_layout.setContentsMargins(16, 16, 16, 16)
         result_layout.setSpacing(10)
 
         result_header = QHBoxLayout()
@@ -253,6 +254,11 @@ class MainWindow(QMainWindow):
         self.latex_button.clicked.connect(self._copy_latex)
         self.latex_button.setEnabled(False)
         result_header.addWidget(self.latex_button)
+        self.reuse_button = QPushButton("Use result")
+        self.reuse_button.setToolTip("Use the exact value as the next expression")
+        self.reuse_button.setEnabled(False)
+        self.reuse_button.clicked.connect(self._reuse_result)
+        result_header.addWidget(self.reuse_button)
         result_layout.addLayout(result_header)
 
         # A read-only text view keeps even large exact fractions selectable and scrollable.
@@ -277,10 +283,18 @@ class MainWindow(QMainWindow):
         self.math_view.setWidget(self.formula_label)
         self.result_stack.addWidget(self.math_view)
         result_layout.addWidget(self.result_stack)
+        self.decimal_label = QLabel()
+        self.decimal_label.setObjectName("decimalPreview")
+        self.decimal_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.decimal_label.setWordWrap(True)
+        self.decimal_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.decimal_label.hide()
+        result_layout.addWidget(self.decimal_label)
         self.result_note = QLabel()
         self.result_note.setObjectName("muted")
         self.result_note.setTextFormat(Qt.TextFormat.PlainText)
         self.result_note.setWordWrap(True)
+        self.result_note.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.result_note.hide()
         result_layout.addWidget(self.result_note)
         layout.addWidget(result_card)
@@ -295,15 +309,21 @@ class MainWindow(QMainWindow):
         return workspace
 
     def _select_workspace(self, workspace: str) -> None:
+        if self._worker.busy:
+            return
+        if workspace == self._workspace:
+            self.navigation.focus_workspace(workspace)
+            self._focus_input()
+            return
+        if self._workspace and self._workspace not in ("graphing", "library"):
+            self._drafts[self._workspace] = WorkspaceDraft(
+                self.expression_input.text(),
+                self.operation_choice.currentData(),
+                self._result,
+                self.expression_input.cursorPosition(),
+            )
         self._workspace = workspace
-        self.calculator_nav.setChecked(workspace == "calculator")
-        self.algebra_nav.setChecked(workspace == "algebra")
-        self.calculus_nav.setChecked(workspace == "calculus")
-        self.equations_nav.setChecked(workspace == "equations")
-        self.matrices_nav.setChecked(workspace == "linear algebra")
-        self.graph_nav.setChecked(workspace == "graphing")
-        self.library_nav.setChecked(workspace == "library")
-        self.advanced_nav.setChecked(workspace == "advanced")
+        self.navigation.focus_workspace(workspace)
         if workspace == "library":
             self.pages.setCurrentWidget(self.library_scroll)
             self.library_workspace.refresh()
@@ -317,6 +337,7 @@ class MainWindow(QMainWindow):
             return
         self.pages.setCurrentWidget(self.workspace_scroll)
         self.page_title.setText(workspace.capitalize())
+        self.reuse_button.setVisible(workspace == "calculator")
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
         self.operation_choice.setVisible(workspace != "calculator")
@@ -385,7 +406,17 @@ class MainWindow(QMainWindow):
             if workspace == "equations"
             else "Enter an expression to calculate."
         )
+        draft = self._drafts.get(workspace, WorkspaceDraft())
+        with QSignalBlocker(self.operation_choice), QSignalBlocker(self.expression_input):
+            if draft.operation is not None:
+                index = self.operation_choice.findData(draft.operation)
+                if index >= 0:
+                    self.operation_choice.setCurrentIndex(index)
+            self.expression_input.setText(draft.expression)
+            self.expression_input.setCursorPosition(draft.cursor)
         self._operation_changed()
+        if draft.result is not None:
+            self._render_math_result(draft.result)
         self._focus_input()
 
     def _operation_changed(self) -> None:
@@ -450,6 +481,9 @@ class MainWindow(QMainWindow):
         self.result_note.hide()
         self.copy_button.setEnabled(False)
         self.latex_button.setEnabled(False)
+        self.reuse_button.setEnabled(False)
+        self.decimal_label.clear()
+        self.decimal_label.hide()
         self.result_output.setFont(self._plain_font)
         self.result_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.statusBar().showMessage("Ready")
@@ -568,17 +602,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(str(error))
 
     def _set_navigation_busy(self, busy: bool) -> None:
-        for widget in (
-            self.calculator_nav,
-            self.algebra_nav,
-            self.calculus_nav,
-            self.equations_nav,
-            self.matrices_nav,
-            self.graph_nav,
-            self.advanced_nav,
-            self.library_nav,
-        ):
-            widget.setEnabled(not busy)
+        self.navigation.set_busy(busy)
 
     def _start_graph(self, request: CalculationRequest) -> None:
         self._pending_request = request
@@ -623,6 +647,11 @@ class MainWindow(QMainWindow):
             self._record_result(result)
             return
         self._set_busy(False)
+        self._render_math_result(result)
+        self._record_result(result)
+
+    def _render_math_result(self, result: CalculationResult) -> None:
+        """Render cached or fresh output without recording it a second time."""
         self._result = result
         is_exact = result.status is CalculationStatus.EXACT
         has_math = result.status in (
@@ -652,6 +681,19 @@ class MainWindow(QMainWindow):
                 self.result_stack.setCurrentWidget(self.math_view)
         self.latex_button.setEnabled(has_math and bool(result.latex))
         self.copy_button.setEnabled(has_math)
+        calculator_exact = self._workspace == "calculator" and is_exact
+        reusable = calculator_exact and all(
+            len(part.lstrip("-")) <= MAX_LITERAL_DIGITS for part in result.text.split("/")
+        )
+        self.reuse_button.setEnabled(reusable)
+        self.reuse_button.setToolTip(
+            "Use the exact value as the next expression"
+            if reusable or not calculator_exact
+            else "Result exceeds the calculator's input digit budget"
+        )
+        decimal = decimal_preview(result.text) if calculator_exact else ""
+        self.decimal_label.setText(decimal)
+        self.decimal_label.setVisible(bool(decimal))
         if is_exact:
             self.result_title.setText("Exact result")
             self.statusBar().showMessage("Calculated exactly")
@@ -674,7 +716,11 @@ class MainWindow(QMainWindow):
 
         if self._workspace in ("calculus", "equations", "linear algebra", "advanced"):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
-        self._record_result(result)
+
+    def _reuse_result(self) -> None:
+        if self.reuse_button.isEnabled() and self._result is not None:
+            self.expression_input.setText(self._result.text)
+            self.expression_input.setFocus()
 
     def _copy_result(self) -> None:
         if self.copy_button.isEnabled() and self._result is not None:

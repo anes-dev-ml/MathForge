@@ -1,10 +1,8 @@
 name: Windows CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Run on demand for platform-specific or milestone validation.
+  workflow_dispatch:
 
 permissions:
   contents: read
