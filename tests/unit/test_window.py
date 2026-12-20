@@ -6,14 +6,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from mathforge.ui.main_window import MainWindow
-from mathforge.ui.theme import COLORS, apply_theme
-
-
-@pytest.fixture(scope="session")
-def app():
-    application = QApplication.instance() or QApplication([])
-    apply_theme(application)
-    yield application
+from mathforge.ui.theme import COLORS
 
 
 @pytest.fixture

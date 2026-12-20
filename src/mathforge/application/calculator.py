@@ -13,6 +13,11 @@ from mathforge.engine.parsing import CalculationLimit, InvalidExpression, Undefi
 
 logger = logging.getLogger(__name__)
 
+MAX_RESULT_TEXT = 8192
+MAX_FORMATTED = 8192
+MAX_LATEX = 16384
+MAX_NOTE = 1024
+
 
 class CalculationStatus(StrEnum):
     EXACT = "exact"
@@ -83,11 +88,17 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             status = CalculationStatus(outcome.state)
             note = outcome.note
         text = str(exact)
-        if len(text) > 8192:
+        if len(text) > MAX_RESULT_TEXT:
             raise CalculationLimit("Result exceeds the display size limit.")
-        # Skip oversized presentation strings; exact plain text is always available.
-        formatted = pretty(exact, use_unicode=True, wrap_line=False) if len(text) <= 512 else ""
-        tex = latex(exact)
+        # Formatting is optional; a printer failure must not erase correct mathematics.
+        formatted = (
+            _format_optional(
+                lambda: pretty(exact, use_unicode=True, wrap_line=False), MAX_FORMATTED
+            )
+            if len(text) <= 512
+            else ""
+        )
+        tex = _format_optional(lambda: latex(exact), MAX_LATEX)
         return CalculationResult(status, text, formatted, tex, note)
     except InvalidExpression as error:
         return CalculationResult(CalculationStatus.INVALID, str(error))
@@ -95,6 +106,19 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         return CalculationResult(CalculationStatus.UNDEFINED, str(error))
     except CalculationLimit as error:
         return CalculationResult(CalculationStatus.LIMIT, str(error))
+    except MemoryError:
+        return CalculationResult(CalculationStatus.LIMIT, "Calculation exhausted memory.")
     except Exception:
         logger.exception("Unexpected calculation failure")
         return CalculationResult(CalculationStatus.FAILED, "Unexpected calculation error.")
+
+
+def _format_optional(printer, budget: int) -> str:
+    try:
+        output = printer()
+        return output if len(output) <= budget else ""
+    except MemoryError:
+        raise
+    except Exception:
+        logger.warning("Optional result formatting failed.")
+        return ""

@@ -62,7 +62,7 @@ class MainWindow(QMainWindow):
         self._calculate_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._calculate_shortcut.activated.connect(self._calculate)
         self._cancel_shortcut = QShortcut(QKeySequence("Escape"), self)
-        self._cancel_shortcut.activated.connect(self._worker.cancel)
+        self._cancel_shortcut.activated.connect(self._cancel_calculation)
         self.expression_input.setFocus()
 
     def _build_sidebar(self) -> QFrame:
@@ -152,7 +152,7 @@ class MainWindow(QMainWindow):
         action_row = QHBoxLayout()
         action_row.addWidget(self.calculate_button, 1)
         self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.clicked.connect(self._worker.cancel)
+        self.cancel_button.clicked.connect(self._cancel_calculation)
         self.cancel_button.hide()
         action_row.addWidget(self.cancel_button)
         card_layout.addLayout(action_row)
@@ -203,6 +203,7 @@ class MainWindow(QMainWindow):
         result_layout.addWidget(self.result_stack)
         self.result_note = QLabel()
         self.result_note.setObjectName("muted")
+        self.result_note.setTextFormat(Qt.TextFormat.PlainText)
         self.result_note.setWordWrap(True)
         self.result_note.hide()
         result_layout.addWidget(self.result_note)
@@ -313,8 +314,15 @@ class MainWindow(QMainWindow):
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))
         self.calculate_button.setEnabled(not busy and bool(self.expression_input.text().strip()))
         self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(busy)
         if busy:
             self.statusBar().showMessage("Computing…")
+
+    def _cancel_calculation(self) -> None:
+        if self._worker.busy:
+            self.cancel_button.setEnabled(False)
+            self.statusBar().showMessage("Stopping…")
+            self._worker.cancel()
 
     def _show_result(self, result: CalculationResult) -> None:
         self._set_busy(False)

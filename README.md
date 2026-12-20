@@ -2,7 +2,7 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Real single-variable calculus (0.0.4).
+**Development status:** Hardened local computation (0.0.5).
 The desktop workstation supports rational arithmetic, symbolic polynomial
 operations, calculus and offline typeset mathematical results.
 
@@ -97,6 +97,41 @@ Open **Calculus** and select the operation with its relevant parameters.
 - Calculus uses the same local eight-second worker deadline as algebra.
   Cancel (or Escape) terminates a pending calculation. Editing any request
   field clears outdated output. No cloud, server or external TeX.
+
+## Computation safety and recovery
+
+- Every symbolic calculation uses a fresh local process with one request and
+  one response. It cannot interfere with the next calculation's output.
+- The versioned JSON protocol validates the exact request/result fields,
+  enums, types, encoding and size. It rejects malformed messages, duplicate
+  keys, unsupported versions and unknown fields. No pickle or raw code.
+- Transport budgets: 16 KiB request, 128 KiB response, 32 KiB stderr.
+  The parent drains output incrementally and stops the child if it exceeds a
+  budget. Error output is discarded rather than displayed or retained.
+- The eight-second deadline includes process startup. Cancel and timeout
+  preserve the first stop cause; new work is accepted only after the previous
+  child finishes. Closing the desktop terminates pending work and suppresses
+  UI updates during shutdown.
+- psutil checks worker resident memory (and Windows private bytes where
+  available) at startup and every 100 ms. A 384 MiB threshold stops oversized
+  workers. If memory cannot be monitored due to permissions, the job fails
+  safely. This is best-effort sampling, **not** an operating-system hard memory
+  quota or sandbox; brief spikes between samples and OS-level termination
+  races remain possible. No promise of containing every possible resource
+  exhaustion event.
+- Exact arithmetic remains synchronous with its existing strict input,
+  intermediate-size and exponent bounds. Optional printers cannot erase a
+  correct result; long/unsupported math notation falls back to text. MathText
+  checks dimensions before rasterization.
+- `python -m mathforge --worker` dispatches the worker before loading Qt. Source workers use Python isolated
+  mode to avoid accidental current-directory and PYTHONPATH imports.
+  Frozen-executable argument routing is prepared, but the actual Windows
+  installer, windowed executable stdio and worker packaging must be verified
+  during release engineering.
+- Regression tests exercise failed launches, crashes/nonzero exits, malformed
+  responses, output floods, memory checks, cancellation, deadlines, shutdown,
+  repeated jobs, UI responsiveness, and arithmetic compared with Python's
+  independent Fraction implementation.
 
 ## Run quality checks on Windows
 

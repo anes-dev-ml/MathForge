@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mathforge"
-version = "0.0.4"
+version = "0.0.5"
 description = "An offline mathematical workstation for Windows."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -13,6 +13,7 @@ dependencies = [
     "sympy==1.14.0",
     "matplotlib==3.10.3",
     "pyparsing==3.2.3", # compatible MathText parser baseline
+    "psutil==7.0.0",
 ]
 
 [project.optional-dependencies]
