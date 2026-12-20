@@ -95,6 +95,24 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Exact minimum missing.",
         )
         checks.append("symbolic graph analysis worker")
+        graph.canvas.reset()
+        graph.inputs[0].setText("x^2+y^2>=25")
+        graph.add_row("y>2x+1")
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        circle, half_plane = graph._result.graph_series
+        _require(
+            circle.relation == ">=" and len(circle.regions[0]) == 2,
+            "Implicit exterior region or its hole missing.",
+        )
+        _require(
+            half_plane.relation == ">" and half_plane.regions, "Strict inequality region missing."
+        )
+        _require(
+            graph.canvas._artists[graph.rows[1].key][0].get_linestyle() == "--",
+            "Strict inequality boundary must be dashed.",
+        )
+        checks.append("implicit relation and inequality worker")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

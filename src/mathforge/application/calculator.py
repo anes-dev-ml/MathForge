@@ -95,6 +95,8 @@ class CalculationRequest:
     graph_functions: tuple[str, ...] = ()
     graph_lower: float = -10.0
     graph_upper: float = 10.0
+    graph_y_lower: float = -10.0
+    graph_y_upper: float = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +129,16 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 graph_landmarks=points,
             )
         if request.operation is CalculationOperation.GRAPH:
-            series = sample_graph(request.graph_functions, request.graph_lower, request.graph_upper)
+            series = sample_graph(
+                request.graph_functions,
+                request.graph_lower,
+                request.graph_upper,
+                request.graph_y_lower,
+                request.graph_y_upper,
+            )
             note = "Numerical samples, not an exact or complete description of the function."
+            if any(curve.relation != "function" for curve in series):
+                note = "Approximate relation grid; small features or isolated points may be missed."
             if any(curve.error for curve in series):
                 note += " Some functions could not be plotted."
             if any(curve.underresolved for curve in series):

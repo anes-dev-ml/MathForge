@@ -14,6 +14,7 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graph_analysis import KINDS, MAX_EXACT_LABEL, MAX_LANDMARKS, GraphLandmark
+from mathforge.engine.graph_relations import MAX_RELATION_POINTS, RELATIONS
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_GRAPH_POINTS,
@@ -21,10 +22,11 @@ from mathforge.engine.graphing import (
     MAX_Y,
     GraphSeries,
     validate_viewport,
+    validate_y_viewport,
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -140,6 +142,7 @@ def _request(data: dict) -> CalculationRequest:
         _check_text(function, MAX_REQUEST_FIELD, "Graph function")
     try:
         validate_viewport(data["graph_lower"], data["graph_upper"])
+        validate_y_viewport(data["graph_y_lower"], data["graph_y_upper"])
     except ValueError as error:
         raise ProtocolError(str(error)) from error
     return CalculationRequest(
@@ -219,6 +222,8 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
             "note",
             "underresolved",
             "error",
+            "relation",
+            "regions",
         }:
             raise ProtocolError("Invalid graph series.")
         _check_text(series["expression"], MAX_REQUEST_FIELD, "Graph expression")
@@ -226,6 +231,14 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         _check_text(series["error"], MAX_NOTE, "Graph error")
         if type(series["underresolved"]) is not bool:
             raise ProtocolError("Graph resolution flag must be boolean.")
+        relation = series["relation"]
+        if relation not in ("function", *RELATIONS):
+            raise ProtocolError("Invalid graph relation kind.")
+        regions = series["regions"]
+        if not isinstance(regions, tuple | list) or (regions and relation in ("function", "=")):
+            raise ProtocolError("Invalid graph regions.")
+        if series["error"] and regions:
+            raise ProtocolError("Failed graph rows cannot carry regions.")
         segments = series["segments"]
         if not isinstance(segments, tuple | list):
             raise ProtocolError("Graph segments must be an array.")
@@ -239,7 +252,7 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
             if not isinstance(segment, tuple | list) or not segment:
                 raise ProtocolError("Graph segment must be a nonempty array.")
             count += len(segment)
-            if count > MAX_GRAPH_POINTS:
+            if count > (MAX_GRAPH_POINTS if relation == "function" else MAX_RELATION_POINTS):
                 raise ProtocolLimit("Too many graph points.")
             points = []
             for point in segment:
@@ -248,12 +261,35 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
                 for value, limit in zip(point, (MAX_X, MAX_Y), strict=True):
                     if type(value) not in (float, int) or not -limit <= value <= limit:
                         raise ProtocolError("Graph coordinate is invalid or out of bounds.")
-                if points and point[0] <= points[-1][0]:
+                if relation == "function" and points and point[0] <= points[-1][0]:
                     raise ProtocolError("Graph segment x coordinates must increase.")
                 points.append(tuple(point))
-            if checked and points[0][0] <= checked[-1][-1][0]:
+            if relation == "function" and checked and points[0][0] <= checked[-1][-1][0]:
                 raise ProtocolError("Graph segments must be ordered and nonoverlapping.")
             checked.append(tuple(points))
+        polygons = []
+        for polygon in regions:
+            if not isinstance(polygon, tuple | list) or not polygon:
+                raise ProtocolError("Invalid region polygon.")
+            rings = []
+            for ring in polygon:
+                if not isinstance(ring, tuple | list) or len(ring) < 4:
+                    raise ProtocolError("Invalid region ring.")
+                count += len(ring)
+                if count > MAX_RELATION_POINTS:
+                    raise ProtocolLimit("Too many relation vertices.")
+                points = []
+                for point in ring:
+                    if not isinstance(point, tuple | list) or len(point) != 2:
+                        raise ProtocolError("Invalid region point.")
+                    for value, limit in zip(point, (MAX_X, MAX_Y), strict=True):
+                        if type(value) not in (float, int) or not -limit <= value <= limit:
+                            raise ProtocolError("Invalid region coordinate.")
+                    points.append(tuple(point))
+                if points[0] != points[-1]:
+                    raise ProtocolError("Region ring must be closed.")
+                rings.append(tuple(points))
+            polygons.append(tuple(rings))
         result.append(
             GraphSeries(
                 series["expression"],
@@ -261,6 +297,8 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
                 series["note"],
                 series["underresolved"],
                 series["error"],
+                relation,
+                tuple(polygons),
             )
         )
     return tuple(result)

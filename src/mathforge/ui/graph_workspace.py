@@ -28,8 +28,8 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.engine.graph_relations import is_relation, normalize_graph_side, split_relation
 from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, validate_viewport
-from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.ui.graph_canvas import GraphCanvas
 from mathforge.ui.theme import COLORS
@@ -81,7 +81,7 @@ class GraphRow(QFrame):
         layout.addLayout(header)
         self.expression = QLineEdit(text)
         self.expression.setObjectName("graphFunctionInput")
-        self.expression.setPlaceholderText("e.g. 2x, sin(x)")
+        self.expression.setPlaceholderText("e.g. x^2, x^2+y^2=25")
         self.expression.setMaxLength(512)
         layout.addWidget(self.expression)
         self.note = QLabel()
@@ -138,6 +138,7 @@ class GraphWorkspace(QWidget):
         self._keys = count()
         self.rows = []
         self._last_x = (-10.0, 10.0)
+        self._last_y = (-10.0, 10.0)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)
@@ -179,7 +180,7 @@ class GraphWorkspace(QWidget):
         left.setContentsMargins(0, 0, 4, 0)
         left.setSpacing(6)
         actions = QHBoxLayout()
-        self.add_button = QPushButton("+ Function")
+        self.add_button = QPushButton("+ Expression")
         self.add_button.setObjectName("primaryButton")
         self.add_button.clicked.connect(lambda: self.add_row())
         self.save_button = QPushButton("Save")
@@ -356,7 +357,7 @@ class GraphWorkspace(QWidget):
     def _buttons(self):
         self.add_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         for index, row in enumerate(self.rows, 1):
-            row.expression.setAccessibleName(f"Function {index}")
+            row.expression.setAccessibleName(f"Expression {index}")
         has_input = any(
             row.visible_curve.isChecked() and row.expression.text().strip() for row in self.rows
         )
@@ -377,7 +378,16 @@ class GraphWorkspace(QWidget):
 
     def _expression(self, text):
         try:
-            normalized = inspect_math_input(text, variables=frozenset("xabc")).normalized
+            relation = split_relation(text)
+
+            def normalize(part):
+                return normalize_graph_side(part, parameters=True)
+
+            normalized = (
+                normalize(text)
+                if relation is None
+                else (normalize(relation[0]) + relation[1] + normalize(relation[2]))
+            )
         except (CalculationLimit, InvalidExpression):
             return text  # Worker supplies authoritative errors for invalid rows.
         substituted = re.sub(
@@ -392,6 +402,7 @@ class GraphWorkspace(QWidget):
             if row.visible_curve.isChecked() and row.expression.text().strip()
         ]
         xl = self.canvas.axes.get_xlim()
+        yl = self.canvas.axes.get_ylim()
         request = CalculationRequest(
             "",
             CalculationOperation.GRAPH,
@@ -400,6 +411,8 @@ class GraphWorkspace(QWidget):
             ),
             graph_lower=float(xl[0]),
             graph_upper=float(xl[1]),
+            graph_y_lower=float(yl[0]),
+            graph_y_upper=float(yl[1]),
         )
         return (
             tuple(row.key for row in active),
@@ -429,10 +442,13 @@ class GraphWorkspace(QWidget):
             if not self.rows:
                 self.add_row()
             self.canvas.set_view(
-                (request.graph_lower, request.graph_upper), (-10, 10), notify=False
+                (request.graph_lower, request.graph_upper),
+                (request.graph_y_lower, request.graph_y_upper),
+                notify=False,
             )
             self._sync_bounds()
             self._last_x = self.canvas.axes.get_xlim()
+            self._last_y = self.canvas.axes.get_ylim()
             self._result = self._request = None
             self.message.setText("Preset restored. Select Plot now to calculate.")
         finally:
@@ -512,9 +528,17 @@ class GraphWorkspace(QWidget):
 
     def _view_changed(self):
         self._sync_bounds()
-        new_x = self.axes.get_xlim()
-        if new_x != self._last_x:
-            self._last_x = new_x
+        new_x, new_y = self.axes.get_xlim(), self.axes.get_ylim()
+        relations = [
+            row
+            for row in self.rows
+            if row.visible_curve.isChecked() and is_relation(row.expression.text())
+        ]
+        changed = new_x != self._last_x or (relations and new_y != self._last_y)
+        self._last_x, self._last_y = new_x, new_y
+        if changed:
+            for row in relations:
+                self.canvas.remove_curve(row.key)
             self._changed()
 
     def _trace_toggled(self, checked):
@@ -536,7 +560,7 @@ class GraphWorkspace(QWidget):
         if index > 0:
             self.landmark_list.setToolTip(self.landmark_list.itemText(index))
             self.canvas.pin_landmark(index - 1, reveal=True)
-            self._sync_bounds()
+            self._view_changed()
 
     def analyze(self):
         if not self._active or self._busy or self._result is None:
@@ -640,7 +664,13 @@ class GraphWorkspace(QWidget):
             for key, curve in zip(job.keys, result.graph_series, strict=True):
                 row = self._row(key)
                 if row is not None:
-                    self.canvas.set_curve(key, curve.segments, row.color.currentData())
+                    self.canvas.set_curve(
+                        key,
+                        curve.segments,
+                        row.color.currentData(),
+                        relation=curve.relation,
+                        regions=curve.regions,
+                    )
                     row.set_note(curve.error or curve.note, error=bool(curve.error))
             self.message.setStyleSheet(
                 f"color: {COLORS['warning']};"
@@ -649,7 +679,11 @@ class GraphWorkspace(QWidget):
             )
             self.message.setText(
                 " ".join(
-                    filter(None, (result.note, *(s.error or s.note for s in result.graph_series)))
+                    dict.fromkeys(
+                        filter(
+                            None, (result.note, *(s.error or s.note for s in result.graph_series))
+                        )
+                    )
                 )
             )
         elif accepted:

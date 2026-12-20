@@ -98,7 +98,10 @@ def request_summary(request: CalculationRequest) -> str:
     operation = request.operation
     if operation is CalculationOperation.GRAPH:
         expressions = "; ".join(request.graph_functions)
-        return f"{expressions}  |  x: {request.graph_lower:g} to {request.graph_upper:g}"
+        return (
+            f"{expressions}  |  x: {request.graph_lower:g} to {request.graph_upper:g}"
+            f"; y: {request.graph_y_lower:g} to {request.graph_y_upper:g}"
+        )
     if workspace_for(operation) == "linear algebra":
         summary = f"A = {request.matrix_a}"
         return f"{summary}\nB = {request.matrix_b}" if request.matrix_b else summary

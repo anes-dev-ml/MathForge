@@ -1,11 +1,13 @@
 """Bounded real-valued graph samples on checked continuity components."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, sin, tan
 
 from mathforge.engine.functions import parse_function, real_continuous_domain
+from mathforge.engine.graph_relations import Polygon, explicit_expression, sample_relation
+from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
 MAX_GRAPH_FUNCTIONS = 10
@@ -31,6 +33,8 @@ class GraphSeries:
     note: str = ""
     underresolved: bool = False
     error: str = ""
+    relation: str = "function"
+    regions: tuple[Polygon, ...] = ()
 
 
 def validate_viewport(lower: float, upper: float) -> None:
@@ -41,10 +45,23 @@ def validate_viewport(lower: float, upper: float) -> None:
         raise InvalidExpression("Graph x bounds must be increasing and at least 0.001 apart.")
 
 
+def validate_y_viewport(lower: float, upper: float) -> None:
+    for value in (lower, upper):
+        if type(value) not in (int, float) or not -MAX_Y <= value <= MAX_Y:
+            raise InvalidExpression("Graph y bounds must be finite and within ±1e12.")
+    if upper <= lower or upper - lower < MIN_WIDTH - 1e-11:
+        raise InvalidExpression("Graph y bounds must be increasing and at least 0.001 apart.")
+
+
 def sample_graph(
-    expressions: tuple[str, ...], lower: float, upper: float
+    expressions: tuple[str, ...],
+    lower: float,
+    upper: float,
+    y_lower: float = -10.0,
+    y_upper: float = 10.0,
 ) -> tuple[GraphSeries, ...]:
     validate_viewport(lower, upper)
+    validate_y_viewport(y_lower, y_upper)
     if not expressions:
         raise InvalidExpression("Enter at least one function.")
     if len(expressions) > MAX_GRAPH_FUNCTIONS:
@@ -53,7 +70,22 @@ def sample_graph(
     first_error = None
     for index, expression in enumerate(expressions, 1):
         try:
-            series.append(_sample(expression, lower, upper))
+            explicit = explicit_expression(expression)
+            if explicit is None:
+                geometry = sample_relation(expression, lower, upper, y_lower, y_upper)
+                series.append(
+                    GraphSeries(
+                        expression,
+                        geometry.segments,
+                        geometry.note,
+                        relation=geometry.relation,
+                        regions=geometry.regions,
+                    )
+                )
+            else:
+                if explicit != expression:
+                    explicit = inspect_math_input(explicit, variables=frozenset("x")).normalized
+                series.append(replace(_sample(explicit, lower, upper), expression=expression))
         except (CalculationLimit, InvalidExpression, UndefinedExpression) as error:
             if first_error is None:
                 first_error = type(error)(f"Function {index}: {error}")

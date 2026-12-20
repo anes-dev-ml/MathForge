@@ -179,7 +179,15 @@ def test_bad_graph_requests(field, value):
 def test_bad_graph_result_segments(segments):
     data = asdict(CalculationResult(Status.APPROXIMATE, "Sampled graph"))
     data["graph_series"] = [
-        {"expression": "x", "note": "", "error": "", "segments": segments, "underresolved": False}
+        {
+            "expression": "x",
+            "note": "",
+            "error": "",
+            "segments": segments,
+            "underresolved": False,
+            "relation": "function",
+            "regions": [],
+        }
     ]
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
@@ -200,6 +208,8 @@ def test_invalid_graph_resolution_flag():
             "error": "",
             "segments": [[[0, 0]]],
             "underresolved": "false",
+            "relation": "function",
+            "regions": [],
         }
     ]
     with pytest.raises(ProtocolError):

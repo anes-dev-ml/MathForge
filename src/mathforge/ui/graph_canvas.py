@@ -5,6 +5,8 @@ import math
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from matplotlib.patches import PathPatch
+from matplotlib.path import Path
 from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 from PySide6.QtCore import Signal
 
@@ -38,6 +40,8 @@ class GraphCanvas(FigureCanvasQTAgg):
         ax.set_xlim(-10, 10)
         ax.set_ylim(-10, 10)
         self._artists = {}
+        self._region_artists = {}
+        self._relation_keys = set()
         self._drag = None
         self.trace_enabled = False
         self._trace_key = None
@@ -149,8 +153,22 @@ class GraphCanvas(FigureCanvasQTAgg):
         center = sum(yl) / 2
         self.set_view(xl, (center - half, center + half))
 
-    def set_curve(self, key, segments, color):
+    def set_curve(self, key, segments, color, *, relation="function", regions=()):
         self.clear_pin()
+        if relation == "function":
+            self._relation_keys.discard(key)
+        else:
+            self._relation_keys.add(key)
+        for patch in self._region_artists.pop(key, []):
+            patch.remove()
+        patches = []
+        for polygon in regions:
+            paths = [Path(ring, closed=True) for ring in polygon]
+            path = Path.make_compound_path(*paths)
+            patch = PathPatch(path, facecolor=color, edgecolor="none", alpha=0.18, zorder=1)
+            self.axes.add_patch(patch)
+            patches.append(patch)
+        self._region_artists[key] = patches
         lines = self._artists.setdefault(key, [])
         while len(lines) > len(segments):
             lines.pop().remove()
@@ -163,15 +181,21 @@ class GraphCanvas(FigureCanvasQTAgg):
             line.set_data(xs, ys)
             line.set_color(color)
             line.set_marker("o" if len(segment) == 1 else "")
+            line.set_linestyle("--" if relation in ("<", ">") else "-")
         self.draw_idle()
 
     def remove_curve(self, key):
+        self._relation_keys.discard(key)
+        for patch in self._region_artists.pop(key, []):
+            patch.remove()
         for line in self._artists.pop(key, []):
             line.remove()
         self.clear_pin()
         self.draw_idle()
 
     def recolor(self, key, color):
+        for patch in self._region_artists.get(key, []):
+            patch.set_facecolor(color)
         for line in self._artists.get(key, []):
             line.set_color(color)
         self.clear_pin()
@@ -220,7 +244,7 @@ class GraphCanvas(FigureCanvasQTAgg):
         self.annotation.set_visible(True)
         self.draw_idle()
 
-    def pin_nearest(self, px, py, radius=12, *, landmarks=True):
+    def pin_nearest(self, px, py, radius=12, *, landmarks=True, selected_key=None):
         """Project a click onto a returned polyline, never across separate segments."""
         target = np.array([px, py])
         if landmarks and self._landmarks:
@@ -232,6 +256,8 @@ class GraphCanvas(FigureCanvasQTAgg):
                 return None
         best = None
         for key, lines in self._artists.items():
+            if selected_key is not None and key != selected_key:
+                continue
             for line in lines:
                 xy = np.column_stack((line.get_xdata(), line.get_ydata()))
                 display = self.axes.transData.transform(xy)
@@ -257,13 +283,16 @@ class GraphCanvas(FigureCanvasQTAgg):
         if best:
             _, point, color, key = best
             x, y = map(float, point)
-            self._show_pin(x, y, color, f"≈ ({x:.6g}, {y:.6g})")
+            label = "Boundary ≈" if key in self._relation_keys else "≈"
+            self._show_pin(x, y, color, f"{label} ({x:.6g}, {y:.6g})")
             return key, x, y
         self.draw_idle()
         return None
 
     def trace_at(self, key, x):
         """Follow one sampled curve by x; never interpolate across missing segments."""
+        if key in self._relation_keys:
+            return None  # Implicit curves need two-dimensional tracking.
         for line in self._artists.get(key, ()):
             xs, ys = line.get_xdata(), line.get_ydata()
             if xs[0] <= x <= xs[-1]:
@@ -286,7 +315,12 @@ class GraphCanvas(FigureCanvasQTAgg):
     def _move(self, event):
         if self._trace_key is not None:
             if event.inaxes is self.axes and event.xdata is not None:
-                self.trace_at(self._trace_key, event.xdata)
+                if self._trace_key in self._relation_keys:
+                    self.pin_nearest(
+                        event.x, event.y, landmarks=False, selected_key=self._trace_key
+                    )
+                else:
+                    self.trace_at(self._trace_key, event.xdata)
             return
         if self._drag is None or event.x is None or event.y is None:
             return

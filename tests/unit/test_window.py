@@ -824,3 +824,33 @@ def test_graph_analysis_landmarks_and_trace(window):
     key = graph.rows[0].key
     assert graph.canvas.trace_at(key, 2)[1] == pytest.approx(0.5, abs=0.02)
     assert graph.canvas.trace_at(key, 0) is None
+
+
+def test_graph_relations_integrated_with_dynamic_rows(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x^2+y^2<=25")
+    graph.add_row("y>2x+1")
+    graph.add_row("y=sin(x)")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    circle, line, wave = graph._result.graph_series
+    assert circle.regions and line.regions and wave.relation == "function"
+    key = graph.rows[1].key
+    assert graph.canvas._artists[key][0].get_linestyle() == "--"
+    patch = graph.canvas._region_artists[key][0]
+    graph.colors[1].setCurrentText("Sky")
+    assert patch.get_facecolor()[2] > patch.get_facecolor()[0]
+    graph.canvas.set_view((-10, 10), (-3, 7))
+    assert graph._result is None
+    assert key not in graph.canvas._region_artists
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    assert graph._request.graph_y_lower == -3
+    assert graph._request.graph_y_upper == 7
+    graph.rows[1].visible_curve.setChecked(False)
+    assert key not in graph.canvas._region_artists
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760

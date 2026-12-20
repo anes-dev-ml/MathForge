@@ -109,12 +109,13 @@ def digest(path):
 
 def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
     expected = CalculationRequest("x^2", Op.DEFINITE_INTEGRAL, lower="0", upper="1")
-    assert (
-        protocol.decode_request(
-            V1_PAYLOAD.replace(b'"version":3', f'"version":{protocol.PROTOCOL_VERSION}'.encode(), 1)
-        )
-        == expected
-    )
+    # Worker v8 has explicit y bounds, while the frozen V1 fixture cannot change.
+    envelope = json.loads(V1_PAYLOAD)
+    envelope["version"] = protocol.PROTOCOL_VERSION
+    with pytest.raises(protocol.ProtocolError):
+        protocol.decode_request(json.dumps(envelope).encode())
+    envelope["request"].update(graph_y_lower=-10.0, graph_y_upper=10.0)
+    assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
     with pytest.raises(protocol.ProtocolError):
         protocol.decode_request(V1_PAYLOAD)
@@ -268,17 +269,15 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
 )
 def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
-    raw = protocol.encode_request(request)
-    raw = raw.replace(f'"version":{protocol.PROTOCOL_VERSION}'.encode(), b'"version":3', 1)
-    assert decode_saved_request(raw, legacy=True) == request
-    assert (
-        protocol.decode_request(
-            encode_saved_request(request, legacy=True).replace(
-                b'"version":3', f'"version":{protocol.PROTOCOL_VERSION}'.encode(), 1
-            )
-        )
-        == request
-    )
+    envelope = json.loads(protocol.encode_request(request))
+    envelope["version"] = 3
+    del envelope["request"]["graph_y_lower"], envelope["request"]["graph_y_upper"]
+    assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
+    saved = json.loads(encode_saved_request(request, legacy=True))
+    assert saved == envelope
+    saved["version"] = protocol.PROTOCOL_VERSION
+    saved["request"].update(graph_y_lower=-10.0, graph_y_upper=10.0)
+    assert protocol.decode_request(json.dumps(saved).encode()) == request
 
 
 def test_locked_source_fails_without_publishing(v1, tmp_path, monkeypatch):
@@ -326,3 +325,24 @@ def test_graph_analysis_is_transient_not_a_saved_operation():
     for legacy in (False, True):
         with pytest.raises(SavedRequestError):
             encode_saved_request(request, legacy=legacy)
+
+
+def test_relation_document_v4_round_trip_and_legacy_isolation(tmp_path):
+    request = CalculationRequest(
+        "", Op.GRAPH, graph_functions=("x^2+y^2<=25", "sin(x)"), graph_y_lower=-6, graph_y_upper=8
+    )
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 4
+    assert decode_saved_request(raw) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(raw, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(raw.replace(b'"document_version":4', b'"document_version":3'))
+    store = PreviewStore(tmp_path / "relation.sqlite3")
+    try:
+        store.save_preset("Circle", request, ("#A5A6FF", "#6ED6A0"))
+        assert store.entries("preset")[0].request == request
+    finally:
+        store.close()
