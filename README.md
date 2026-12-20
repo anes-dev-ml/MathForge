@@ -188,6 +188,17 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   curves, unsupported equations, unproved candidates and over-budget sets are
   omitted with a partial-analysis note. Endpoints and nonsmooth extrema are
   not included. At most 24 solutions per equation and 128 landmarks overall.
+- Select **+ Parametric** to insert an editable curve
+  `param(cos(t), sin(t), 0, 2*pi)`. The four arguments are x(t), y(t),
+  lower t and upper t. Both coordinates accept the real function grammar
+  and implicit multiplication; the finite, increasing t bounds are independent
+  of the x/y viewport (±10000, at least 0.001 apart). Curves can loop, cross
+  themselves or be vertical, and coexist with ordinary graphs. The worker
+  respects both coordinate domains and reports underresolved intervals.
+  Trace follows the nearest sampled path in two dimensions; it reports x/y,
+  not the parameter t. Exact landmark and visual calculus tools skip these
+  curves for now. Parametric presets/history use preview document v5; V1
+  remains isolated.
 - Turn on **Trace** and drag along a curve to follow its approximate sampled
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
   Analysis is transient, cleared by expression/viewport changes and never

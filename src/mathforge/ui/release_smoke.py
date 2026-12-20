@@ -153,6 +153,19 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Area between curves result or region missing.",
         )
         checks.append("visual calculus worker and overlays")
+        graph.inputs[0].setText("param(cos(t),sin(t),0,2*pi)")
+        graph.rows[1].visible_curve.setChecked(False)
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        curve = graph._result.graph_series[0]
+        _require(
+            curve.relation == "parametric"
+            and curve.segments
+            and abs(curve.segments[0][0][0] - 1) < 1e-9
+            and abs(curve.segments[0][-1][1]) < 1e-9,
+            "Parametric worker or closed curve failed.",
+        )
+        checks.append("parametric curve worker and canvas")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

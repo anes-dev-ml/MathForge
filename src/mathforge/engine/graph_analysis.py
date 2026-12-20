@@ -26,7 +26,13 @@ from mathforge.engine.functions import (
     real_continuous_on_interval,
 )
 from mathforge.engine.graph_relations import explicit_expression
-from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, MAX_Y, validate_viewport
+from mathforge.engine.graphing import (
+    MAX_GRAPH_FUNCTIONS,
+    MAX_X,
+    MAX_Y,
+    is_parametric,
+    validate_viewport,
+)
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
@@ -109,6 +115,9 @@ def analyze_graph(expressions, lower, upper):
     partial = False
     for i, expression in enumerate(expressions):
         try:
+            if is_parametric(expression):
+                partial = True
+                continue
             explicit = explicit_expression(expression)
             if explicit is None:
                 partial = True
