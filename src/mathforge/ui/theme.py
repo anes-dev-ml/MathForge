@@ -109,6 +109,35 @@ def stylesheet() -> str:
     QPushButton:disabled {{
         color: {COLORS["muted"]};
     }}
+    QPushButton#primaryButton {{
+        background: {COLORS["accent"]};
+        color: {COLORS["background"]};
+        font-weight: 600;
+    }}
+    QPushButton#primaryButton:hover {{
+        background: #BFC0FF;
+    }}
+    QPushButton#primaryButton:focus {{
+        border: 2px solid {COLORS["text"]};
+        padding: 9px 15px;
+    }}
+    QPushButton#primaryButton:disabled {{
+        background: {COLORS["selected"]};
+        color: {COLORS["muted"]};
+    }}
+    QPlainTextEdit#resultOutput {{
+        background: {COLORS["input"]};
+        color: {COLORS["text"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+        padding: 10px;
+        font-size: 18px;
+        selection-background-color: {COLORS["accent"]};
+        selection-color: {COLORS["background"]};
+    }}
+    QPlainTextEdit#resultOutput:focus {{
+        border: 1px solid {COLORS["accent"]};
+    }}
     QStatusBar {{
         background: {COLORS["panel"]};
         border-top: 1px solid {COLORS["border"]};
