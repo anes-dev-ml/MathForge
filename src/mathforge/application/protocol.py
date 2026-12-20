@@ -23,7 +23,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_STDERR_BYTES = 32 * 1024

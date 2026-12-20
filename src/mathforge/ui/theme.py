@@ -86,6 +86,14 @@ def stylesheet() -> str:
         padding: 9px 6px;
         font-weight: 600;
     }}
+    QPushButton#mathKey {{
+        padding: 5px 8px;
+        min-height: 22px;
+    }}
+    QPushButton#keypadToggle {{
+        padding: 4px 8px;
+        color: {COLORS["muted"]};
+    }}
     QPushButton#railToggle {{
         background: transparent;
         color: {COLORS["muted"]};

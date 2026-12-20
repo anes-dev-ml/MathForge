@@ -1,6 +1,7 @@
 """Stable saved-request format, independent of the worker transport.
 
-Both the legacy worker-v3 shape and saved document v1 have frozen field limits.
+Legacy worker-v3 and saved documents have frozen field limits.
+Document v2 adds the scientific operation without changing the legacy reader.
 Changing the worker protocol must not change these readers.
 """
 
@@ -13,6 +14,7 @@ from mathforge.application.calculator import CalculationOperation, CalculationRe
 MAX_LEGACY_BYTES = 16 * 1024
 MAX_SAVED_BYTES = MAX_LEGACY_BYTES + 64
 DOCUMENT_VERSION = 1
+SCIENTIFIC_DOCUMENT_VERSION = 2
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
     "expression",
@@ -69,12 +71,13 @@ def _text(value, limit):
         raise SavedRequestError("Invalid saved text field.")
 
 
-def _request(data):
+def _request(data, *, scientific: bool = False):
     if not isinstance(data, dict) or set(data) != _FIELDS:
         raise SavedRequestError("Unexpected or missing saved request fields.")
     for name in _TEXT_FIELDS:
         _text(data[name], 512)
-    if not isinstance(data["operation"], str) or data["operation"] not in _OPERATIONS:
+    operations = frozenset(("scientific",)) if scientific else _OPERATIONS
+    if not isinstance(data["operation"], str) or data["operation"] not in operations:
         raise SavedRequestError("Unsupported saved operation.")
     if type(data["order"]) is not int or not 1 <= data["order"] <= 10:
         raise SavedRequestError("Invalid saved order.")
@@ -115,12 +118,16 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
     try:
         data = asdict(request)
         # Reject new application fields until an explicit disk adapter is provided.
-        payload = asdict(_request(data))
+        scientific = not legacy and request.operation is CalculationOperation.SCIENTIFIC
+        payload = asdict(_request(data, scientific=scientific))
         payload = {key: payload[key] for key in _FIELDS}
         envelope = (
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
-            else {"document_version": DOCUMENT_VERSION, "calculation": payload}
+            else {
+                "document_version": SCIENTIFIC_DOCUMENT_VERSION if scientific else DOCUMENT_VERSION,
+                "calculation": payload,
+            }
         )
         raw = json.dumps(
             envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True
@@ -149,9 +156,13 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             not isinstance(envelope, dict)
             or set(envelope) != {version_key, payload_key}
             or type(envelope[version_key]) is not int
-            or envelope[version_key] != version
+            or envelope[version_key]
+            not in ((version,) if legacy else (version, SCIENTIFIC_DOCUMENT_VERSION))
         ):
             raise SavedRequestError("Unsupported saved request version.")
-        return _request(envelope[payload_key])
+        return _request(
+            envelope[payload_key],
+            scientific=not legacy and envelope[version_key] == SCIENTIFIC_DOCUMENT_VERSION,
+        )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from mathforge.storage.local_store import LocalStore
+from mathforge.storage.local_store import PreviewStore
 from mathforge.ui.main_window import MainWindow
 
 
@@ -33,7 +33,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
     error = None
     failure_traceback = None
     try:
-        window = MainWindow(LocalStore(":memory:"))
+        window = MainWindow(PreviewStore(":memory:"))
         window.show()
         app.processEvents()
         _require(not app.windowIcon().pixmap(32, 32).isNull(), "Application icon missing.")
@@ -44,6 +44,11 @@ def run_smoke(app: QApplication, report: Path) -> int:
         _require(window.result_output.toPlainText() == "1/2", "Fraction result incorrect.")
         _require(window.result_stack.currentWidget() is window.math_view, "Math rendering failed.")
         checks.append("exact fraction and MathText")
+        window.expression_input.setText("2sin(π/6)")
+        window.calculate_button.click()
+        _wait(app, lambda: window.copy_button.isEnabled())
+        _require(window._result.text == "1", "Scientific worker result incorrect.")
+        checks.append("scientific worker and implicit multiplication")
 
         window.calculus_nav.click()
         window.operation_choice.setCurrentText("Limit (L’Hôpital)")

@@ -342,3 +342,28 @@ milestones, open GitHub **Actions → Windows CI → Run workflow**, and choose 
 feature branch. Use **Windows release → Run workflow** for frozen executable and
 installer checks. A manual build produces artifacts but never publishes a
 release. Pushing a matching version tag still triggers the release workflow.
+
+
+### V2 scientific calculator preview
+
+Development builds now use a **separate** Qt application data identity
+(`MathForge V2 Preview`) and schema-2 preview database. The installed V1
+application and its schema-1 database are not changed. Existing V1 entries
+are not automatically imported; the copy-backed importer remains an explicit
+backend API until the library migration UI is implemented.
+
+Type a fraction or basic arithmetic as before. The calculator automatically
+routes scientific syntax (e.g. `2sin(π/6)`, `sqrt(2)`, `2^(1/2)`, `ln(e)`)
+to the isolated calculation worker. The input preview is syntax-only and does
+not compute anything while typing. The keypad inserts editable templates.
+Functions require parentheses; trigonometric angles are radians. Results
+remain exact where supported, with a separately labelled optional
+12-significant-digit numerical approximation. This is a real-valued,
+bounded grammar, not a universal expression evaluator.
+
+Implicit multiplication is also accepted in the algebra and calculus text
+editors (e.g. `2x+3x`, `3x^2`). Those editors pass canonical explicit
+multiplication to the unchanged V1 engines and save the canonical request.
+The graph, equation, matrix and advanced grammars have not yet been changed.
+Ambiguous concatenation such as `xy` or scientific-notation text `1e3`
+is rejected; use explicit multiplication or powers of ten.

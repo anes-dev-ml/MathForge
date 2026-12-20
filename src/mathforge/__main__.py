@@ -51,12 +51,12 @@ def _launch_desktop(smoke_report: Path | None) -> int:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
-    from mathforge.storage.local_store import LocalStore, StorageError
+    from mathforge.storage.local_store import PreviewStore, StorageError
     from mathforge.ui.main_window import MainWindow
     from mathforge.ui.theme import apply_theme
 
     app = QApplication([sys.argv[0]] if smoke_report else sys.argv)
-    app.setApplicationName("MathForge")
+    app.setApplicationName("MathForge V2 Preview")
     app.setOrganizationName("MathForge")
     app.setApplicationVersion(version("mathforge"))
     app.setWindowIcon(QIcon(str(application_icon_path())))
@@ -74,9 +74,9 @@ def _launch_desktop(smoke_report: Path | None) -> int:
         )
         if not location:
             raise StorageError("No writable local data location.")
-        store = LocalStore(Path(location) / "mathforge.sqlite3")
+        store = PreviewStore(Path(location) / "mathforge.sqlite3")
     except StorageError:
-        store = LocalStore(":memory:")
+        store = PreviewStore(":memory:")
         warning = (
             "Local database unavailable. This session is temporary; existing data was not replaced."
         )
