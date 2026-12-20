@@ -11,6 +11,7 @@ from mathforge.engine.algebra import AlgebraOperation, evaluate_algebra
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
 from mathforge.engine.equations import EquationOperation, solve_equations
+from mathforge.engine.graph_analysis import GraphLandmark, analyze_graph
 from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
@@ -62,6 +63,7 @@ class CalculationOperation(StrEnum):
     EIGENVALUES = "eigenvalues"
     EIGENVECTORS = "eigenvectors"
     GRAPH = "graph"
+    GRAPH_ANALYSIS = "graph_analysis"
     TAYLOR = "taylor"
     SEQUENCE = "sequence"
     SUMMATION = "summation"
@@ -103,6 +105,7 @@ class CalculationResult:
     latex: str = ""
     note: str = ""
     graph_series: tuple[GraphSeries, ...] = ()
+    graph_landmarks: tuple[GraphLandmark, ...] = ()
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -110,6 +113,19 @@ def calculate(request: CalculationRequest) -> CalculationResult:
     try:
         status = CalculationStatus.EXACT
         note = ""
+        if request.operation is CalculationOperation.GRAPH_ANALYSIS:
+            points, partial = analyze_graph(
+                request.graph_functions, request.graph_lower, request.graph_upper
+            )
+            note = "Exact isolated roots, intersections and strict interior extrema in the x range."
+            if partial:
+                note += " Partial analysis: unsupported, non-isolated or over-budget cases omitted."
+            return CalculationResult(
+                CalculationStatus.APPROXIMATE,
+                f"{len(points)} graph landmarks",
+                note=note,
+                graph_landmarks=points,
+            )
         if request.operation is CalculationOperation.GRAPH:
             series = sample_graph(request.graph_functions, request.graph_lower, request.graph_upper)
             note = "Numerical samples, not an exact or complete description of the function."

@@ -204,3 +204,25 @@ def test_invalid_graph_resolution_flag():
     ]
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rows", [0, 0]),
+        ("rows", [True]),
+        ("rows", [10]),
+        ("kind", "unknown"),
+        ("x", 10001),
+        ("y", True),
+        ("exact_x", ""),
+        ("exact_y", "x" * 161),
+    ],
+)
+def test_invalid_graph_landmark(field, value):
+    item = {"kind": "root", "rows": [0], "x": 0, "y": 0, "exact_x": "0", "exact_y": "0"}
+    item[field] = value
+    data = asdict(CalculationResult(Status.APPROXIMATE, "Graph landmarks"))
+    data["graph_landmarks"] = [item]
+    with pytest.raises(ProtocolError):
+        decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())

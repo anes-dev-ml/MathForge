@@ -39,8 +39,20 @@ class GraphCanvas(FigureCanvasQTAgg):
         ax.set_ylim(-10, 10)
         self._artists = {}
         self._drag = None
+        self.trace_enabled = False
+        self._trace_key = None
+        self._landmarks = ()
         self._changing = False
         (self.marker,) = ax.plot([], [], marker="o", linestyle="none", markersize=6, zorder=9)
+        self.landmark_artist = ax.scatter(
+            [],
+            [],
+            s=28,
+            color=COLORS["accent"],
+            edgecolors=COLORS["background"],
+            linewidths=0.7,
+            zorder=8,
+        )
         self.annotation = ax.annotate(
             "",
             (0, 0),
@@ -173,9 +185,51 @@ class GraphCanvas(FigureCanvasQTAgg):
         self.marker.set_data([], [])
         self.annotation.set_visible(False)
 
-    def pin_nearest(self, px, py, radius=12):
+    def set_landmarks(self, points):
+        self.clear_pin()
+        self._landmarks = tuple(points)
+        self.landmark_artist.set_offsets(
+            np.array([(p.x, p.y) for p, _ in self._landmarks]).reshape(-1, 2)
+        )
+        self.draw_idle()
+
+    def pin_landmark(self, index, *, reveal=False):
+        if not 0 <= index < len(self._landmarks):
+            return
+        point, label = self._landmarks[index]
+        if reveal:
+            lo, hi = self.axes.get_ylim()
+            if not lo < point.y < hi:
+                half = (hi - lo) / 2
+                self.set_view(self.axes.get_xlim(), (point.y - half, point.y + half), notify=False)
+        # Full exact coordinates remain in the accessible selector.
+        text = label if len(label) <= 65 else f"{point.kind.title()} · see selector for exact point"
+        self._show_pin(point.x, point.y, COLORS["accent"], text)
+
+    def _show_pin(self, x, y, color, text):
+        px, py = self.axes.transData.transform((x, y))
+        self.marker.set_data([x], [y])
+        self.marker.set_color(color)
+        self.annotation.xy = (x, y)
+        self.annotation.set_text(text)
+        right = px > (self.axes.bbox.x0 + self.axes.bbox.x1) / 2
+        top = py > (self.axes.bbox.y0 + self.axes.bbox.y1) / 2
+        self.annotation.set_position((-10 if right else 10, -12 if top else 10))
+        self.annotation.set_ha("right" if right else "left")
+        self.annotation.set_va("top" if top else "bottom")
+        self.annotation.set_visible(True)
+        self.draw_idle()
+
+    def pin_nearest(self, px, py, radius=12, *, landmarks=True):
         """Project a click onto a returned polyline, never across separate segments."""
         target = np.array([px, py])
+        if landmarks and self._landmarks:
+            positions = np.array([(p.x, p.y) for p, _ in self._landmarks])
+            distances = np.linalg.norm(self.axes.transData.transform(positions) - target, axis=1)
+            index = int(np.argmin(distances))
+            if distances[index] <= min(radius, 10):
+                self.pin_landmark(index)
+                return None
         best = None
         for key, lines in self._artists.items():
             for line in lines:
@@ -203,29 +257,37 @@ class GraphCanvas(FigureCanvasQTAgg):
         if best:
             _, point, color, key = best
             x, y = map(float, point)
-            self.marker.set_data([x], [y])
-            self.marker.set_color(color)
-            self.annotation.xy = (x, y)
-            self.annotation.set_text(f"≈ ({x:.6g}, {y:.6g})")
-            self.annotation.set_position(
-                (
-                    -10 if px > self.axes.bbox.x1 - 125 else 10,
-                    -12 if py > self.axes.bbox.y1 - 55 else 10,
-                )
-            )
-            self.annotation.set_ha("right" if px > self.axes.bbox.x1 - 125 else "left")
-            self.annotation.set_va("top" if py > self.axes.bbox.y1 - 55 else "bottom")
-            self.annotation.set_visible(True)
-            self.draw_idle()
+            self._show_pin(x, y, color, f"≈ ({x:.6g}, {y:.6g})")
             return key, x, y
+        self.draw_idle()
+        return None
+
+    def trace_at(self, key, x):
+        """Follow one sampled curve by x; never interpolate across missing segments."""
+        for line in self._artists.get(key, ()):
+            xs, ys = line.get_xdata(), line.get_ydata()
+            if xs[0] <= x <= xs[-1]:
+                y = float(np.interp(x, xs, ys))
+                self._show_pin(x, y, line.get_color(), f"≈ ({x:.6g}, {y:.6g})")
+                return x, y
+        self.clear_pin()
         self.draw_idle()
         return None
 
     def _press(self, event):
         if event.button == 1 and event.inaxes is self.axes:
+            if self.trace_enabled:
+                selected = self.pin_nearest(event.x, event.y, landmarks=False)
+                self._trace_key = selected[0] if selected else None
+                if self._trace_key is not None:
+                    return
             self._drag = (event.x, event.y, self.axes.get_xlim(), self.axes.get_ylim(), False)
 
     def _move(self, event):
+        if self._trace_key is not None:
+            if event.inaxes is self.axes and event.xdata is not None:
+                self.trace_at(self._trace_key, event.xdata)
+            return
         if self._drag is None or event.x is None or event.y is None:
             return
         px, py, xl, yl, moved = self._drag
@@ -237,6 +299,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             self.set_view(tuple(v - sx for v in xl), tuple(v - sy for v in yl))
 
     def _release(self, event):
+        if self._trace_key is not None:
+            self._trace_key = None
+            return
         drag, self._drag = self._drag, None
         if drag and not drag[-1] and event.inaxes is self.axes:
             self.pin_nearest(event.x, event.y)

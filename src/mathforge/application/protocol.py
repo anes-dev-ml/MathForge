@@ -13,6 +13,7 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.engine.graph_analysis import KINDS, MAX_EXACT_LABEL, MAX_LANDMARKS, GraphLandmark
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_GRAPH_POINTS,
@@ -23,7 +24,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -165,7 +166,44 @@ def _result(data: dict) -> CalculationResult:
     series = _graph_series(data["graph_series"])
     if series and status is not CalculationStatus.APPROXIMATE:
         raise ProtocolError("Graph payload does not match its result status.")
-    return CalculationResult(**{**data, "status": status, "graph_series": series})
+    landmarks = _landmarks(data["graph_landmarks"])
+    if landmarks and (series or status is not CalculationStatus.APPROXIMATE):
+        raise ProtocolError("Landmarks do not match the result status or payload.")
+    return CalculationResult(
+        **{**data, "status": status, "graph_series": series, "graph_landmarks": landmarks}
+    )
+
+
+def _landmarks(raw):
+    if not isinstance(raw, tuple | list) or len(raw) > MAX_LANDMARKS:
+        raise ProtocolError("Invalid graph landmark array.")
+    result = []
+    for item in raw:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"kind", "rows", "x", "y", "exact_x", "exact_y"}
+            or item["kind"] not in KINDS
+        ):
+            raise ProtocolError("Invalid graph landmark.")
+        rows = item["rows"]
+        expected = 2 if item["kind"] == "intersection" else 1
+        if (
+            not isinstance(rows, tuple | list)
+            or len(rows) != expected
+            or any(type(row) is not int or not 0 <= row < MAX_GRAPH_FUNCTIONS for row in rows)
+            or (expected == 2 and rows[0] >= rows[1])
+        ):
+            raise ProtocolError("Invalid graph landmark row references.")
+        for name, limit in (("x", MAX_X), ("y", MAX_Y)):
+            value = item[name]
+            if type(value) not in (float, int) or not -limit <= value <= limit:
+                raise ProtocolError("Invalid landmark coordinates.")
+        for name in ("exact_x", "exact_y"):
+            _check_text(item[name], MAX_EXACT_LABEL, name)
+            if not item[name].strip():
+                raise ProtocolError("Missing exact landmark coordinate.")
+        result.append(GraphLandmark(**{**item, "rows": tuple(rows)}))
+    return tuple(result)
 
 
 def _graph_series(raw: object) -> tuple[GraphSeries, ...]:

@@ -81,6 +81,20 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Oscillating curve lost its amplitude.",
         )
         checks.append("frequency-aware graph worker")
+        graph.inputs[0].setText("x^2-1")
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        graph.analyze_button.click()
+        _wait(app, lambda: not graph._busy)
+        _require(graph.landmark_list.count() == 4, "Symbolic landmark analysis failed.")
+        _require(
+            any(
+                point.kind == "minimum" and point.exact_y == "-1"
+                for point, _ in graph.canvas._landmarks
+            ),
+            "Exact minimum missing.",
+        )
+        checks.append("symbolic graph analysis worker")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:
