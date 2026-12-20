@@ -2,6 +2,7 @@
 
 import json
 import time
+import traceback
 from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
@@ -30,11 +31,12 @@ def run_smoke(app: QApplication, report: Path) -> int:
     window = None
     checks = []
     error = None
+    failure_traceback = None
     try:
         window = MainWindow(LocalStore(":memory:"))
         window.show()
         app.processEvents()
-        _require(not app.windowIcon().isNull(), "Application icon missing.")
+        _require(not app.windowIcon().pixmap(32, 32).isNull(), "Application icon missing.")
         _require(bool(app.applicationVersion()), "Application version missing.")
         checks.append("startup and icon")
         window.expression_input.setText("1/3+1/6")
@@ -49,7 +51,10 @@ def run_smoke(app: QApplication, report: Path) -> int:
         window.calculus_fields.point.setText("0")
         window.calculate_button.click()
         _wait(app, lambda: window.calculate_button.isEnabled())
-        _require(window.result_output.toPlainText() == "-1/6", "Limit worker result incorrect.")
+        _require(
+            window.result_output.toPlainText() == "-1/6",
+            f"Limit worker result incorrect: {window.result_output.toPlainText()!r}",
+        )
         checks.append("symbolic worker and repeated L’Hôpital")
 
         window.graph_nav.click()
@@ -63,6 +68,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
         checks.append("local SQLite history")
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
+        failure_traceback = traceback.format_exc()
     finally:
         if window is not None:
             window.close()
@@ -73,6 +79,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
                 "version": app.applicationVersion(),
                 "checks": checks,
                 "error": error,
+                "traceback": failure_traceback,
             },
             indent=2,
         ),

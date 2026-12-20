@@ -1,6 +1,16 @@
 """Desktop entry point and isolated worker dispatch."""
 
+import json
 import sys
+import traceback
+from pathlib import Path
+
+import mathforge
+
+
+def application_icon_path() -> Path:
+    # PyInstaller places the entry script at the bundle root, not in the package.
+    return Path(mathforge.__file__).resolve().parent / "assets" / "mathforge.ico"
 
 
 def main() -> int:
@@ -10,8 +20,32 @@ def main() -> int:
 
         return worker_main()
 
+    smoke_report = (
+        Path(sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test" else None
+    )
+    try:
+        return _launch_desktop(smoke_report)
+    except Exception as exc:
+        if smoke_report is None:
+            raise
+        # Report startup/import failures even when the GUI has no console.
+        smoke_report.write_text(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "traceback": traceback.format_exc(),
+                    "checks": [],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return 1
+
+
+def _launch_desktop(smoke_report: Path | None) -> int:
     from importlib.metadata import version
-    from pathlib import Path
 
     from PySide6.QtCore import QStandardPaths
     from PySide6.QtGui import QIcon
@@ -21,14 +55,11 @@ def main() -> int:
     from mathforge.ui.main_window import MainWindow
     from mathforge.ui.theme import apply_theme
 
-    smoke_report = (
-        Path(sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test" else None
-    )
     app = QApplication([sys.argv[0]] if smoke_report else sys.argv)
     app.setApplicationName("MathForge")
     app.setOrganizationName("MathForge")
     app.setApplicationVersion(version("mathforge"))
-    app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "mathforge.ico")))
+    app.setWindowIcon(QIcon(str(application_icon_path())))
     apply_theme(app)
 
     if smoke_report is not None:
