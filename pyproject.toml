@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mathforge"
-version = "0.0.9"
+version = "1.0.0"
 description = "An offline mathematical workstation for Windows."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -27,6 +27,9 @@ mathforge = "mathforge.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mathforge = ["assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

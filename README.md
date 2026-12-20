@@ -2,12 +2,33 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Advanced mathematics and stronger limits (0.0.9).
+**Version:** 1.0.0 — first Windows release.
 The desktop workstation supports rational arithmetic, symbolic polynomial
 operations, calculus, equation solving, linear algebra, interactive graphs, advanced mathematics and offline typeset results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
+
+## Install MathForge on Windows (64-bit)
+
+When the Windows release workflow succeeds, download the installer or portable
+ZIP from [Releases](https://github.com/anes-dev-ml/MathForge/releases). Before
+publication, the same files are available as the `MathForge-windows-x64`
+artifact in the successful Windows release Actions run.
+
+- **Installer:** `MathForge-1.0.0-windows-x64-setup.exe`. Installs for the current
+  user without administrator rights and adds a Start menu shortcut.
+- **Portable:** extract the entire ZIP, then run `MathForge.exe`. Keep the
+  `_internal` and `worker` directories together with the executable.
+- Both include the Python runtime, Qt, mathematical engine, fonts and worker.
+  No Python installation or internet connection is required to run the app.
+- This release is unsigned. Check the origin and SHA-256 checksums before running
+  it; Windows may display a reputation warning.
+- History/preferences remain in the per-user local data directory, including
+  when using the portable distribution; uninstall does not delete these files.
+
+See [Windows release instructions](packaging/RELEASE.md) for building,
+verification, publishing and known limits.
 
 ## Run locally on Windows
 
@@ -64,7 +85,7 @@ Open **Algebra**, choose Simplify, Expand or Factor, and enter an expression.
   deadline (including process startup), Cancel, and recovery. No server.
   Arithmetic remains synchronous because its operations are bounded.
   The worker is isolation for responsiveness, not an operating-system sandbox;
-  deployment and further resource hardening remain future work.
+  further OS-level resource hardening remains future work.
 
 ### Calculus
 

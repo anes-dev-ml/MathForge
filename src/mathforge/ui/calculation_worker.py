@@ -1,6 +1,7 @@
 """Supervise a fresh local calculation process for each request."""
 
 import sys
+from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QElapsedTimer, QObject, QProcess, Qt, QTimer, Signal, Slot
@@ -36,9 +37,10 @@ MONITOR_INTERVAL_MS = 100
 
 
 def worker_command() -> tuple[str, list[str]]:
-    """Launch the same runtime in worker mode, including future frozen builds."""
+    """Use a console worker in frozen builds so standard streams remain available."""
     if getattr(sys, "frozen", False):
-        return sys.executable, ["--worker"]
+        name = "MathForgeWorker.exe" if sys.platform == "win32" else "MathForgeWorker"
+        return str(Path(sys.executable).resolve().parent / "worker" / name), []
     return sys.executable, ["-I", "-m", "mathforge", "--worker"]
 
 

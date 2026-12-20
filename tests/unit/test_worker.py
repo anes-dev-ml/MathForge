@@ -183,7 +183,9 @@ def test_event_loop_stays_responsive_during_computation(app, monkeypatch):
 
 def test_frozen_dispatch_command_shape(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert module.worker_command() == (sys.executable, ["--worker"])
+    name = "MathForgeWorker.exe" if sys.platform == "win32" else "MathForgeWorker"
+    expected = Path(sys.executable).resolve().parent / "worker" / name
+    assert module.worker_command() == (str(expected), [])
 
 
 def test_source_worker_uses_isolated_python_mode(monkeypatch):
