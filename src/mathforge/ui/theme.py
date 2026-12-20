@@ -186,6 +186,15 @@ def stylesheet() -> str:
         min-height: 32px;
         padding: 4px 12px;
     }}
+    QFrame#graphCalculusPanel QLineEdit {{
+        padding: 5px 8px;
+        font-size: 13px;
+    }}
+    QFrame#graphCalculusPanel QComboBox, QFrame#graphCalculusPanel QSpinBox {{
+        min-height: 20px;
+        padding: 3px 8px;
+        font-size: 13px;
+    }}
     QScrollArea#workspaceScroll {{
         border: none;
         background: {COLORS["background"]};

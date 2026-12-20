@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, sin, tan
 
-from mathforge.engine.functions import parse_function, real_continuous_domain
+from mathforge.engine.functions import ParsedFunction, parse_function, real_continuous_domain
 from mathforge.engine.graph_relations import Polygon, explicit_expression, sample_relation
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
@@ -110,9 +110,26 @@ def _components(domain):
 def _sample(expression: str, lower: float, upper: float) -> GraphSeries:
     x = Symbol("x", real=True)
     parsed = parse_function(expression, x)
+    return sample_parsed_function(parsed, x, lower, upper, expression)
+
+
+def sample_parsed_function(
+    parsed: ParsedFunction,
+    x: Symbol,
+    lower: float,
+    upper: float,
+    expression: str,
+    *,
+    interior_only: bool = False,
+) -> GraphSeries:
+    """Sample trusted symbolic expressions while retaining their original domain guards."""
     viewport = Interval(Rational(str(lower)), Rational(str(upper)))
     try:
-        domain = real_continuous_domain(parsed, x, viewport)
+        if interior_only:
+            expanded = Interval(viewport.start - 1, viewport.end + 1)
+            domain = real_continuous_domain(parsed, x, expanded).interior.intersect(viewport)
+        else:
+            domain = real_continuous_domain(parsed, x, viewport)
     except (NotImplementedError, ValueError, TypeError) as error:
         raise InvalidExpression(
             "Could not determine continuous intervals in this x range."

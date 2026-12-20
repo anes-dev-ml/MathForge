@@ -12,6 +12,7 @@ from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
 from mathforge.engine.equations import EquationOperation, solve_equations
 from mathforge.engine.graph_analysis import GraphLandmark, analyze_graph
+from mathforge.engine.graph_calculus import GraphCalculusOperation, visual_calculus
 from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
@@ -64,6 +65,9 @@ class CalculationOperation(StrEnum):
     EIGENVECTORS = "eigenvectors"
     GRAPH = "graph"
     GRAPH_ANALYSIS = "graph_analysis"
+    GRAPH_DERIVATIVE = "graph_derivative"
+    GRAPH_TANGENT = "graph_tangent"
+    GRAPH_INTEGRAL = "graph_integral"
     TAYLOR = "taylor"
     SEQUENCE = "sequence"
     SUMMATION = "summation"
@@ -115,6 +119,25 @@ def calculate(request: CalculationRequest) -> CalculationResult:
     try:
         status = CalculationStatus.EXACT
         note = ""
+        if request.operation.value in {op.value for op in GraphCalculusOperation}:
+            outcome = visual_calculus(
+                request.expression,
+                GraphCalculusOperation(request.operation),
+                request.graph_lower,
+                request.graph_upper,
+                order=request.order,
+                point=request.point,
+                lower=request.lower,
+                upper=request.upper,
+            )
+            if len(outcome.text) > MAX_RESULT_TEXT:
+                raise CalculationLimit("Visual calculus result exceeds its display budget.")
+            return CalculationResult(
+                CalculationStatus.APPROXIMATE,
+                outcome.text,
+                note=outcome.note[:MAX_NOTE],
+                graph_series=outcome.series,
+            )
         if request.operation is CalculationOperation.GRAPH_ANALYSIS:
             points, partial = analyze_graph(
                 request.graph_functions, request.graph_lower, request.graph_upper

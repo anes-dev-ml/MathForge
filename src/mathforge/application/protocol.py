@@ -26,7 +26,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -232,7 +232,7 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         if type(series["underresolved"]) is not bool:
             raise ProtocolError("Graph resolution flag must be boolean.")
         relation = series["relation"]
-        if relation not in ("function", *RELATIONS):
+        if relation not in ("function", "integral", *RELATIONS):
             raise ProtocolError("Invalid graph relation kind.")
         regions = series["regions"]
         if not isinstance(regions, tuple | list) or (regions and relation in ("function", "=")):
@@ -240,6 +240,8 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         if series["error"] and regions:
             raise ProtocolError("Failed graph rows cannot carry regions.")
         segments = series["segments"]
+        if relation == "integral" and segments:
+            raise ProtocolError("Integral overlays must contain only shaded regions.")
         if not isinstance(segments, tuple | list):
             raise ProtocolError("Graph segments must be an array.")
         if series["error"] and (segments or series["underresolved"]):

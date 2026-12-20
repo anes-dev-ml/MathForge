@@ -854,3 +854,62 @@ def test_graph_relations_integrated_with_dynamic_rows(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.width() == 760
+
+
+def test_visual_calculus_overlays_keep_graph_and_history(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x^2")
+    graph.add_row("x^2+y^2=9")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    before = len(window._store.entries("history"))
+    original = graph.canvas._artists[graph.rows[0].key][0]
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    assert panel.source.count() == 1
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert "2*x" in panel.output.text()
+    assert graph.canvas._artists[graph.rows[0].key][0] is original
+    assert graph._calculus_keys == [-1]
+    panel.mode.setCurrentText("Tangent")
+    assert not graph._calculus_keys
+    graph.canvas.point_pinned.emit(graph.rows[0].key, 2.0, 4.0)
+    assert panel.point.text() == "2"
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert "slope = 4" in panel.output.text()
+    assert graph.canvas._artists[-1][0].get_linestyle() == "--"
+    panel.mode.setCurrentText("Integral")
+    panel.lower.setText("0")
+    panel.upper.setText("2")
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert "8/3" in panel.output.text()
+    assert graph.canvas._region_artists[-1]
+    assert len(window._store.entries("history")) == before
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760
+    graph.inputs[0].setText("x")
+    assert not graph._calculus_keys
+    assert not panel.run.isEnabled()
+
+
+def test_visual_calculus_worker_result_discarded_after_expression_change(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("sin(x)")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.calculus_toggle.click()
+    graph.calculus_panel.run.click()
+    assert graph._busy
+    graph.inputs[0].setText("x")
+    _wait_until(lambda: not graph._busy)
+    assert not graph._calculus_keys
+    assert graph._result is None
+    assert not graph.calculus_panel.output.text()

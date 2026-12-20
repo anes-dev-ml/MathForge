@@ -43,6 +43,7 @@ from mathforge.ui.advanced_fields import OPERATIONS, PLACEHOLDERS, AdvancedField
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
+from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS
 from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
 from mathforge.ui.math_input_tools import MathInputTools
@@ -676,8 +677,17 @@ class MainWindow(QMainWindow):
                 and self._pending_request.operation is CalculationOperation.GRAPH_ANALYSIS
                 and result.status is CalculationStatus.APPROXIMATE
             )
+            calculus = (
+                self._pending_request is not None
+                and self._pending_request.operation in CALCULUS_OPERATIONS
+                and result.status is CalculationStatus.APPROXIMATE
+            )
             self.statusBar().showMessage(
-                "Graph analysis" if analysis else result.status.value.capitalize()
+                "Visual calculus"
+                if calculus
+                else "Graph analysis"
+                if analysis
+                else result.status.value.capitalize()
             )
             if record:
                 self._record_result(result)

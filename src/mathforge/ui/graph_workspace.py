@@ -31,6 +31,7 @@ from mathforge.application.calculator import (
 from mathforge.engine.graph_relations import is_relation, normalize_graph_side, split_relation
 from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, validate_viewport
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
 from mathforge.ui.theme import COLORS
 
@@ -134,6 +135,7 @@ class GraphWorkspace(QWidget):
         self._request: CalculationRequest | None = None
         self._result: CalculationResult | None = None
         self._queued_manual = False
+        self._calculus_keys = []
         self._cancelled = False
         self._keys = count()
         self.rows = []
@@ -164,6 +166,10 @@ class GraphWorkspace(QWidget):
         self.trace.setToolTip("Drag along a curve to trace sampled coordinates")
         self.trace.toggled.connect(self._trace_toggled)
         top.addWidget(self.trace)
+        self.calculus_toggle = QPushButton("Calculus")
+        self.calculus_toggle.setCheckable(True)
+        self.calculus_toggle.setToolTip("Visual derivatives, tangents and definite integrals")
+        top.addWidget(self.calculus_toggle)
         top.addStretch()
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.hide()
@@ -275,6 +281,13 @@ class GraphWorkspace(QWidget):
             control.valueChanged.connect(self._bounds_changed)
         self.view_toggle.toggled.connect(self.view_panel.setVisible)
         canvas_layout.addWidget(self.view_panel)
+        self.calculus_panel = GraphCalculusPanel()
+        self.calculus_panel.hide()
+        self.calculus_toggle.toggled.connect(self._toggle_calculus)
+        self.calculus_panel.changed.connect(self._clear_calculus)
+        self.calculus_panel.requested.connect(self.run_calculus)
+        self.canvas.point_pinned.connect(self._calculus_point)
+        canvas_layout.addWidget(self.calculus_panel)
         canvas_layout.addWidget(self.canvas, 1)
         self.landmark_list = QComboBox()
         self.landmark_list.setAccessibleName("Analyzed graph landmarks")
@@ -365,6 +378,20 @@ class GraphWorkspace(QWidget):
         self.save_button.setEnabled(has_input)
         self.resample_button.setEnabled(has_input)
         self.analyze_button.setEnabled(has_input and not self._busy and self._result is not None)
+        sources = []
+        if self._result is not None:
+            active = [
+                (index, row)
+                for index, row in enumerate(self.rows, 1)
+                if row.visible_curve.isChecked() and row.expression.text().strip()
+            ]
+            if len(active) == len(self._result.graph_series):
+                sources = [
+                    (row.key, f"f{index}: {row.expression.text()[:16]}")
+                    for (index, row), curve in zip(active, self._result.graph_series, strict=True)
+                    if curve.relation == "function" and not curve.error and curve.segments
+                ]
+        self.calculus_panel.set_sources(sources, enabled=not self._busy and bool(sources))
 
     @staticmethod
     def _bound(value, name, limit):
@@ -429,6 +456,7 @@ class GraphWorkspace(QWidget):
         self.timer.stop()
         try:
             self._clear_landmarks()
+            self._clear_calculus()
             self.canvas.clear_curves()
             for row in self.rows:
                 self.row_layout.removeWidget(row)
@@ -478,6 +506,7 @@ class GraphWorkspace(QWidget):
         if self._suppress:
             return
         self._clear_landmarks()
+        self._clear_calculus()
         self._revision += 1
         self._result = None
         self._cancelled = False
@@ -562,6 +591,97 @@ class GraphWorkspace(QWidget):
             self.canvas.pin_landmark(index - 1, reveal=True)
             self._view_changed()
 
+    def _toggle_calculus(self, shown):
+        self.calculus_panel.setVisible(shown)
+        if not shown:
+            self._clear_calculus()
+            if self._job and self._job.request.operation in CALCULUS_OPERATIONS:
+                self.cancel_requested.emit()
+
+    def _clear_calculus(self, *_):
+        for key in self._calculus_keys:
+            self.canvas.remove_curve(key)
+        self._calculus_keys.clear()
+        self.calculus_panel.show_result("")
+
+    def _calculus_point(self, key, x, _y):
+        panel = self.calculus_panel
+        if (
+            not self.calculus_toggle.isChecked()
+            or self._busy
+            or panel.operation is not CalculationOperation.GRAPH_TANGENT
+        ):
+            return
+        index = panel.source.findData(key)
+        if index >= 0:
+            panel.source.setCurrentIndex(index)
+            panel.point.setText(f"{x:.10f}".rstrip("0").rstrip(".") or "0")
+
+    def run_calculus(self):
+        panel = self.calculus_panel
+        if (
+            not self._active
+            or self._busy
+            or self._result is None
+            or not self.calculus_toggle.isChecked()
+            or not panel.run.isEnabled()
+        ):
+            return
+        row = self._row(panel.source.currentData())
+        if row is None:
+            return
+        self.timer.stop()
+        self._clear_calculus()
+        _, request, _ = self._capture()
+        request = replace(
+            request,
+            operation=panel.operation,
+            expression=self._expression(row.expression.text()),
+            graph_functions=(),
+            order=panel.order.value(),
+            point=panel.point.text(),
+            lower=panel.lower.text(),
+            upper=panel.upper.text(),
+        )
+        self._job = GraphJob(self._revision, (row.key,), request, (), False)
+        self._busy = True
+        self._cancelled = False
+        self._buttons()
+        self.cancel_button.show()
+        self.cancel_button.setEnabled(True)
+        self.message.setText("Calculating local visual calculus overlay…")
+        self.requested.emit(request)
+
+    def _finish_calculus(self, result):
+        self._clear_calculus()
+        panel = self.calculus_panel
+        panel.show_result(result.text)
+        self.message.setText(result.note or result.text)
+        if result.status is not CalculationStatus.APPROXIMATE or result.graph_landmarks:
+            return
+        styles = {
+            "Derivative": ("#6ED6A0", "-"),
+            "Tangent": ("#75C9F0", "--"),
+            "Tangent point": ("#75C9F0", "none"),
+            "Positive integrand": ("#F5BE76", "-"),
+            "Negative integrand": ("#F19DBE", "-"),
+        }
+        if len(result.graph_series) > 2 or any(
+            curve.expression not in styles or curve.error for curve in result.graph_series
+        ):
+            panel.show_result("Invalid visual calculus response.")
+            return
+        for index, curve in enumerate(result.graph_series, 1):
+            key = -index
+            color, style = styles[curve.expression]
+            self.canvas.set_curve(
+                key, curve.segments, color, relation=curve.relation, regions=curve.regions
+            )
+            for line in self.canvas._artists[key]:
+                line.set_linestyle(style)
+            self._calculus_keys.append(key)
+        self.canvas.draw_idle()
+
     def analyze(self):
         if not self._active or self._busy or self._result is None:
             return
@@ -626,6 +746,7 @@ class GraphWorkspace(QWidget):
             self.message.setText("Add or show a function to plot.")
             return
         self._clear_landmarks()
+        self._clear_calculus()
         self._result = None
         self._job = GraphJob(self._revision, keys, request, colors, record)
         self._request = request
@@ -652,7 +773,9 @@ class GraphWorkspace(QWidget):
             return False
         stale = job.revision != self._revision
         accepted = not stale and not self._cancelled
-        if accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
+        if accepted and job.request.operation in CALCULUS_OPERATIONS:
+            self._finish_calculus(result)
+        elif accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
             self._finish_analysis(job, result)
         elif (
             accepted
