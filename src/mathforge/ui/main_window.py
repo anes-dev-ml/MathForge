@@ -112,11 +112,9 @@ class MainWindow(QMainWindow):
         self.graph_workspace = GraphWorkspace()
         self.graph_workspace.requested.connect(self._start_graph)
         self.graph_workspace.cancel_requested.connect(self._cancel_calculation)
+        self.graph_workspace.superseded.connect(self._worker.cancel)
         self.graph_workspace.save_preset_requested.connect(self._save_preset)
-        self.graph_scroll = QScrollArea()
-        self.graph_scroll.setObjectName("workspaceScroll")
-        self.graph_scroll.setWidgetResizable(True)
-        self.graph_scroll.setWidget(self.graph_workspace)
+        self.graph_scroll = self.graph_workspace
         self.pages = QStackedWidget()
         self.pages.addWidget(self.workspace_scroll)
         self.pages.addWidget(self.graph_scroll)
@@ -331,6 +329,7 @@ class MainWindow(QMainWindow):
                 self.expression_input.cursorPosition(),
             )
         self._workspace = workspace
+        self.graph_workspace.set_active(workspace == "graphing")
         self.navigation.focus_workspace(workspace)
         if workspace == "library":
             self.pages.setCurrentWidget(self.library_scroll)
@@ -634,7 +633,7 @@ class MainWindow(QMainWindow):
 
     def _start_graph(self, request: CalculationRequest) -> None:
         self._pending_request = request
-        _, self._pending_colors = self.graph_workspace.capture()
+        self._pending_colors = self.graph_workspace.job_colors
         self._set_navigation_busy(True)
         self.statusBar().showMessage("Sampling…")
         self._worker.start(request)
@@ -662,7 +661,7 @@ class MainWindow(QMainWindow):
     def _cancel_calculation(self) -> None:
         if self._worker.busy:
             if self._workspace == "graphing":
-                self.graph_workspace.cancel_button.setEnabled(False)
+                self.graph_workspace.mark_cancelled()
             else:
                 self.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Stopping…")
@@ -671,9 +670,12 @@ class MainWindow(QMainWindow):
     def _show_result(self, result: CalculationResult) -> None:
         if self._workspace == "graphing":
             self._set_navigation_busy(False)
-            self.graph_workspace.finish(result)
+            record = self.graph_workspace.finish(result)
             self.statusBar().showMessage(result.status.value.capitalize())
-            self._record_result(result)
+            if record:
+                self._record_result(result)
+            else:
+                self._pending_request, self._pending_colors = None, ()
             return
         self._set_busy(False)
         self._render_math_result(result)
@@ -768,6 +770,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("LaTeX copied")
 
     def closeEvent(self, event) -> None:
+        self.graph_workspace.set_active(False)
         self._worker.shutdown()
         try:
             if self._preferences.remember_size:

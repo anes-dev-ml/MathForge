@@ -87,6 +87,9 @@ def stylesheet() -> str:
         padding: 9px 6px;
         font-weight: 600;
     }}
+    QPushButton#graphSmallButton {{
+        padding: 5px 8px;
+    }}
     QPushButton#mathKey {{
         padding: 5px 8px;
         min-height: 22px;

@@ -24,7 +24,7 @@ from mathforge.application.protocol import (
     encode_request,
     encode_result,
 )
-from mathforge.engine.graphing import MAX_GRAPH_POINTS
+from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_GRAPH_POINTS
 
 
 def test_protocol_round_trips_unicode_and_result_fields():
@@ -147,7 +147,7 @@ def test_graph_request_round_trip():
     ("field", "value"),
     [
         ("graph_functions", "x"),
-        ("graph_functions", ["x"] * 5),
+        ("graph_functions", ["x"] * (MAX_GRAPH_FUNCTIONS + 1)),
         ("graph_functions", [123]),
         ("graph_lower", True),
         ("graph_upper", -11),
@@ -179,7 +179,7 @@ def test_bad_graph_requests(field, value):
 def test_bad_graph_result_segments(segments):
     data = asdict(CalculationResult(Status.APPROXIMATE, "Sampled graph"))
     data["graph_series"] = [
-        {"expression": "x", "note": "", "segments": segments, "underresolved": False}
+        {"expression": "x", "note": "", "error": "", "segments": segments, "underresolved": False}
     ]
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
@@ -194,7 +194,13 @@ def test_old_protocol_rejected():
 def test_invalid_graph_resolution_flag():
     data = asdict(CalculationResult(Status.APPROXIMATE, "Sampled graph"))
     data["graph_series"] = [
-        {"expression": "x", "note": "", "segments": [[[0, 0]]], "underresolved": "false"}
+        {
+            "expression": "x",
+            "note": "",
+            "error": "",
+            "segments": [[[0, 0]]],
+            "underresolved": "false",
+        }
     ]
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())

@@ -15,6 +15,7 @@ MAX_LEGACY_BYTES = 16 * 1024
 MAX_SAVED_BYTES = MAX_LEGACY_BYTES + 64
 DOCUMENT_VERSION = 1
 SCIENTIFIC_DOCUMENT_VERSION = 2
+EXTENDED_GRAPH_DOCUMENT_VERSION = 3
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
     "expression",
@@ -71,12 +72,18 @@ def _text(value, limit):
         raise SavedRequestError("Invalid saved text field.")
 
 
-def _request(data, *, scientific: bool = False):
+def _request(data, *, scientific: bool = False, extended_graph: bool = False):
     if not isinstance(data, dict) or set(data) != _FIELDS:
         raise SavedRequestError("Unexpected or missing saved request fields.")
     for name in _TEXT_FIELDS:
         _text(data[name], 512)
-    operations = frozenset(("scientific",)) if scientific else _OPERATIONS
+    operations = (
+        frozenset(("scientific",))
+        if scientific
+        else frozenset(("graph",))
+        if extended_graph
+        else _OPERATIONS
+    )
     if not isinstance(data["operation"], str) or data["operation"] not in operations:
         raise SavedRequestError("Unsupported saved operation.")
     if type(data["order"]) is not int or not 1 <= data["order"] <= 10:
@@ -93,7 +100,7 @@ def _request(data, *, scientific: bool = False):
                 _text(cell, 96)
         matrices[name] = tuple(tuple(row) for row in matrix)
     functions = data["graph_functions"]
-    if not isinstance(functions, list | tuple) or len(functions) > 4:
+    if not isinstance(functions, list | tuple) or len(functions) > (10 if extended_graph else 4):
         raise SavedRequestError("Invalid saved graph functions.")
     for function in functions:
         _text(function, 512)
@@ -119,13 +126,22 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         data = asdict(request)
         # Reject new application fields until an explicit disk adapter is provided.
         scientific = not legacy and request.operation is CalculationOperation.SCIENTIFIC
-        payload = asdict(_request(data, scientific=scientific))
+        extended_graph = (
+            not legacy
+            and request.operation is CalculationOperation.GRAPH
+            and len(request.graph_functions) > 4
+        )
+        payload = asdict(_request(data, scientific=scientific, extended_graph=extended_graph))
         payload = {key: payload[key] for key in _FIELDS}
         envelope = (
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
             else {
-                "document_version": SCIENTIFIC_DOCUMENT_VERSION if scientific else DOCUMENT_VERSION,
+                "document_version": SCIENTIFIC_DOCUMENT_VERSION
+                if scientific
+                else EXTENDED_GRAPH_DOCUMENT_VERSION
+                if extended_graph
+                else DOCUMENT_VERSION,
                 "calculation": payload,
             }
         )
@@ -157,12 +173,17 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             or set(envelope) != {version_key, payload_key}
             or type(envelope[version_key]) is not int
             or envelope[version_key]
-            not in ((version,) if legacy else (version, SCIENTIFIC_DOCUMENT_VERSION))
+            not in (
+                (version,)
+                if legacy
+                else (version, SCIENTIFIC_DOCUMENT_VERSION, EXTENDED_GRAPH_DOCUMENT_VERSION)
+            )
         ):
             raise SavedRequestError("Unsupported saved request version.")
         return _request(
             envelope[payload_key],
             scientific=not legacy and envelope[version_key] == SCIENTIFIC_DOCUMENT_VERSION,
+            extended_graph=not legacy and envelope[version_key] == EXTENDED_GRAPH_DOCUMENT_VERSION,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error

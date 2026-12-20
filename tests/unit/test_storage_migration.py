@@ -304,3 +304,16 @@ def test_concurrent_destination_creation_does_not_overwrite(v1, tmp_path, monkey
     with pytest.raises(StorageError):
         migration.import_v1_database(v1, dest)
     assert dest.read_bytes() == b"other process"
+
+
+def test_extended_graph_document_is_preview_only():
+    request = CalculationRequest("", Op.GRAPH, graph_functions=tuple(f"x+{i}" for i in range(10)))
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 3
+    assert decode_saved_request(raw) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(raw, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(raw.replace(b'"document_version":3', b'"document_version":1'))
