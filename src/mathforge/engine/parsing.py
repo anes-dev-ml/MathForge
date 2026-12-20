@@ -13,7 +13,7 @@ MAX_LITERAL_DIGITS = 64
 _NUMERIC_INPUT = re.compile(r"[0-9.()+*/^ \t-]+", re.ASCII)
 _SYMBOLIC_INPUT = re.compile(r"[a-z0-9.()+*/^ \t-]+", re.ASCII)
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", re.ASCII)
-_NORMALIZATION = str.maketrans({"×": "*", "÷": "/", "−": "-"})
+_NORMALIZATION = str.maketrans({"×": "*", "÷": "/", "−": "-", "π": "pi", "∞": "oo"})
 
 
 class InvalidExpression(ValueError):

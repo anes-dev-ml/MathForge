@@ -132,7 +132,7 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["muted"]};
     }}
-    QComboBox {{
+    QComboBox, QSpinBox {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};

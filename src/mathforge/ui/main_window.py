@@ -1,6 +1,6 @@
 """Calculator workspace and presentation of application results."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,6 +26,7 @@ from mathforge.application.calculator import (
     calculate,
 )
 from mathforge.ui.calculation_worker import CalculationWorker
+from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.math_renderer import render_math
 
 
@@ -34,7 +35,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self._algebra = False
+        self._workspace = "calculator"
         self._result: CalculationResult | None = None
         self._worker = CalculationWorker(self)
         self._worker.finished.connect(self._show_result)
@@ -47,11 +48,11 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
         root_layout.addWidget(self._build_sidebar())
-        scroll = QScrollArea()
-        scroll.setObjectName("workspaceScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self._build_workspace())
-        root_layout.addWidget(scroll, 1)
+        self.workspace_scroll = QScrollArea()
+        self.workspace_scroll.setObjectName("workspaceScroll")
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setWidget(self._build_workspace())
+        root_layout.addWidget(self.workspace_scroll, 1)
         self.setCentralWidget(root)
 
         self.statusBar().showMessage("Ready")
@@ -60,6 +61,8 @@ class MainWindow(QMainWindow):
         self._focus_shortcut.activated.connect(self.expression_input.setFocus)
         self._calculate_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._calculate_shortcut.activated.connect(self._calculate)
+        self._cancel_shortcut = QShortcut(QKeySequence("Escape"), self)
+        self._cancel_shortcut.activated.connect(self._worker.cancel)
         self.expression_input.setFocus()
 
     def _build_sidebar(self) -> QFrame:
@@ -76,13 +79,15 @@ class MainWindow(QMainWindow):
 
         self.calculator_nav = QPushButton("Calculator")
         self.algebra_nav = QPushButton("Algebra")
-        for button in (self.calculator_nav, self.algebra_nav):
+        self.calculus_nav = QPushButton("Calculus")
+        for button in (self.calculator_nav, self.algebra_nav, self.calculus_nav):
             button.setObjectName("navigationButton")
             button.setCheckable(True)
             layout.addWidget(button)
         self.calculator_nav.setChecked(True)
-        self.calculator_nav.clicked.connect(lambda: self._select_workspace(False))
-        self.algebra_nav.clicked.connect(lambda: self._select_workspace(True))
+        self.calculator_nav.clicked.connect(lambda: self._select_workspace("calculator"))
+        self.algebra_nav.clicked.connect(lambda: self._select_workspace("algebra"))
+        self.calculus_nav.clicked.connect(lambda: self._select_workspace("calculus"))
         layout.addStretch()
         return sidebar
 
@@ -98,16 +103,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.page_title)
 
         self.operation_choice = QComboBox()
-        self.operation_choice.setAccessibleName("Algebra operation")
-        for operation in (
-            CalculationOperation.SIMPLIFY,
-            CalculationOperation.EXPAND,
-            CalculationOperation.FACTOR,
-        ):
-            self.operation_choice.addItem(operation.value.capitalize(), operation.value)
-        self.operation_choice.currentIndexChanged.connect(self._operation_changed)
+        self.operation_choice.setAccessibleName("Calculation operation")
         self.operation_choice.hide()
         layout.addWidget(self.operation_choice)
+        self.calculus_fields = CalculusFields()
+        self.calculus_fields.hide()
+        layout.addWidget(self.calculus_fields)
 
         card = QFrame()
         card.setObjectName("card")
@@ -124,6 +125,14 @@ class MainWindow(QMainWindow):
         self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6")
         label.setBuddy(self.expression_input)
         card_layout.addWidget(label)
+
+        self.calculus_help = QLabel(
+            "Use * for multiplication; sin, cos, tan, exp, log, sqrt. Angles in radians."
+        )
+        self.calculus_help.setObjectName("muted")
+        self.calculus_help.setWordWrap(True)
+        self.calculus_help.hide()
+        card_layout.addWidget(self.calculus_help)
 
         input_row = QHBoxLayout()
         input_row.setSpacing(12)
@@ -192,27 +201,65 @@ class MainWindow(QMainWindow):
         self.math_view.setWidget(self.formula_label)
         self.result_stack.addWidget(self.math_view)
         result_layout.addWidget(self.result_stack)
+        self.result_note = QLabel()
+        self.result_note.setObjectName("muted")
+        self.result_note.setWordWrap(True)
+        self.result_note.hide()
+        result_layout.addWidget(self.result_note)
         layout.addWidget(result_card)
         self.expression_input.textChanged.connect(self._update_draft_state)
+        self.operation_choice.currentIndexChanged.connect(self._operation_changed)
+        self.calculus_fields.changed.connect(self._operation_changed)
 
         layout.addStretch()
         return workspace
 
-    def _select_workspace(self, algebra: bool) -> None:
-        self._algebra = algebra
-        self.calculator_nav.setChecked(not algebra)
-        self.algebra_nav.setChecked(algebra)
-        self.page_title.setText("Algebra" if algebra else "Calculator")
-        self.operation_choice.setVisible(algebra)
-        self.expression_input.setPlaceholderText("e.g. (x + 2)^2" if algebra else "e.g. 1/3 + 1/6")
-        self.calculate_button.setText("Calculate")
-        height = 112 if algebra else 72
+    def _select_workspace(self, workspace: str) -> None:
+        self._workspace = workspace
+        self.calculator_nav.setChecked(workspace == "calculator")
+        self.algebra_nav.setChecked(workspace == "algebra")
+        self.calculus_nav.setChecked(workspace == "calculus")
+        self.page_title.setText(workspace.capitalize())
+        self.operation_choice.setVisible(workspace != "calculator")
+        self.calculus_fields.setVisible(workspace == "calculus")
+        self.calculus_help.setVisible(workspace == "calculus")
+        with QSignalBlocker(self.operation_choice):
+            self.operation_choice.clear()
+            if workspace == "algebra":
+                operations = (
+                    ("Simplify", CalculationOperation.SIMPLIFY),
+                    ("Expand", CalculationOperation.EXPAND),
+                    ("Factor", CalculationOperation.FACTOR),
+                )
+            elif workspace == "calculus":
+                operations = (
+                    ("Derivative", CalculationOperation.DERIVATIVE),
+                    ("Indefinite integral", CalculationOperation.ANTIDERIVATIVE),
+                    ("Definite integral", CalculationOperation.DEFINITE_INTEGRAL),
+                    ("Limit", CalculationOperation.LIMIT),
+                )
+            else:
+                operations = ()
+            for label, operation in operations:
+                self.operation_choice.addItem(label, operation.value)
+        self.expression_input.setPlaceholderText(
+            {
+                "calculator": "e.g. 1/3 + 1/6",
+                "algebra": "e.g. (x + 2)^2",
+                "calculus": "e.g. x*exp(x^2)",
+            }[workspace]
+        )
+        height = 112 if workspace != "calculator" else 72
         self.result_output.setFixedHeight(height)
         self.result_stack.setFixedHeight(height)
-        self._update_draft_state(self.expression_input.text())
+        self._operation_changed()
         self.expression_input.setFocus()
 
     def _operation_changed(self) -> None:
+        if self._workspace == "calculus" and self.operation_choice.currentData():
+            self.calculus_fields.configure(
+                CalculationOperation(self.operation_choice.currentData())
+            )
         self._update_draft_state(self.expression_input.text())
 
     def _update_draft_state(self, text: str) -> None:
@@ -224,6 +271,8 @@ class MainWindow(QMainWindow):
         self.formula_label.clear()
         self.result_stack.setCurrentWidget(self.result_output)
         self.result_title.setText("Result")
+        self.result_note.clear()
+        self.result_note.hide()
         self.copy_button.setEnabled(False)
         self.latex_button.setEnabled(False)
         self.result_output.setFont(self._plain_font)
@@ -238,9 +287,12 @@ class MainWindow(QMainWindow):
         expression = self.expression_input.text()
         if not expression.strip() or self._worker.busy:
             return
-        if self._algebra:
-            request = CalculationRequest(
-                expression, CalculationOperation(self.operation_choice.currentData())
+        if self._workspace != "calculator":
+            operation = CalculationOperation(self.operation_choice.currentData())
+            request = (
+                self.calculus_fields.request(expression, operation)
+                if self._workspace == "calculus"
+                else CalculationRequest(expression, operation)
             )
             self._update_draft_state(expression)
             self._set_busy(True)
@@ -252,6 +304,8 @@ class MainWindow(QMainWindow):
         for widget in (
             self.calculator_nav,
             self.algebra_nav,
+            self.calculus_nav,
+            self.calculus_fields,
             self.operation_choice,
             self.expression_input,
         ):
@@ -266,7 +320,15 @@ class MainWindow(QMainWindow):
         self._set_busy(False)
         self._result = result
         is_exact = result.status is CalculationStatus.EXACT
-        if self._algebra and is_exact and result.formatted:
+        has_math = result.status in (
+            CalculationStatus.EXACT,
+            CalculationStatus.UNEVALUATED,
+            CalculationStatus.CONDITIONAL,
+            CalculationStatus.DIVERGENT,
+        )
+        self.result_note.setText(result.note)
+        self.result_note.setVisible(bool(result.note))
+        if self._workspace != "calculator" and has_math and result.formatted:
             self.result_output.setFont(self._math_font)
             self.result_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             self.result_output.setPlainText(result.formatted)
@@ -275,18 +337,26 @@ class MainWindow(QMainWindow):
             self.result_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
             self.result_output.setPlainText(result.text)
         self.result_stack.setCurrentWidget(self.result_output)
-        if is_exact:
+        if has_math:
             pixmap = render_math(result.latex)
             if pixmap is not None:
                 self.formula_label.setPixmap(pixmap)
                 self.formula_label.setAccessibleName(result.text)
                 self.formula_label.adjustSize()
                 self.result_stack.setCurrentWidget(self.math_view)
-        self.latex_button.setEnabled(is_exact and bool(result.latex))
-        self.copy_button.setEnabled(is_exact)
+        self.latex_button.setEnabled(has_math and bool(result.latex))
+        self.copy_button.setEnabled(has_math)
         if is_exact:
             self.result_title.setText("Exact result")
             self.statusBar().showMessage("Calculated exactly")
+        elif has_math:
+            titles = {
+                CalculationStatus.UNEVALUATED: "Unevaluated result",
+                CalculationStatus.CONDITIONAL: "Conditional result",
+                CalculationStatus.DIVERGENT: "Unbounded result",
+            }
+            self.result_title.setText(titles[result.status])
+            self.statusBar().showMessage(result.status.value.capitalize())
         else:
             self.result_title.setText(
                 "Calculation stopped"
@@ -294,6 +364,9 @@ class MainWindow(QMainWindow):
                 else "Calculation error"
             )
             self.statusBar().showMessage(result.status.value.capitalize())
+
+        if self._workspace == "calculus":
+            self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
 
     def _copy_result(self) -> None:
         if self.copy_button.isEnabled() and self._result is not None:
