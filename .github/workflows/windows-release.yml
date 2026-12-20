@@ -24,27 +24,30 @@ jobs:
           cache-dependency-path: requirements/windows-release.txt
       - name: Install pinned release environment
         run: |
-          python -m pip install -r requirements/windows-release.txt
+          # Keep pinned release dependencies separate from runner tools (e.g. pipx).
+          python -m venv .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install -e . --no-deps --no-build-isolation
+          & .\.venv\Scripts\python.exe -m pip install -r requirements/windows-release.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip check
+          & .\.venv\Scripts\python.exe -m pip install -e . --no-deps --no-build-isolation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\.venv\Scripts\python.exe -m pip check
       - name: Check tag matches project version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          $v = python -c "import importlib.metadata; print(importlib.metadata.version('mathforge'))"
+          $v = & .\.venv\Scripts\python.exe -c "import importlib.metadata; print(importlib.metadata.version('mathforge'))"
           if ($env:GITHUB_REF_NAME -ne "v$v") { throw "Tag must match v$v" }
       - name: Lint and test
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -m ruff check .
+          & .\.venv\Scripts\python.exe -m ruff check .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m ruff format --check .
+          & .\.venv\Scripts\python.exe -m ruff format --check .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest
+          & .\.venv\Scripts\python.exe -m pytest
       - name: Build and verify Windows distributions
-        run: ./packaging/build-windows.ps1 -TestInstaller
+        run: ./packaging/build-windows.ps1 -Python .\.venv\Scripts\python.exe -TestInstaller
       - uses: actions/upload-artifact@v4
         with:
           name: MathForge-windows-x64
