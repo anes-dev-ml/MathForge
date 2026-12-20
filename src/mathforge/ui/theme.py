@@ -1,0 +1,117 @@
+"""Shared visual design; widgets refer to styles by object name."""
+
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import QApplication
+
+COLORS = {
+    "background": "#10141E",
+    "panel": "#171D29",
+    "input": "#1C2230",
+    "border": "#303747",
+    "accent": "#A5A6FF",
+    "selected": "#292D49",
+    "text": "#E9EDF7",
+    "muted": "#A0AABD",
+    "success": "#6ED6A0",
+    "error": "#FF818B",
+}
+
+
+def apply_theme(app: QApplication) -> None:
+    """Use a consistent Qt style and palette, then apply shared widget styles."""
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
+
+    palette = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: "background",
+        QPalette.ColorRole.WindowText: "text",
+        QPalette.ColorRole.Base: "input",
+        QPalette.ColorRole.AlternateBase: "panel",
+        QPalette.ColorRole.Text: "text",
+        QPalette.ColorRole.Button: "panel",
+        QPalette.ColorRole.ButtonText: "text",
+        QPalette.ColorRole.Highlight: "accent",
+        QPalette.ColorRole.HighlightedText: "background",
+        QPalette.ColorRole.PlaceholderText: "muted",
+        QPalette.ColorRole.ToolTipBase: "panel",
+        QPalette.ColorRole.ToolTipText: "text",
+    }
+    for role, color_name in roles.items():
+        palette.setColor(role, QColor(COLORS[color_name]))
+    app.setPalette(palette)
+    app.setStyleSheet(stylesheet())
+
+
+def stylesheet() -> str:
+    """Build all QSS from one palette so future pages remain consistent."""
+    return f"""
+    QMainWindow, QWidget#workspace {{
+        background: {COLORS["background"]};
+        color: {COLORS["text"]};
+    }}
+    QFrame#sidebar {{
+        background: {COLORS["panel"]};
+        border-right: 1px solid {COLORS["border"]};
+    }}
+    QLabel#brand {{
+        color: {COLORS["accent"]};
+        font-size: 22px;
+        font-weight: 700;
+    }}
+    QLabel#pageTitle {{
+        font-size: 28px;
+        font-weight: 700;
+    }}
+    QLabel#muted {{
+        color: {COLORS["muted"]};
+    }}
+    QLabel#navigationCurrent {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+        border-radius: 8px;
+        padding: 12px;
+        font-weight: 600;
+    }}
+    QFrame#card {{
+        background: {COLORS["panel"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 12px;
+    }}
+    QLabel#fieldLabel {{
+        font-weight: 600;
+        color: {COLORS["text"]};
+    }}
+    QLineEdit {{
+        background: {COLORS["input"]};
+        color: {COLORS["text"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+        padding: 12px;
+        font-size: 18px;
+        selection-background-color: {COLORS["accent"]};
+        selection-color: {COLORS["background"]};
+    }}
+    QLineEdit:focus, QPushButton:focus {{
+        border: 1px solid {COLORS["accent"]};
+    }}
+    QPushButton {{
+        background: {COLORS["input"]};
+        color: {COLORS["text"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+        padding: 10px 16px;
+    }}
+    QPushButton:hover {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+    }}
+    QPushButton:disabled {{
+        color: {COLORS["muted"]};
+    }}
+    QStatusBar {{
+        background: {COLORS["panel"]};
+        border-top: 1px solid {COLORS["border"]};
+        color: {COLORS["muted"]};
+    }}
+    """

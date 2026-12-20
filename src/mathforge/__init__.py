@@ -1,0 +1,1 @@
+"""MathForge desktop mathematical workstation."""
