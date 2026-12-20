@@ -559,3 +559,98 @@ def test_advanced_preset_restores_parameters(window, monkeypatch):
     assert window.advanced_fields.point.text() == "1"
     assert window.advanced_fields.order.value() == 4
     assert not window.copy_button.isEnabled()
+
+
+def test_tabs_preserve_drafts_operations_and_results_without_recording_again(window):
+    tabs = window.navigation.tabs
+    assert tabs.count() == 1
+    window.expression_input.setText("1/3 + 1/6")
+    window.calculate_button.click()
+    assert window._result.text == "1/2"
+    window.calculus_nav.click()
+    assert window.expression_input.text() == ""
+    window.operation_choice.setCurrentText("Definite integral")
+    window.expression_input.setText("x^2")
+    window.calculus_fields.upper.setText("3")
+    window.algebra_nav.click()
+    window.expression_input.setText("x+1")
+    assert tabs.count() == 3
+    tabs.setCurrentIndex(0)
+    assert window.expression_input.text() == "1/3 + 1/6"
+    assert window.copy_button.isEnabled()
+    assert window.decimal_label.text() == "Decimal: 0.5"
+    assert window._result.text == "1/2"
+    assert len(window._store.entries("history")) == 1
+    tabs.setCurrentIndex(1)
+    assert window.operation_choice.currentText() == "Definite integral"
+    assert window.calculus_fields.upper.text() == "3"
+    assert window.expression_input.text() == "x^2"
+    assert not window.copy_button.isEnabled()
+    assert not window.decimal_label.isVisible()
+    window.algebra_nav.click()
+    assert tabs.count() == 3
+    assert window.expression_input.text() == "x+1"
+
+
+def test_keyboard_tab_cycle_and_compact_navigation(window):
+    window.algebra_nav.click()
+    window.activateWindow()
+    QApplication.processEvents()
+    QTest.keyClick(window.expression_input, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+    QApplication.processEvents()
+    assert window.calculator_nav.isChecked()
+    window.navigation.toggle.click()
+    assert window.navigation.sidebar.width() == 76
+    window.navigation.toggle.click()
+    assert window.navigation.sidebar.width() == 208
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.navigation.sidebar.width() == 76
+    assert not window.navigation.toggle.isVisible()
+    assert window.expression_input.isVisible()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+    window.resize(1280, 800)
+    QApplication.processEvents()
+    assert window.navigation.sidebar.width() == 208
+
+
+def test_tab_switch_locked_during_worker_and_restored_afterwards(window):
+    window.calculator_nav.click()
+    window.algebra_nav.click()
+    window.expression_input.setText("x+1")
+    window.calculate_button.click()
+    assert not window.navigation.tabs.isEnabled()
+    window.navigation.cycle(1)
+    assert window.algebra_nav.isChecked()
+    _wait_until(lambda: window.navigation.tabs.isEnabled())
+    assert window._result.text == "x + 1"
+
+
+def test_decimal_preview_and_reuse_exact_value(window):
+    window.expression_input.setText("1/3")
+    window.calculate_button.click()
+    assert window.decimal_label.text() == "Approximate decimal: 0.333333333333"
+    assert window.reuse_button.isEnabled()
+    assert window._result.text == "1/3"
+    window.expression_input.setText("1/3 + 1/6")
+    window.calculate_button.click()
+    window.reuse_button.click()
+    assert window.expression_input.text() == "1/2"
+    assert not window.decimal_label.isVisible()
+    assert not window.copy_button.isEnabled()
+    window.expression_input.setText("2^128*2^128")
+    window.calculate_button.click()
+    assert window.copy_button.isEnabled()
+    assert not window.reuse_button.isEnabled()
+
+
+def test_all_workspace_tabs_fit_compact_shell_without_duplicate_tabs(window):
+    for button in window.navigation.buttons.values():
+        button.click()
+    window.calculator_nav.click()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760
+    assert window.navigation.tabs.count() == 8
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+    assert window.expression_input.isVisible()

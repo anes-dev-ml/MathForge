@@ -4,14 +4,17 @@ from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 COLORS = {
-    "background": "#10141E",
-    "panel": "#171D29",
-    "input": "#1C2230",
-    "border": "#303747",
-    "accent": "#A5A6FF",
-    "selected": "#292D49",
-    "text": "#E9EDF7",
-    "muted": "#A0AABD",
+    "background": "#101218",
+    "panel": "#1B202A",
+    "sidebar": "#171A22",
+    "focus": "#F4CE80",
+    "ink": "#15171E",
+    "input": "#232936",
+    "border": "#373E4D",
+    "accent": "#D4B16A",
+    "selected": "#352E23",
+    "text": "#F2F3F7",
+    "muted": "#AAB3C2",
     "success": "#6ED6A0",
     "error": "#FF818B",
 }
@@ -51,7 +54,7 @@ def stylesheet() -> str:
         color: {COLORS["text"]};
     }}
     QFrame#sidebar {{
-        background: {COLORS["panel"]};
+        background: {COLORS["sidebar"]};
         border-right: 1px solid {COLORS["border"]};
     }}
     QLabel#brand {{
@@ -60,8 +63,12 @@ def stylesheet() -> str:
         font-weight: 700;
     }}
     QLabel#pageTitle {{
-        font-size: 28px;
+        font-size: 24px;
         font-weight: 700;
+    }}
+    QLabel#decimalPreview {{
+        color: {COLORS["muted"]};
+        font-size: 14px;
     }}
     QLabel#muted {{
         color: {COLORS["muted"]};
@@ -70,15 +77,38 @@ def stylesheet() -> str:
         text-align: left;
         background: transparent;
         border: 1px solid transparent;
-        padding: 12px;
+        padding: 9px 6px;
     }}
     QPushButton#navigationButton:checked {{
-
         background: {COLORS["selected"]};
         color: {COLORS["accent"]};
         border-radius: 8px;
-        padding: 12px;
+        padding: 9px 6px;
         font-weight: 600;
+    }}
+    QPushButton#railToggle {{
+        background: transparent;
+        color: {COLORS["muted"]};
+        padding: 6px;
+        border: 1px solid transparent;
+    }}
+    QPushButton#railToggle:focus, QPushButton#navigationButton:focus {{
+        border: 1px solid {COLORS["focus"]};
+    }}
+    QTabBar#workspaceTabs {{
+        background: {COLORS["sidebar"]};
+        padding: 6px 8px 0 8px;
+    }}
+    QTabBar#workspaceTabs::tab {{
+        min-height: 22px;
+        border: 1px solid {COLORS["border"]};
+        padding: 7px 13px;
+    }}
+    QTabBar#workspaceTabs::tab:selected {{
+        border-bottom: 2px solid {COLORS["accent"]};
+    }}
+    QTabBar#workspaceTabs::tab:focus {{
+        border: 1px solid {COLORS["focus"]};
     }}
     QFrame#card {{
         background: {COLORS["panel"]};
@@ -100,14 +130,14 @@ def stylesheet() -> str:
         selection-color: {COLORS["background"]};
     }}
     QLineEdit:focus, QPushButton:focus {{
-        border: 1px solid {COLORS["accent"]};
+        border: 1px solid {COLORS["focus"]};
     }}
     QPushButton {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};
         border-radius: 8px;
-        padding: 10px 16px;
+        padding: 8px 12px;
     }}
     QPushButton:hover {{
         background: {COLORS["selected"]};
@@ -118,15 +148,15 @@ def stylesheet() -> str:
     }}
     QPushButton#primaryButton {{
         background: {COLORS["accent"]};
-        color: {COLORS["background"]};
+        color: {COLORS["ink"]};
         font-weight: 600;
     }}
     QPushButton#primaryButton:hover {{
-        background: #BFC0FF;
+        background: {COLORS["focus"]};
     }}
     QPushButton#primaryButton:focus {{
         border: 2px solid {COLORS["text"]};
-        padding: 9px 15px;
+        padding: 7px 11px;
     }}
     QPushButton#primaryButton:disabled {{
         background: {COLORS["selected"]};
@@ -176,7 +206,7 @@ def stylesheet() -> str:
     QTabBar::tab {{
         background: {COLORS["input"]};
         color: {COLORS["muted"]};
-        padding: 10px 16px;
+        padding: 8px 12px;
         margin-right: 4px;
         border-top-left-radius: 8px;
         border-top-right-radius: 8px;

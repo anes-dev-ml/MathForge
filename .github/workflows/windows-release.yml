@@ -1,8 +1,7 @@
 name: Windows release
 
 on:
-  pull_request:
-    branches: [main]
+  # Package on demand, or automatically for an explicit release tag.
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -57,8 +56,8 @@ jobs:
             dist/release/SHA256SUMS.txt
           if-no-files-found: error
   publish:
-    # A pull request never publishes a release. Only an explicit version tag does.
-    if: startsWith(github.ref, 'refs/tags/')
+    # Manual packaging must never publish a release. Only an explicit version tag does.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: package
     runs-on: windows-latest
     permissions:
