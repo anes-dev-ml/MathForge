@@ -156,8 +156,20 @@ Choose **Equations** and a real or complex domain.
 ### Interactive graphing
 
 Open **Graphing** for a dedicated canvas and a scrollable expression panel.
-Add up to ten real functions of x, each with its own color and visibility.
-Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
+Add up to ten expressions, each with its own color and visibility.
+Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
+
+- Equations and inequalities involving both x and y use a bounded 161×161
+  polynomial contour grid in the worker. Supports rational coefficients and
+  total degree up to six, with numeric-only denominators. Use `<=`, `>=`
+  or their Unicode equivalents. Inequality regions are shaded, with dashed
+  strict and solid inclusive boundaries; exterior shading preserves holes.
+  Multiple explicit functions and relations can coexist. Both x and y viewport
+  changes trigger live relation resampling. Contours are approximate and small
+  features, tangencies or isolated points may be missed. Non-polynomial implicit
+  relations and chained inequalities are not supported; explicit `y=f(x)`
+  still uses the original adaptive sampler. Analyze skips implicit relations
+  and reports partial results.
 
 - Live plotting coalesces edits and viewport changes; **Plot now** records a
   history entry, while **Refresh** and live updates do not. Disable Live for
@@ -182,7 +194,8 @@ Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
   written into history or presets.
 - Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
   Saved presets/history retain visible evaluated expressions, colors and
-  x limits, not hidden rows, parameter recipes, or y limits.
+  x/y limits, not hidden rows or parameter recipes. New relation or nondefault
+  y-bound presets use preview document v4; historical V1 readers stay independent.
 
 - The original function's continuity/domain guards are checked in the
   worker. Known disconnected components are drawn separately: `1/x`,
@@ -199,7 +212,7 @@ Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
   plot is an approximation, not a proof of continuity or complete domain
   analysis. Use Fit Y or adjust bounds to inspect other ordinates.
 - The existing Matplotlib dependency provides native Qt plotting. The
-  worker returns bounded numeric coordinates in protocol v7; the UI never
+  worker returns bounded numeric coordinates in protocol v8; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
@@ -276,7 +289,7 @@ server. The calculation worker does not open the database.
 - Use **Save preset** in any mathematical workspace to name and save its inputs.
   Up to 200 presets are supported. Calculus bounds, variable and derivative
   order, equation domain/variables, matrix dimensions/entries and graph
-  functions, colors and configured x bounds are preserved. Graph functions
+  expressions, colors and configured x/y bounds are preserved. Graph functions
   are restored in sequence (blank slots are not stored). Graph samples,
   temporary pan/zoom state and the entire unsaved multi-page session are not
   persisted. Presets save drafts; their mathematical validity is checked
@@ -299,7 +312,7 @@ server. The calculation worker does not open the database.
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 7) validates the exact request/result fields,
+- The versioned JSON protocol (version 8) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 3 MiB response, 32 KiB stderr.

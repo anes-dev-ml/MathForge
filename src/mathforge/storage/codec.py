@@ -10,12 +10,16 @@ import math
 from dataclasses import asdict
 
 from mathforge.application.calculator import CalculationOperation, CalculationRequest
+from mathforge.engine.graph_relations import is_relation
+from mathforge.engine.graphing import validate_y_viewport
 
 MAX_LEGACY_BYTES = 16 * 1024
 MAX_SAVED_BYTES = MAX_LEGACY_BYTES + 64
 DOCUMENT_VERSION = 1
 SCIENTIFIC_DOCUMENT_VERSION = 2
 EXTENDED_GRAPH_DOCUMENT_VERSION = 3
+RELATION_DOCUMENT_VERSION = 4
+_Y_FIELDS = frozenset(("graph_y_lower", "graph_y_upper"))
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
     "expression",
@@ -72,8 +76,10 @@ def _text(value, limit):
         raise SavedRequestError("Invalid saved text field.")
 
 
-def _request(data, *, scientific: bool = False, extended_graph: bool = False):
-    if not isinstance(data, dict) or set(data) != _FIELDS:
+def _request(
+    data, *, scientific: bool = False, extended_graph: bool = False, relations: bool = False
+):
+    if not isinstance(data, dict) or set(data) != (_FIELDS | _Y_FIELDS if relations else _FIELDS):
         raise SavedRequestError("Unexpected or missing saved request fields.")
     for name in _TEXT_FIELDS:
         _text(data[name], 512)
@@ -81,7 +87,7 @@ def _request(data, *, scientific: bool = False, extended_graph: bool = False):
         frozenset(("scientific",))
         if scientific
         else frozenset(("graph",))
-        if extended_graph
+        if extended_graph or relations
         else _OPERATIONS
     )
     if not isinstance(data["operation"], str) or data["operation"] not in operations:
@@ -100,10 +106,14 @@ def _request(data, *, scientific: bool = False, extended_graph: bool = False):
                 _text(cell, 96)
         matrices[name] = tuple(tuple(row) for row in matrix)
     functions = data["graph_functions"]
-    if not isinstance(functions, list | tuple) or len(functions) > (10 if extended_graph else 4):
+    if not isinstance(functions, list | tuple) or len(functions) > (
+        10 if extended_graph or relations else 4
+    ):
         raise SavedRequestError("Invalid saved graph functions.")
     for function in functions:
         _text(function, 512)
+    if relations:
+        validate_y_viewport(data["graph_y_lower"], data["graph_y_upper"])
     lower, upper = data["graph_lower"], data["graph_upper"]
     for value in (lower, upper):
         if type(value) not in (int, float) or not -10000 <= value <= 10000:
@@ -124,6 +134,21 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
     """Write an explicit document version, or the original V1 disk representation."""
     try:
         data = asdict(request)
+        if legacy and any(is_relation(f) for f in request.graph_functions):
+            raise SavedRequestError("Relations require graph document v4.")
+        relations = (
+            not legacy
+            and request.operation is CalculationOperation.GRAPH
+            and (
+                any(is_relation(f) for f in request.graph_functions)
+                or (request.graph_y_lower, request.graph_y_upper) != (-10.0, 10.0)
+            )
+        )
+        if not relations:
+            if (request.graph_y_lower, request.graph_y_upper) != (-10.0, 10.0):
+                raise SavedRequestError("Nondefault y bounds require graph document v4.")
+            for field in _Y_FIELDS:
+                data.pop(field)
         # Reject new application fields until an explicit disk adapter is provided.
         scientific = not legacy and request.operation is CalculationOperation.SCIENTIFIC
         extended_graph = (
@@ -131,13 +156,19 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             and request.operation is CalculationOperation.GRAPH
             and len(request.graph_functions) > 4
         )
-        payload = asdict(_request(data, scientific=scientific, extended_graph=extended_graph))
-        payload = {key: payload[key] for key in _FIELDS}
+        payload = asdict(
+            _request(
+                data, scientific=scientific, extended_graph=extended_graph, relations=relations
+            )
+        )
+        payload = {key: payload[key] for key in (_FIELDS | _Y_FIELDS if relations else _FIELDS)}
         envelope = (
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
             else {
-                "document_version": SCIENTIFIC_DOCUMENT_VERSION
+                "document_version": RELATION_DOCUMENT_VERSION
+                if relations
+                else SCIENTIFIC_DOCUMENT_VERSION
                 if scientific
                 else EXTENDED_GRAPH_DOCUMENT_VERSION
                 if extended_graph
@@ -176,7 +207,12 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             not in (
                 (version,)
                 if legacy
-                else (version, SCIENTIFIC_DOCUMENT_VERSION, EXTENDED_GRAPH_DOCUMENT_VERSION)
+                else (
+                    version,
+                    SCIENTIFIC_DOCUMENT_VERSION,
+                    EXTENDED_GRAPH_DOCUMENT_VERSION,
+                    RELATION_DOCUMENT_VERSION,
+                )
             )
         ):
             raise SavedRequestError("Unsupported saved request version.")
@@ -184,6 +220,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             envelope[payload_key],
             scientific=not legacy and envelope[version_key] == SCIENTIFIC_DOCUMENT_VERSION,
             extended_graph=not legacy and envelope[version_key] == EXTENDED_GRAPH_DOCUMENT_VERSION,
+            relations=not legacy and envelope[version_key] == RELATION_DOCUMENT_VERSION,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error
