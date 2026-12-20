@@ -2,7 +2,7 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Interactive graphing (0.0.7).
+**Development status:** Local library and preferences (0.0.8).
 The desktop workstation supports rational arithmetic, symbolic polynomial
 operations, calculus, equation solving, linear algebra, interactive graphs and offline typeset mathematical results.
 
@@ -163,6 +163,47 @@ as the calculus workspace.
   worker returns bounded numeric coordinates in protocol v3; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
+
+### Local library and preferences
+
+The desktop uses Python's built-in SQLite database, in the per-user Qt
+`AppLocalDataLocation` folder, as `mathforge.sqlite3`. The exact path is
+visible in Library → Preferences. Nothing is synchronized or sent to a
+server. The calculation worker does not open the database.
+
+- Completed mathematical results (exact, approximate, conditional,
+  unevaluated or unbounded) are recorded with their original typed request,
+  UTC creation time, result text and note. Invalid, failed, timed-out and
+  cancelled calculations are not recorded. History is enabled by default
+  and can be disabled in Preferences without deleting existing data.
+- Open **Library** to search inputs, results and saved names, copy previously
+  recorded results and restore an input draft. Restoration never runs a
+  calculation automatically or displays an old result as a new calculation.
+- Use **Favorite** for history entries you want to keep. Normal history retains
+  the 500 most recent unstarred entries; up to 200 favorites are preserved
+  separately. Unfavoriting an old item makes it eligible for history pruning.
+  Clear history removes unstarred history only. Delete/clear require confirmation.
+- Use **Save preset** in any mathematical workspace to name and save its inputs.
+  Up to 200 presets are supported. Calculus bounds, variable and derivative
+  order, equation domain/variables, matrix dimensions/entries and graph
+  functions, colors and configured x bounds are preserved. Graph functions
+  are restored in sequence (blank slots are not stored). Graph samples,
+  temporary pan/zoom state and the entire unsaved multi-page session are not
+  persisted. Presets save drafts; their mathematical validity is checked
+  only when explicitly calculated.
+- Preferences: enable/disable automatic history, remember window size, choose
+  startup mathematical workspace. Save changes explicitly. Position and
+  maximized state are not stored.
+- SQLite transactions protect each write and retention operation. Storage
+  schema version 1 refuses unknown versions and unrelated databases rather
+  than replacing them. Saved requests use the existing protocol v3 format;
+  future schema/protocol changes require explicit migrations.
+- If opening the database fails, the app visibly falls back to a temporary
+  in-memory library without replacing the original file. A failed history
+  write does not erase a valid math result. Short SQLite lock waits avoid
+  indefinite blocking. Data is plain local SQLite, **not encrypted**.
+  Deletion is logical, not guaranteed secure erasure. To back up the local
+  library, close all MathForge instances before copying the database file.
 
 ## Computation safety and recovery
 

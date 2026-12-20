@@ -156,7 +156,7 @@ def stylesheet() -> str:
     QScrollArea#mathView QWidget {{
         background: {COLORS["input"]};
     }}
-    QPlainTextEdit#resultOutput {{
+    QPlainTextEdit#resultOutput, QPlainTextEdit#libraryDetails {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};
@@ -167,6 +167,36 @@ def stylesheet() -> str:
     }}
     QPlainTextEdit#resultOutput:focus {{
         border: 1px solid {COLORS["accent"]};
+    }}
+    QTabWidget::pane {{
+        background: {COLORS["panel"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+    }}
+    QTabBar::tab {{
+        background: {COLORS["input"]};
+        color: {COLORS["muted"]};
+        padding: 10px 16px;
+        margin-right: 4px;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
+    }}
+    QTabBar::tab:selected {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+        font-weight: 600;
+    }}
+    QTableWidget#libraryTable {{
+        border: 1px solid {COLORS["border"]};
+        gridline-color: {COLORS["border"]};
+        background: {COLORS["input"]};
+        alternate-background-color: {COLORS["panel"]};
+    }}
+    QHeaderView::section {{
+        background: {COLORS["selected"]};
+        color: {COLORS["text"]};
+        border: none;
+        padding: 6px;
     }}
     QStatusBar {{
         background: {COLORS["panel"]};

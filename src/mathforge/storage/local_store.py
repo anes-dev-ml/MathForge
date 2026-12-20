@@ -1,0 +1,416 @@
+"""Versioned SQLite repository for history, presets and preferences."""
+
+import json
+import re
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mathforge.application.calculator import (
+    MAX_NOTE,
+    MAX_RESULT_TEXT,
+    CalculationOperation,
+    CalculationRequest,
+    CalculationResult,
+    CalculationStatus,
+)
+from mathforge.application.protocol import ProtocolError, decode_request, encode_request
+from mathforge.engine.algebra import AlgebraOperation
+from mathforge.engine.calculus import CalculusOperation
+from mathforge.engine.equations import EquationOperation
+from mathforge.engine.functions import VARIABLES
+from mathforge.engine.matrices import BINARY_OPERATIONS, MatrixOperation
+
+SCHEMA_VERSION = 1
+MAX_HISTORY = 500
+MAX_FAVORITES = 200
+MAX_PRESETS = 200
+MAX_TITLE = 100
+WORKSPACES = ("calculator", "algebra", "calculus", "equations", "linear algebra", "graphing")
+RECORDABLE = frozenset(
+    {
+        CalculationStatus.EXACT,
+        CalculationStatus.APPROXIMATE,
+        CalculationStatus.UNEVALUATED,
+        CalculationStatus.CONDITIONAL,
+        CalculationStatus.DIVERGENT,
+    }
+)
+
+
+class StorageError(RuntimeError):
+    """Storage could not complete an operation without risking data integrity."""
+
+
+@dataclass(frozen=True, slots=True)
+class Preferences:
+    record_history: bool = True
+    remember_size: bool = True
+    startup_workspace: str = "calculator"
+    width: int = 1280
+    height: int = 800
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    id: int
+    kind: str
+    title: str
+    request: CalculationRequest
+    colors: tuple[str, ...]
+    created_at: str
+    status: str
+    result: str
+    note: str
+    favorite: bool
+
+
+def workspace_for(operation: CalculationOperation) -> str:
+    if operation is CalculationOperation.ARITHMETIC:
+        return "calculator"
+    if operation is CalculationOperation.GRAPH:
+        return "graphing"
+    for workspace, enum in (
+        ("algebra", AlgebraOperation),
+        ("calculus", CalculusOperation),
+        ("equations", EquationOperation),
+        ("linear algebra", MatrixOperation),
+    ):
+        if operation.value in {item.value for item in enum}:
+            return workspace
+    raise StorageError("Unknown saved operation.")
+
+
+def request_summary(request: CalculationRequest) -> str:
+    operation = request.operation
+    if operation is CalculationOperation.GRAPH:
+        expressions = "; ".join(request.graph_functions)
+        return f"{expressions}  |  x: {request.graph_lower:g} to {request.graph_upper:g}"
+    if workspace_for(operation) == "linear algebra":
+        summary = f"A = {request.matrix_a}"
+        return f"{summary}\nB = {request.matrix_b}" if request.matrix_b else summary
+    summary = request.expression
+    if workspace_for(operation) == "equations":
+        return f"{summary}\nVariables: {request.variables}; domain: {request.domain}"
+    if workspace_for(operation) == "calculus":
+        summary += f"  |  variable: {request.variable}"
+        if operation is CalculationOperation.DERIVATIVE:
+            summary += f"; order: {request.order}"
+        elif operation is CalculationOperation.DEFINITE_INTEGRAL:
+            summary += f"; bounds: {request.lower} to {request.upper}"
+        elif operation is CalculationOperation.LIMIT:
+            summary += f"; point: {request.point}; direction: {request.direction}"
+    return summary
+
+
+def _validate_request(request: CalculationRequest, colors: tuple[str, ...]) -> bytes:
+    try:
+        payload = encode_request(request)
+    except ProtocolError as error:
+        raise StorageError(f"Cannot save these inputs: {error}") from error
+    workspace = workspace_for(request.operation)
+    if workspace == "graphing":
+        if not request.graph_functions or any(not item.strip() for item in request.graph_functions):
+            raise StorageError("Enter at least one graph function.")
+        if len(colors) != len(request.graph_functions):
+            raise StorageError("Graph color count does not match its functions.")
+    elif colors:
+        raise StorageError("Only graphs can have curve colors.")
+    if any(
+        not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color)
+        for color in colors
+    ):
+        raise StorageError("Invalid saved graph color.")
+    if workspace == "linear algebra":
+        matrices = [request.matrix_a]
+        if MatrixOperation(request.operation) in BINARY_OPERATIONS:
+            matrices.append(request.matrix_b)
+        for matrix in matrices:
+            if not matrix or not matrix[0] or any(len(row) != len(matrix[0]) for row in matrix):
+                raise StorageError("Save a nonempty rectangular matrix.")
+    elif workspace != "graphing" and not request.expression.strip():
+        raise StorageError("Enter mathematical input before saving.")
+    if workspace == "calculus" and (
+        request.variable not in VARIABLES or request.direction not in ("both", "left", "right")
+    ):
+        raise StorageError("Invalid saved calculus controls.")
+    if workspace == "equations" and request.domain not in ("real", "complex"):
+        raise StorageError("Invalid saved equation domain.")
+    return payload
+
+
+def _validate_preferences(preferences: Preferences) -> None:
+    if (
+        type(preferences.record_history) is not bool
+        or type(preferences.remember_size) is not bool
+        or preferences.startup_workspace not in WORKSPACES
+        or type(preferences.width) is not int
+        or type(preferences.height) is not int
+        or not 760 <= preferences.width <= 10000
+        or not 480 <= preferences.height <= 10000
+    ):
+        raise StorageError("Invalid application preferences.")
+
+
+class LocalStore:
+    """One desktop-thread connection. Every modification is atomic."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = str(path)
+        self._db: sqlite3.Connection | None = None
+        try:
+            if self.path != ":memory:":
+                Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(self.path, timeout=0.2)
+            self._db.row_factory = sqlite3.Row
+            with self._transaction() as db:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
+                    if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name NOT LIKE 'sqlite_%' LIMIT 1"
+                    ).fetchone():
+                        raise StorageError("Unrecognized database. Existing data was left intact.")
+                    db.execute("""
+                        CREATE TABLE entries (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            kind TEXT NOT NULL CHECK(kind IN ('history','preset')),
+                            title TEXT NOT NULL,
+                            request BLOB NOT NULL,
+                            colors TEXT NOT NULL,
+                            created_at TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            result TEXT NOT NULL,
+                            note TEXT NOT NULL,
+                            favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1))
+                        )
+                    """)
+                    db.execute("CREATE INDEX entries_kind ON entries(kind, id DESC)")
+                    db.execute("""
+                        CREATE TABLE preferences (
+                            id INTEGER PRIMARY KEY CHECK(id=1),
+                            record_history INTEGER NOT NULL CHECK(record_history IN (0,1)),
+                            remember_size INTEGER NOT NULL CHECK(remember_size IN (0,1)),
+                            startup_workspace TEXT NOT NULL,
+                            width INTEGER NOT NULL,
+                            height INTEGER NOT NULL
+                        )
+                    """)
+                    db.execute("INSERT INTO preferences VALUES (1, 1, 1, 'calculator', 1280, 800)")
+                    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                elif version != SCHEMA_VERSION:
+                    raise StorageError("Unsupported local database version; data was left intact.")
+                # Verify the expected schema rather than silently recreating damaged tables.
+                db.execute(
+                    "SELECT id, kind, title, request, colors, created_at, status, result, "
+                    "note, favorite FROM entries LIMIT 0"
+                )
+                db.execute(
+                    "SELECT record_history, remember_size, startup_workspace, width, "
+                    "height FROM preferences LIMIT 0"
+                )
+            self.load_preferences()
+        except (OSError, sqlite3.Error, StorageError) as error:
+            self.close()
+            raise StorageError("Could not open the local MathForge database.") from error
+
+    @contextmanager
+    def _transaction(self):
+        if self._db is None:
+            raise StorageError("Local database is closed.")
+        try:
+            with self._db as db:
+                db.execute("BEGIN IMMEDIATE")
+                yield db
+        except sqlite3.Error as error:
+            raise StorageError("Local storage operation failed; changes were not saved.") from error
+
+    def close(self) -> None:
+        if self._db is not None:
+            self._db.close()
+            self._db = None
+
+    def _read(self, sql: str, params=()):
+        if self._db is None:
+            raise StorageError("Local database is closed.")
+        try:
+            return self._db.execute(sql, params).fetchall()
+        except sqlite3.Error as error:
+            raise StorageError("Could not read local data.") from error
+
+    def _insert(self, db, kind, title, request, colors, status="", result="", note="") -> int:
+        payload = _validate_request(request, colors)
+        cursor = db.execute(
+            "INSERT INTO entries(kind,title,request,colors,created_at,status,result,note) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                kind,
+                title,
+                payload,
+                json.dumps(colors),
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                status,
+                result,
+                note,
+            ),
+        )
+        return cursor.lastrowid
+
+    def record(
+        self, request: CalculationRequest, result: CalculationResult, colors=()
+    ) -> int | None:
+        if result.status not in RECORDABLE:
+            return None
+        if len(result.text) > MAX_RESULT_TEXT or len(result.note) > MAX_NOTE:
+            raise StorageError("Result exceeds storage limits.")
+        with self._transaction() as db:
+            entry_id = self._insert(
+                db, "history", "", request, colors, result.status.value, result.text, result.note
+            )
+            db.execute(
+                "DELETE FROM entries WHERE kind='history' AND favorite=0 AND id NOT IN "
+                "(SELECT id FROM entries WHERE kind='history' AND favorite=0 "
+                "ORDER BY id DESC LIMIT ?)",
+                (MAX_HISTORY,),
+            )
+            return entry_id
+
+    def save_preset(self, title: str, request: CalculationRequest, colors=()) -> int:
+        title = title.strip()
+        if not title or len(title) > MAX_TITLE:
+            raise StorageError("Name the preset using 1 to 100 characters.")
+        with self._transaction() as db:
+            if (
+                db.execute("SELECT count(*) FROM entries WHERE kind='preset'").fetchone()[0]
+                >= MAX_PRESETS
+            ):
+                raise StorageError("Preset limit reached. Delete a preset first.")
+            return self._insert(db, "preset", title, request, colors)
+
+    def entries(self, kind: str, *, favorites_only: bool = False) -> list[Entry]:
+        if kind not in ("history", "preset"):
+            raise StorageError("Unknown entry category.")
+        query = "SELECT * FROM entries WHERE kind=?"
+        if favorites_only:
+            query += " AND favorite=1"
+        limit = MAX_PRESETS if kind == "preset" else MAX_HISTORY + MAX_FAVORITES
+        rows = self._read(query + " ORDER BY id DESC LIMIT ?", (kind, limit + 1))
+        if len(rows) > limit:
+            raise StorageError("Local data exceeds its entry limit.")
+        try:
+            entries = []
+            for row in rows:
+                request = decode_request(row["request"])
+                if not isinstance(row["colors"], str) or len(row["colors"]) > 128:
+                    raise ValueError("Invalid saved colors.")
+                colors_raw = json.loads(row["colors"])
+                if not isinstance(colors_raw, list):
+                    raise ValueError("Invalid saved colors.")
+                colors = tuple(colors_raw)
+                _validate_request(request, colors)
+                if (
+                    row["favorite"] not in (0, 1)
+                    or not isinstance(row["title"], str)
+                    or len(row["title"]) > MAX_TITLE
+                    or not isinstance(row["result"], str)
+                    or len(row["result"]) > MAX_RESULT_TEXT
+                    or not isinstance(row["note"], str)
+                    or len(row["note"]) > MAX_NOTE
+                    or (kind == "history" and row["status"] not in RECORDABLE)
+                ):
+                    raise ValueError("Invalid saved metadata.")
+                entries.append(
+                    Entry(
+                        row["id"],
+                        kind,
+                        row["title"],
+                        request,
+                        colors,
+                        row["created_at"],
+                        row["status"],
+                        row["result"],
+                        row["note"],
+                        bool(row["favorite"]),
+                    )
+                )
+            return entries
+        except (ProtocolError, ValueError, TypeError, StorageError) as error:
+            raise StorageError("A saved item is invalid or uses an unsupported version.") from error
+
+    def set_favorite(self, entry_id: int, favorite: bool) -> None:
+        with self._transaction() as db:
+            if (
+                favorite
+                and db.execute(
+                    "SELECT count(*) FROM entries WHERE kind='history' AND favorite=1"
+                ).fetchone()[0]
+                >= MAX_FAVORITES
+            ):
+                raise StorageError("Favorite limit reached. Unfavorite an entry first.")
+            cursor = db.execute(
+                "UPDATE entries SET favorite=? WHERE id=? AND kind='history'",
+                (int(favorite), entry_id),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("History item no longer exists.")
+            if not favorite:
+                db.execute(
+                    "DELETE FROM entries WHERE kind='history' AND favorite=0 AND id NOT IN "
+                    "(SELECT id FROM entries WHERE kind='history' AND favorite=0 "
+                    "ORDER BY id DESC LIMIT ?)",
+                    (MAX_HISTORY,),
+                )
+
+    def delete(self, entry_id: int) -> None:
+        with self._transaction() as db:
+            db.execute("DELETE FROM entries WHERE id=?", (entry_id,))
+
+    def clear_history(self) -> None:
+        with self._transaction() as db:
+            db.execute("DELETE FROM entries WHERE kind='history' AND favorite=0")
+
+    def load_preferences(self) -> Preferences:
+        rows = self._read("SELECT * FROM preferences WHERE id=1")
+        if len(rows) != 1 or any(
+            rows[0][key] not in (0, 1) for key in ("record_history", "remember_size")
+        ):
+            raise StorageError("Saved preferences are invalid.")
+        row = rows[0]
+        preferences = Preferences(
+            bool(row["record_history"]),
+            bool(row["remember_size"]),
+            row["startup_workspace"],
+            row["width"],
+            row["height"],
+        )
+        _validate_preferences(preferences)
+        return preferences
+
+    def save_preferences(self, preferences: Preferences) -> None:
+        _validate_preferences(preferences)
+        with self._transaction() as db:
+            cursor = db.execute(
+                "UPDATE preferences SET record_history=?, remember_size=?, startup_workspace=?, "
+                "width=?, height=? WHERE id=1",
+                (
+                    preferences.record_history,
+                    preferences.remember_size,
+                    preferences.startup_workspace,
+                    preferences.width,
+                    preferences.height,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("Saved preferences are missing.")
+
+    def save_window_size(self, width: int, height: int) -> None:
+        # Update only geometry; another open window may have changed preferences.
+        if not 760 <= width <= 10000 or not 480 <= height <= 10000:
+            raise StorageError("Window size exceeds storage limits.")
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE preferences SET width=?, height=? WHERE id=1 AND remember_size=1",
+                (width, height),
+            )

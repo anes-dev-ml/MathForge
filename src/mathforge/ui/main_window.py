@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -25,10 +26,18 @@ from mathforge.application.calculator import (
     CalculationStatus,
     calculate,
 )
+from mathforge.storage.local_store import (
+    Entry,
+    LocalStore,
+    Preferences,
+    StorageError,
+    workspace_for,
+)
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.graph_workspace import GraphWorkspace
+from mathforge.ui.library_workspace import LibraryWorkspace
 from mathforge.ui.math_renderer import render_math
 from mathforge.ui.matrix_fields import MatrixFields
 
@@ -36,14 +45,22 @@ from mathforge.ui.matrix_fields import MatrixFields
 class MainWindow(QMainWindow):
     """Own the main layout and coordinate the arithmetic use case."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: LocalStore | None = None, storage_warning: str = "") -> None:
         super().__init__()
+        self._store = store if store is not None else LocalStore(":memory:")
+        self._preferences = self._store.load_preferences()
+        self._pending_request: CalculationRequest | None = None
+        self._pending_colors: tuple[str, ...] = ()
+        self._storage_warning = storage_warning
         self._workspace = "calculator"
         self._result: CalculationResult | None = None
         self._worker = CalculationWorker(self)
         self._worker.finished.connect(self._show_result)
         self.setWindowTitle("MathForge")
-        self.resize(1280, 800)
+        self.resize(
+            self._preferences.width if self._preferences.remember_size else 1280,
+            self._preferences.height if self._preferences.remember_size else 800,
+        )
         self.setMinimumSize(760, 480)
 
         root = QWidget()
@@ -58,6 +75,7 @@ class MainWindow(QMainWindow):
         self.graph_workspace = GraphWorkspace()
         self.graph_workspace.requested.connect(self._start_graph)
         self.graph_workspace.cancel_requested.connect(self._cancel_calculation)
+        self.graph_workspace.save_preset_requested.connect(self._save_preset)
         self.graph_scroll = QScrollArea()
         self.graph_scroll.setObjectName("workspaceScroll")
         self.graph_scroll.setWidgetResizable(True)
@@ -65,10 +83,22 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.workspace_scroll)
         self.pages.addWidget(self.graph_scroll)
+        self.library_workspace = LibraryWorkspace(self._store, self._preferences, storage_warning)
+        self.library_workspace.restore_requested.connect(self._restore_entry)
+        self.library_workspace.preferences_changed.connect(self._preferences_changed)
+        self.library_scroll = QScrollArea()
+        self.library_scroll.setObjectName("workspaceScroll")
+        self.library_scroll.setWidgetResizable(True)
+        self.library_scroll.setWidget(self.library_workspace)
+        self.pages.addWidget(self.library_scroll)
         root_layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
 
         self.statusBar().showMessage("Ready")
+        self.storage_indicator = QLabel("Session-only storage" if storage_warning else "")
+        self.storage_indicator.setToolTip(storage_warning)
+        self.storage_indicator.setVisible(bool(storage_warning))
+        self.statusBar().addPermanentWidget(self.storage_indicator)
         self.statusBar().addPermanentWidget(QLabel("Offline"))
         self._focus_shortcut = QShortcut(QKeySequence("Ctrl+L"), self)
         self._focus_shortcut.activated.connect(self._focus_input)
@@ -76,7 +106,7 @@ class MainWindow(QMainWindow):
         self._calculate_shortcut.activated.connect(self._calculate)
         self._cancel_shortcut = QShortcut(QKeySequence("Escape"), self)
         self._cancel_shortcut.activated.connect(self._cancel_calculation)
-        self.expression_input.setFocus()
+        self._select_workspace(self._preferences.startup_workspace)
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -84,7 +114,7 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(18, 24, 18, 24)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         brand = QLabel("MathForge")
         brand.setObjectName("brand")
@@ -96,6 +126,7 @@ class MainWindow(QMainWindow):
         self.equations_nav = QPushButton("Equations")
         self.matrices_nav = QPushButton("Linear algebra")
         self.graph_nav = QPushButton("Graphing")
+        self.library_nav = QPushButton("Library")
         for button in (
             self.calculator_nav,
             self.algebra_nav,
@@ -103,6 +134,7 @@ class MainWindow(QMainWindow):
             self.equations_nav,
             self.matrices_nav,
             self.graph_nav,
+            self.library_nav,
         ):
             button.setObjectName("navigationButton")
             button.setCheckable(True)
@@ -114,6 +146,7 @@ class MainWindow(QMainWindow):
         self.equations_nav.clicked.connect(lambda: self._select_workspace("equations"))
         self.matrices_nav.clicked.connect(lambda: self._select_workspace("linear algebra"))
         self.graph_nav.clicked.connect(lambda: self._select_workspace("graphing"))
+        self.library_nav.clicked.connect(lambda: self._select_workspace("library"))
         layout.addStretch()
         return sidebar
 
@@ -183,6 +216,10 @@ class MainWindow(QMainWindow):
         self.expression_input.returnPressed.connect(self._calculate)
         action_row = QHBoxLayout()
         action_row.addWidget(self.calculate_button, 1)
+        self.save_preset_button = QPushButton("Save preset")
+        self.save_preset_button.setEnabled(False)
+        self.save_preset_button.clicked.connect(self._save_preset)
+        action_row.addWidget(self.save_preset_button)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._cancel_calculation)
         self.cancel_button.hide()
@@ -257,6 +294,13 @@ class MainWindow(QMainWindow):
         self.equations_nav.setChecked(workspace == "equations")
         self.matrices_nav.setChecked(workspace == "linear algebra")
         self.graph_nav.setChecked(workspace == "graphing")
+        self.library_nav.setChecked(workspace == "library")
+        if workspace == "library":
+            self.pages.setCurrentWidget(self.library_scroll)
+            self.library_workspace.refresh()
+            self.statusBar().showMessage("Ready")
+            self._focus_input()
+            return
         if workspace == "graphing":
             self.pages.setCurrentWidget(self.graph_scroll)
             self.statusBar().showMessage("Ready")
@@ -356,7 +400,9 @@ class MainWindow(QMainWindow):
         )
 
     def _focus_input(self) -> None:
-        if self._workspace == "graphing":
+        if self._workspace == "library":
+            self.library_workspace.search.setFocus()
+        elif self._workspace == "graphing":
             self.graph_workspace.inputs[0].setFocus()
         elif self._workspace == "linear algebra":
             self.matrix_fields.a.table.setFocus()
@@ -376,6 +422,7 @@ class MainWindow(QMainWindow):
         self._result = None
         self.clear_button.setEnabled(bool(text))
         self.calculate_button.setEnabled(not self._worker.busy and self._has_input())
+        self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
         # Edited input invalidates the previous output; never imply it still matches.
         self.result_output.clear()
         self.formula_label.clear()
@@ -393,30 +440,110 @@ class MainWindow(QMainWindow):
         self.expression_input.clear()
         self.expression_input.setFocus()
 
+    def _capture_math_request(self) -> CalculationRequest:
+        expression = self.expression_input.text()
+        if self._workspace == "calculator":
+            return CalculationRequest(expression)
+        operation = CalculationOperation(self.operation_choice.currentData())
+        if self._workspace == "calculus":
+            return self.calculus_fields.request(expression, operation)
+        if self._workspace == "equations":
+            return self.equation_fields.request(expression, operation)
+        if self._workspace == "linear algebra":
+            # Commit the active cell editor before taking the request snapshot.
+            self.calculate_button.setFocus()
+            return self.matrix_fields.request(operation)
+        return CalculationRequest(expression, operation)
+
     def _calculate(self) -> None:
+        if self._workspace == "library":
+            return
         if self._workspace == "graphing":
             self.graph_workspace.plot()
             return
-        expression = self.expression_input.text()
         if not self._has_input() or self._worker.busy:
             return
+        request = self._capture_math_request()
+        self._pending_request = request
+        self._pending_colors = ()
         if self._workspace != "calculator":
-            operation = CalculationOperation(self.operation_choice.currentData())
-            if self._workspace == "calculus":
-                request = self.calculus_fields.request(expression, operation)
-            elif self._workspace == "equations":
-                request = self.equation_fields.request(expression, operation)
-            elif self._workspace == "linear algebra":
-                # Commit the active cell editor before taking the request snapshot.
-                self.calculate_button.setFocus()
-                request = self.matrix_fields.request(operation)
-            else:
-                request = CalculationRequest(expression, operation)
-            self._update_draft_state(expression)
+            self._update_draft_state(self.expression_input.text())
             self._set_busy(True)
             self._worker.start(request)
         else:
-            self._show_result(calculate(CalculationRequest(expression)))
+            self._show_result(calculate(request))
+
+    def _save_preset(self) -> None:
+        if self._worker.busy or self._workspace == "library":
+            return
+        if self._workspace == "graphing":
+            request, colors = self.graph_workspace.capture()
+        else:
+            request, colors = self._capture_math_request(), ()
+        title, accepted = QInputDialog.getText(self, "Save preset", "Preset name:")
+        if not accepted:
+            return
+        try:
+            self._store.save_preset(title, request, colors)
+        except StorageError as error:
+            self.statusBar().showMessage(str(error))
+            return
+        self.statusBar().showMessage("Preset saved to local library")
+
+    def _restore_entry(self, entry: Entry) -> None:
+        if self._worker.busy:
+            return
+        request = entry.request
+        workspace = workspace_for(request.operation)
+        self._select_workspace(workspace)
+        if workspace == "graphing":
+            self.graph_workspace.restore(request, entry.colors)
+        else:
+            if workspace != "calculator":
+                self.operation_choice.setCurrentIndex(
+                    self.operation_choice.findData(request.operation.value)
+                )
+            self.expression_input.setText(request.expression)
+            if workspace == "calculus":
+                fields = self.calculus_fields
+                fields.variable.setCurrentText(request.variable)
+                fields.order.setValue(request.order)
+                fields.lower.setText(request.lower)
+                fields.upper.setText(request.upper)
+                fields.point.setText(request.point)
+                fields.direction.setCurrentIndex(fields.direction.findData(request.direction))
+            elif workspace == "equations":
+                self.equation_fields.variables.setText(request.variables)
+                self.equation_fields.domain.setCurrentIndex(
+                    self.equation_fields.domain.findData(request.domain)
+                )
+                self.equation_fields.equations.setPlainText(
+                    request.expression
+                    if request.operation is CalculationOperation.LINEAR_SYSTEM
+                    else ""
+                )
+            elif workspace == "linear algebra":
+                self.matrix_fields.a.restore(request.matrix_a)
+                if request.matrix_b:
+                    self.matrix_fields.b.restore(request.matrix_b)
+            self._update_draft_state(self.expression_input.text())
+        self.statusBar().showMessage("Inputs restored; calculate when ready")
+
+    def _preferences_changed(self, preferences: Preferences) -> None:
+        self._preferences = preferences
+
+    def _record_result(self, result: CalculationResult) -> None:
+        request, colors = self._pending_request, self._pending_colors
+        self._pending_request, self._pending_colors = None, ()
+        if request is not None and self._preferences.record_history:
+            try:
+                self._store.record(request, result, colors)
+            except StorageError as error:
+                # Storage problems must never erase a valid mathematical result.
+                self.storage_indicator.setText("History not saved")
+                self.storage_indicator.setToolTip(str(error))
+                self.storage_indicator.show()
+                self.statusBar().showMessage(str(error))
 
     def _set_navigation_busy(self, busy: bool) -> None:
         for widget in (
@@ -426,10 +553,13 @@ class MainWindow(QMainWindow):
             self.equations_nav,
             self.matrices_nav,
             self.graph_nav,
+            self.library_nav,
         ):
             widget.setEnabled(not busy)
 
     def _start_graph(self, request: CalculationRequest) -> None:
+        self._pending_request = request
+        _, self._pending_colors = self.graph_workspace.capture()
         self._set_navigation_busy(True)
         self.statusBar().showMessage("Sampling…")
         self._worker.start(request)
@@ -446,6 +576,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy)
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))
         self.calculate_button.setEnabled(not busy and self._has_input())
+        self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         if busy:
@@ -465,6 +596,7 @@ class MainWindow(QMainWindow):
             self._set_navigation_busy(False)
             self.graph_workspace.finish(result)
             self.statusBar().showMessage(result.status.value.capitalize())
+            self._record_result(result)
             return
         self._set_busy(False)
         self._result = result
@@ -516,6 +648,7 @@ class MainWindow(QMainWindow):
 
         if self._workspace in ("calculus", "equations", "linear algebra"):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
+        self._record_result(result)
 
     def _copy_result(self) -> None:
         if self.copy_button.isEnabled() and self._result is not None:
@@ -529,4 +662,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._worker.shutdown()
+        try:
+            if self._preferences.remember_size:
+                self._store.save_window_size(self.width(), self.height())
+        except StorageError:
+            # Never block application shutdown on an unavailable database.
+            pass
+        finally:
+            self._store.close()
         super().closeEvent(event)

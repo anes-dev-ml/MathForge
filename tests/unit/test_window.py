@@ -322,3 +322,195 @@ def test_graph_invalid_input_recovers(window):
     graph.inputs[0].setText("x")
     graph.plot_button.click()
     _wait_until(lambda: graph._result is not None)
+
+
+def test_library_history_search_favorite_and_restore(window):
+    window.expression_input.setText("1/3+1/6")
+    window.calculate_button.click()
+    window.expression_input.setText("4/5")
+    window.calculate_button.click()
+    window.library_nav.click()
+    library = window.library_workspace
+    assert library.table.rowCount() == 2
+    library.search.setText("1/3")
+    assert library.table.rowCount() == 1
+    library.table.selectRow(0)
+    assert "1/2" in library.detail.toPlainText()
+    library.copy_button.click()
+    assert QApplication.clipboard().text() == "1/2"
+    library.favorite_button.click()
+    library.search.clear()
+    library.mode.setCurrentText("Favorites")
+    assert library.table.rowCount() == 1
+    library.table.selectRow(0)
+    library.restore_button.click()
+    assert window.expression_input.text() == "1/3+1/6"
+    assert not window.copy_button.isEnabled()
+
+
+def test_calculus_preset_round_trip(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Integral practice", True))
+    window.calculus_nav.click()
+    window.operation_choice.setCurrentText("Definite integral")
+    window.calculus_fields.variable.setCurrentText("t")
+    window.calculus_fields.lower.setText("1")
+    window.calculus_fields.upper.setText("3")
+    window.expression_input.setText("t^2")
+    window.save_preset_button.click()
+    window.calculator_nav.click()
+    window.library_nav.click()
+    library = window.library_workspace
+    library.mode.setCurrentText("Saved presets")
+    assert library.table.rowCount() == 1
+    library.table.selectRow(0)
+    library.restore_button.click()
+    assert window.operation_choice.currentText() == "Definite integral"
+    assert window.expression_input.text() == "t^2"
+    assert window.calculus_fields.variable.currentText() == "t"
+    assert window.calculus_fields.lower.text() == "1"
+    assert window.calculus_fields.upper.text() == "3"
+    assert not window.copy_button.isEnabled()
+
+
+def test_matrix_preset_restore(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Matrix multiplication", True))
+    window.matrices_nav.click()
+    window.operation_choice.setCurrentText("A × B")
+    a, b = window.matrix_fields.a, window.matrix_fields.b
+    a.rows.setValue(1)
+    a.table.item(0, 0).setText("1/3")
+    a.table.item(0, 1).setText("2")
+    b.columns.setValue(1)
+    b.table.item(0, 0).setText("3")
+    b.table.item(1, 0).setText("4")
+    window.save_preset_button.click()
+    a.rows.setValue(2)
+    b.columns.setValue(2)
+    window.library_nav.click()
+    library = window.library_workspace
+    library.mode.setCurrentText("Saved presets")
+    library.table.selectRow(0)
+    library.restore_button.click()
+    assert a.values() == (("1/3", "2"),)
+    assert b.values() == (("3",), ("4",))
+    assert window.operation_choice.currentText() == "A × B"
+    assert not window.copy_button.isEnabled()
+
+
+def test_graph_preset_restores_functions_view_and_colors(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Reciprocal", True))
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.inputs[0].setText("")
+    graph.inputs[2].setText("1/x")
+    graph.colors[2].setCurrentText("Sky")
+    graph.lower.setValue(-3)
+    graph.upper.setValue(4)
+    graph.save_button.click()
+    graph.inputs[2].clear()
+    window.library_nav.click()
+    library = window.library_workspace
+    library.mode.setCurrentText("Saved presets")
+    library.table.selectRow(0)
+    library.restore_button.click()
+    assert graph.inputs[0].text() == "1/x"
+    assert graph.colors[0].currentText() == "Sky"
+    assert graph.lower.value() == -3 and graph.upper.value() == 4
+    assert graph._result is None
+
+
+def test_preferences_disable_automatic_history(window):
+    window.library_nav.click()
+    library = window.library_workspace
+    library.tabs.setCurrentIndex(1)
+    library.history_enabled.setChecked(False)
+    library.startup.setCurrentText("Calculus")
+    library.save_preferences_button.click()
+    window.calculator_nav.click()
+    window.expression_input.setText("2+3")
+    window.calculate_button.click()
+    assert window.copy_button.isEnabled()
+    assert not window._store.entries("history")
+    assert window._store.load_preferences().startup_workspace == "calculus"
+
+
+def test_history_storage_failure_does_not_erase_result(window, monkeypatch):
+    from mathforge.storage.local_store import StorageError
+
+    def fail(*_args):
+        raise StorageError("Test database unavailable.")
+
+    monkeypatch.setattr(window._store, "record", fail)
+    window.expression_input.setText("2+3")
+    window.calculate_button.click()
+    assert window.copy_button.isEnabled()
+    assert window.result_output.toPlainText() == "5"
+    assert window.storage_indicator.isVisible()
+
+
+def test_window_reopen_uses_saved_preferences_and_history(app, tmp_path):
+    from mathforge.storage.local_store import LocalStore, Preferences
+
+    path = tmp_path / "history.sqlite3"
+    store = LocalStore(path)
+    store.save_preferences(Preferences(startup_workspace="algebra", width=900, height=600))
+    first = MainWindow(store)
+    first.show()
+    QApplication.processEvents()
+    assert first.algebra_nav.isChecked()
+    assert (first.width(), first.height()) == (900, 600)
+    first.calculator_nav.click()
+    first.expression_input.setText("1/7")
+    first.calculate_button.click()
+    first.resize(950, 650)
+    first.close()
+    reopened = MainWindow(LocalStore(path))
+    reopened.show()
+    QApplication.processEvents()
+    assert reopened.algebra_nav.isChecked()
+    assert (reopened.width(), reopened.height()) == (950, 650)
+    reopened.library_nav.click()
+    assert reopened.library_workspace.table.rowCount() == 1
+    reopened.close()
+
+
+def test_library_clear_requires_confirmation_and_keeps_favorite(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    window.expression_input.setText("1+1")
+    window.calculate_button.click()
+    window.expression_input.setText("2+2")
+    window.calculate_button.click()
+    window.library_nav.click()
+    library = window.library_workspace
+    library.table.selectRow(0)
+    library.favorite_button.click()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
+    library.clear_button.click()
+    assert library.table.rowCount() == 2
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    library.clear_button.click()
+    assert library.table.rowCount() == 1
+    assert window._store.entries("history")[0].favorite
+
+
+def test_session_only_warning_does_not_block_math(app):
+    from mathforge.storage.local_store import LocalStore
+
+    widget = MainWindow(LocalStore(":memory:"), "Local database unavailable.")
+    widget.show()
+    QApplication.processEvents()
+    assert widget.storage_indicator.isVisible()
+    widget.expression_input.setText("2+3")
+    widget.calculate_button.click()
+    assert widget.copy_button.isEnabled()
+    widget.library_nav.click()
+    assert widget.library_workspace.warning.isVisible()
+    assert widget.library_workspace.table.rowCount() == 1
+    widget.close()
