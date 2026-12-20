@@ -66,7 +66,14 @@ def stylesheet() -> str:
     QLabel#muted {{
         color: {COLORS["muted"]};
     }}
-    QLabel#navigationCurrent {{
+    QPushButton#navigationButton {{
+        text-align: left;
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 12px;
+    }}
+    QPushButton#navigationButton:checked {{
+
         background: {COLORS["selected"]};
         color: {COLORS["accent"]};
         border-radius: 8px;
@@ -125,13 +132,32 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["muted"]};
     }}
+    QComboBox {{
+        background: {COLORS["input"]};
+        color: {COLORS["text"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+        min-height: 32px;
+        padding: 4px 12px;
+    }}
+    QScrollArea#workspaceScroll {{
+        border: none;
+        background: {COLORS["background"]};
+    }}
+    QScrollArea#mathView {{
+        background: {COLORS["input"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+    }}
+    QScrollArea#mathView QWidget {{
+        background: {COLORS["input"]};
+    }}
     QPlainTextEdit#resultOutput {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};
         border-radius: 8px;
         padding: 10px;
-        font-size: 18px;
         selection-background-color: {COLORS["accent"]};
         selection-color: {COLORS["background"]};
     }}
