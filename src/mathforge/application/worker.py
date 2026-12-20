@@ -18,7 +18,13 @@ def main() -> int:
         data = json.loads(sys.stdin.buffer.read(8193))
         if not isinstance(data["expression"], str):
             raise ValueError("Expression must be text.")
-        request = CalculationRequest(data["expression"], CalculationOperation(data["operation"]))
+        for name in ("variable", "lower", "upper", "point", "direction"):
+            if name in data and not isinstance(data[name], str):
+                raise ValueError("Expected a text parameter.")
+        if "order" in data and type(data["order"]) is not int:
+            raise ValueError("Expected an integer order.")
+        data["operation"] = CalculationOperation(data["operation"])
+        request = CalculationRequest(**data)
         result = calculate(request)
     except (ValueError, KeyError, TypeError):
         result = CalculationResult(CalculationStatus.INVALID, "Invalid calculation request.")

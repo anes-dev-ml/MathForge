@@ -1,0 +1,167 @@
+"""Restricted real-function grammar for the calculus workspace."""
+
+import ast
+from dataclasses import dataclass
+
+from sympy import (
+    E,
+    Expr,
+    Rational,
+    S,
+    Symbol,
+    acos,
+    asin,
+    atan,
+    cos,
+    exp,
+    log,
+    oo,
+    pi,
+    sin,
+    sqrt,
+    tan,
+)
+
+from mathforge.engine.parsing import (
+    CalculationLimit,
+    InvalidExpression,
+    UndefinedExpression,
+    check_depth,
+    parse_expression,
+    read_literal,
+)
+
+VARIABLES = ("x", "t", "y", "z", "a", "b", "c")
+_FUNCTIONS = {
+    "sin": sin,
+    "cos": cos,
+    "tan": tan,
+    "asin": asin,
+    "acos": acos,
+    "atan": atan,
+    "exp": exp,
+    "log": log,
+    "ln": log,
+    "sqrt": sqrt,
+}
+_CONSTANTS = {"e": E, "pi": pi}
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedFunction:
+    expression: Expr
+    guards: tuple[Expr, ...]
+
+
+def parse_function(
+    source: str, variable: Symbol | None, *, infinity: bool = False
+) -> ParsedFunction:
+    """Construct SymPy expressions explicitly; preserve domain-sensitive subexpressions."""
+    tree, normalized = parse_expression(source, symbolic=True)
+    guards: list[Expr] = []
+    result = _evaluate(tree, normalized, variable, infinity, guards, 0)
+    return ParsedFunction(result, tuple(guards))
+
+
+def _evaluate(
+    node: ast.expr,
+    source: str,
+    variable: Symbol | None,
+    infinity: bool,
+    guards: list[Expr],
+    depth: int,
+) -> Expr:
+    check_depth(depth)
+
+    def child(item: ast.expr) -> Expr:
+        return _evaluate(item, source, variable, infinity, guards, depth + 1)
+
+    if isinstance(node, ast.Constant):
+        result = read_literal(node, source)
+    elif isinstance(node, ast.Name):
+        if variable is not None and node.id == variable.name:
+            result = variable
+        elif node.id in _CONSTANTS:
+            result = _CONSTANTS[node.id]
+        elif infinity and node.id == "oo":
+            result = oo
+        else:
+            raise InvalidExpression(
+                f"Unknown name: {node.id}. Select the variable and use supported functions."
+            )
+    elif isinstance(node, ast.Call):
+        if (
+            not isinstance(node.func, ast.Name)
+            or node.func.id not in _FUNCTIONS
+            or len(node.args) != 1
+            or node.keywords
+        ):
+            raise InvalidExpression("Use a supported function with one argument.")
+        argument = child(node.args[0])
+        result = _FUNCTIONS[node.func.id](argument)
+        # Check the function before subsequent operations can cancel its restrictions.
+        guards.append(result)
+    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
+        value = child(node.operand)
+        result = value if isinstance(node.op, ast.UAdd) else -value
+    elif isinstance(node, ast.BinOp) and isinstance(
+        node.op, ast.Add | ast.Sub | ast.Mult | ast.Div | ast.Pow
+    ):
+        left, right = child(node.left), child(node.right)
+        match node.op:
+            case ast.Add():
+                result = left + right
+            case ast.Sub():
+                result = left - right
+            case ast.Mult():
+                result = left * right
+            case ast.Div():
+                if right.is_zero:
+                    raise UndefinedExpression("Division by zero is undefined.")
+                guards.append(1 / right)
+                result = left / right
+            case ast.Pow():
+                if right.is_number:
+                    if not isinstance(right, Rational):
+                        raise InvalidExpression("Numeric powers must have rational exponents.")
+                    if abs(right) > 128 or right.q > 128:
+                        raise CalculationLimit("Power exponent or root degree exceeds the limit.")
+                    if left.is_zero and right <= 0:
+                        raise UndefinedExpression("Zero to a zero or negative power is undefined.")
+                    if isinstance(left, Rational):
+                        bits = max(abs(int(left.p)).bit_length(), int(left.q).bit_length())
+                        if bits * abs(int(right.p)) > 4096:
+                            raise CalculationLimit("Power exceeds the exact size limit.")
+                    if right < 0:
+                        guards.append(1 / left)
+                    if right.q != 1:
+                        # SymPy's principal non-integer power may be complex on
+                        # negative bases. Keep a conservative real-base guard.
+                        guards.append(sqrt(left) if right > 0 else 1 / sqrt(left))
+                        if left.is_negative is True:
+                            raise UndefinedExpression(
+                                "Fractional powers require a nonnegative real base."
+                            )
+                else:
+                    # General real variable powers require a positive base.
+                    if left.is_nonpositive is True:
+                        raise UndefinedExpression("Variable powers require a positive real base.")
+                    guards.append(log(left))
+                result = left**right
+                guards.append(result)
+    else:
+        raise InvalidExpression("Use explicit multiplication and supported mathematical functions.")
+
+    if result.has(S.NaN, S.ComplexInfinity):
+        raise UndefinedExpression("Expression is undefined.")
+    if result in (oo, -oo):
+        if not infinity:
+            raise UndefinedExpression("Infinite values are only allowed as limit targets.")
+    elif result.is_real is False:
+        raise UndefinedExpression("Expression is not real-valued.")
+    if isinstance(result, Rational):
+        if max(abs(int(result.p)).bit_length(), int(result.q).bit_length()) > 4096:
+            raise CalculationLimit("Exact number exceeds the size limit.")
+    if result.count_ops() > 256:
+        raise CalculationLimit("Expression exceeds the symbolic complexity limit.")
+    return result

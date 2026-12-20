@@ -2,9 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Exact arithmetic and polynomial algebra (0.0.3).
+**Development status:** Real single-variable calculus (0.0.4).
 The desktop workstation supports rational arithmetic, symbolic polynomial
-operations, and offline typeset mathematical results.
+operations, calculus and offline typeset mathematical results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
@@ -65,6 +65,38 @@ Open **Algebra**, choose Simplify, Expand or Factor, and enter an expression.
   Arithmetic remains synchronous because its operations are bounded.
   The worker is isolation for responsiveness, not an operating-system sandbox;
   deployment and further resource hardening remain future work.
+
+### Calculus
+
+Open **Calculus** and select the operation with its relevant parameters.
+
+- Derivative: `sin(x)` → `cos(x)`; orders 1–10, including variables such
+  as `t` or `y`. Exactly one selected real variable per expression.
+- Indefinite integral: `x*exp(x^2)` → `exp(x^2)/2 + C`.
+  The arbitrary constant is per connected valid real interval.
+- Definite integral: `x^2`, bounds 0 and 1 → 1/3.
+  Bounds are finite real constant expressions; reversed bounds work.
+  Require continuity on the entire closed interval, including the original
+  expression's domain-sensitive subexpressions. Improper or unverified
+  intervals return an explicitly unevaluated integral, not a finite claim.
+- Limit: `sin(x)/x`, point 0, both sides → 1. Choose left/right separately;
+  mismatched sides or absent real approach domains are not labelled exact.
+  Limit targets can be `oo` / `-oo` (or ∞). Infinite limits are labeled
+  unbounded. Oscillatory or non-existent limits are not numerical results.
+- Real functions: sin, cos, tan, asin, acos, atan, exp, log/ln, sqrt;
+  pi / π and e constants; angles in radians. Use explicit multiplication.
+  Fractional powers are conservatively restricted to nonnegative bases
+  (positive for negative powers), general variable powers to positive bases.
+- Results may be exact, unevaluated, conditional, undefined, unbounded,
+  timed out or cancelled. Exact derivatives are valid where the original
+  function is differentiable, not a complete symbolic domain proof. Some
+  valid expressions cannot be verified in this restricted real engine.
+- Output may use special functions or notation not yet accepted as input.
+  No general symbolic parameter calculus, convergence analysis, complex
+  calculus, numeric integration, or step-by-step solution engine yet.
+- Calculus uses the same local eight-second worker deadline as algebra.
+  Cancel (or Escape) terminates a pending calculation. Editing any request
+  field clears outdated output. No cloud, server or external TeX.
 
 ## Run quality checks on Windows
 

@@ -169,3 +169,56 @@ def test_math_renderer_and_typeset_result(app, window):
     assert not window.formula_label.pixmap().isNull()
     window.expression_input.setText("x")
     assert window.result_stack.currentWidget() is window.result_output
+
+
+def test_calculus_derivative_order_and_bound_invalidation(window):
+    window.calculus_nav.click()
+    assert window.page_title.text() == "Calculus"
+    assert window.calculus_fields.order.isVisible()
+    assert not window.calculus_fields.lower.isVisible()
+    window.calculus_fields.variable.setCurrentText("t")
+    window.calculus_fields.order.setValue(2)
+    window.expression_input.setText("t^3")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "6*t"
+    assert window.result_note.isVisible()
+
+    window.operation_choice.setCurrentText("Definite integral")
+    assert not window.calculus_fields.order.isVisible()
+    assert window.calculus_fields.lower.isVisible()
+    assert window.calculus_fields.upper.isVisible()
+    assert not window.copy_button.isEnabled()
+    window.calculus_fields.variable.setCurrentText("x")
+    window.expression_input.setText("x^2")
+    window.calculus_fields.lower.setText("0")
+    window.calculus_fields.upper.setText("1")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "1/3"
+    window.calculus_fields.upper.setText("2")
+    assert not window.copy_button.isEnabled()
+    assert not window.result_note.isVisible()
+
+
+def test_calculus_limit_direction_and_status(window):
+    window.calculus_nav.click()
+    window.operation_choice.setCurrentText("Limit")
+    assert window.calculus_fields.point.isVisible()
+    assert window.calculus_fields.direction.isVisible()
+    assert not window.calculus_fields.lower.isVisible()
+    window.expression_input.setText("1/x")
+    window.calculus_fields.point.setText("0")
+    window.calculus_fields.direction.setCurrentText("Right")
+    window.calculate_button.click()
+    _wait_until(lambda: window.calculate_button.isEnabled())
+    assert window.result_title.text() == "Unbounded result"
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "oo"
+    window.calculus_fields.direction.setCurrentText("Both sides")
+    window.calculate_button.click()
+    _wait_until(lambda: window.calculate_button.isEnabled())
+    assert window.result_title.text() == "Calculation error"
+    assert not window.copy_button.isEnabled()

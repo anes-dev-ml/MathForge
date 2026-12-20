@@ -76,7 +76,11 @@ class CalculationWorker(QObject):
                 raise ValueError("Worker failed.")
             data = json.loads(output)
             result = CalculationResult(
-                CalculationStatus(data["status"]), data["text"], data["formatted"], data["latex"]
+                CalculationStatus(data["status"]),
+                data["text"],
+                data["formatted"],
+                data["latex"],
+                data["note"],
             )
         except (ValueError, KeyError, TypeError):
             result = CalculationResult(CalculationStatus.FAILED, "Calculation worker failed.")
