@@ -31,6 +31,7 @@ EXTENDED_OPERATIONS = frozenset(
         CalculationOperation.NUMERIC_INTEGRAL,
         CalculationOperation.NUMERIC_ROOT,
         CalculationOperation.GRAPH_INTEGRAL,
+        CalculationOperation.GRAPH_AREA,
     }
 )
 DEFAULT_MEMORY_BYTES = 384 * 1024 * 1024

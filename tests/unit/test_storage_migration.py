@@ -276,6 +276,7 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.GRAPH_DERIVATIVE,
             Op.GRAPH_TANGENT,
             Op.GRAPH_INTEGRAL,
+            Op.GRAPH_AREA,
         )
     ],
 )
@@ -360,7 +361,9 @@ def test_relation_document_v4_round_trip_and_legacy_isolation(tmp_path):
         store.close()
 
 
-@pytest.mark.parametrize("operation", [Op.GRAPH_DERIVATIVE, Op.GRAPH_TANGENT, Op.GRAPH_INTEGRAL])
+@pytest.mark.parametrize(
+    "operation", [Op.GRAPH_DERIVATIVE, Op.GRAPH_TANGENT, Op.GRAPH_INTEGRAL, Op.GRAPH_AREA]
+)
 def test_visual_calculus_not_persisted(operation):
     req = CalculationRequest("x^2", operation)
     for legacy in (False, True):

@@ -136,6 +136,22 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "8/3" in panel.output.text() and graph.canvas._region_artists[-1],
             "Visual integral result or region missing.",
         )
+        graph.inputs[0].setText("x")
+        graph.inputs[1].setText("x^2")
+        graph.rows[1].visible_curve.setChecked(True)
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        panel.mode.setCurrentText("Area")
+        panel.source.setCurrentIndex(0)
+        panel.second.setCurrentIndex(1)
+        panel.lower.setText("0")
+        panel.upper.setText("1")
+        panel.run.click()
+        _wait(app, lambda: not graph._busy)
+        _require(
+            panel.output.text() == "Area between curves: 1/6" and graph.canvas._region_artists[-1],
+            "Area between curves result or region missing.",
+        )
         checks.append("visual calculus worker and overlays")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
