@@ -28,6 +28,7 @@ from mathforge.application.calculator import (
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
+from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.math_renderer import render_math
 from mathforge.ui.matrix_fields import MatrixFields
 
@@ -54,7 +55,17 @@ class MainWindow(QMainWindow):
         self.workspace_scroll.setObjectName("workspaceScroll")
         self.workspace_scroll.setWidgetResizable(True)
         self.workspace_scroll.setWidget(self._build_workspace())
-        root_layout.addWidget(self.workspace_scroll, 1)
+        self.graph_workspace = GraphWorkspace()
+        self.graph_workspace.requested.connect(self._start_graph)
+        self.graph_workspace.cancel_requested.connect(self._cancel_calculation)
+        self.graph_scroll = QScrollArea()
+        self.graph_scroll.setObjectName("workspaceScroll")
+        self.graph_scroll.setWidgetResizable(True)
+        self.graph_scroll.setWidget(self.graph_workspace)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.workspace_scroll)
+        self.pages.addWidget(self.graph_scroll)
+        root_layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
 
         self.statusBar().showMessage("Ready")
@@ -73,7 +84,7 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(18, 24, 18, 24)
-        layout.setSpacing(20)
+        layout.setSpacing(12)
 
         brand = QLabel("MathForge")
         brand.setObjectName("brand")
@@ -84,12 +95,14 @@ class MainWindow(QMainWindow):
         self.calculus_nav = QPushButton("Calculus")
         self.equations_nav = QPushButton("Equations")
         self.matrices_nav = QPushButton("Linear algebra")
+        self.graph_nav = QPushButton("Graphing")
         for button in (
             self.calculator_nav,
             self.algebra_nav,
             self.calculus_nav,
             self.equations_nav,
             self.matrices_nav,
+            self.graph_nav,
         ):
             button.setObjectName("navigationButton")
             button.setCheckable(True)
@@ -100,6 +113,7 @@ class MainWindow(QMainWindow):
         self.calculus_nav.clicked.connect(lambda: self._select_workspace("calculus"))
         self.equations_nav.clicked.connect(lambda: self._select_workspace("equations"))
         self.matrices_nav.clicked.connect(lambda: self._select_workspace("linear algebra"))
+        self.graph_nav.clicked.connect(lambda: self._select_workspace("graphing"))
         layout.addStretch()
         return sidebar
 
@@ -242,6 +256,13 @@ class MainWindow(QMainWindow):
         self.calculus_nav.setChecked(workspace == "calculus")
         self.equations_nav.setChecked(workspace == "equations")
         self.matrices_nav.setChecked(workspace == "linear algebra")
+        self.graph_nav.setChecked(workspace == "graphing")
+        if workspace == "graphing":
+            self.pages.setCurrentWidget(self.graph_scroll)
+            self.statusBar().showMessage("Ready")
+            self._focus_input()
+            return
+        self.pages.setCurrentWidget(self.workspace_scroll)
         self.page_title.setText(workspace.capitalize())
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
@@ -335,7 +356,9 @@ class MainWindow(QMainWindow):
         )
 
     def _focus_input(self) -> None:
-        if self._workspace == "linear algebra":
+        if self._workspace == "graphing":
+            self.graph_workspace.inputs[0].setFocus()
+        elif self._workspace == "linear algebra":
             self.matrix_fields.a.table.setFocus()
         elif self._is_system():
             self.equation_fields.equations.setFocus()
@@ -371,6 +394,9 @@ class MainWindow(QMainWindow):
         self.expression_input.setFocus()
 
     def _calculate(self) -> None:
+        if self._workspace == "graphing":
+            self.graph_workspace.plot()
+            return
         expression = self.expression_input.text()
         if not self._has_input() or self._worker.busy:
             return
@@ -392,14 +418,26 @@ class MainWindow(QMainWindow):
         else:
             self._show_result(calculate(CalculationRequest(expression)))
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_navigation_busy(self, busy: bool) -> None:
         for widget in (
             self.calculator_nav,
             self.algebra_nav,
             self.calculus_nav,
-            self.calculus_fields,
             self.equations_nav,
             self.matrices_nav,
+            self.graph_nav,
+        ):
+            widget.setEnabled(not busy)
+
+    def _start_graph(self, request: CalculationRequest) -> None:
+        self._set_navigation_busy(True)
+        self.statusBar().showMessage("Sampling…")
+        self._worker.start(request)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._set_navigation_busy(busy)
+        for widget in (
+            self.calculus_fields,
             self.equation_fields,
             self.matrix_fields,
             self.operation_choice,
@@ -415,11 +453,19 @@ class MainWindow(QMainWindow):
 
     def _cancel_calculation(self) -> None:
         if self._worker.busy:
-            self.cancel_button.setEnabled(False)
+            if self._workspace == "graphing":
+                self.graph_workspace.cancel_button.setEnabled(False)
+            else:
+                self.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Stopping…")
             self._worker.cancel()
 
     def _show_result(self, result: CalculationResult) -> None:
+        if self._workspace == "graphing":
+            self._set_navigation_busy(False)
+            self.graph_workspace.finish(result)
+            self.statusBar().showMessage(result.status.value.capitalize())
+            return
         self._set_busy(False)
         self._result = result
         is_exact = result.status is CalculationStatus.EXACT

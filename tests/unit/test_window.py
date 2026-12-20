@@ -264,3 +264,61 @@ def test_matrix_workspace_edit_resize_calculate(window):
     window.calculator_nav.click()
     assert window.expression_input.isVisible()
     assert not window.matrix_fields.isVisible()
+
+
+def test_graph_plot_resample_and_edit(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    assert window.pages.currentWidget() is window.graph_scroll
+    graph.inputs[0].setText("1/x")
+    graph.inputs[1].setText("sin(x)")
+    graph.plot_button.click()
+    assert not window.calculator_nav.isEnabled()
+    _wait_until(lambda: graph._result is not None)
+    assert graph._result.status.value == "approximate"
+    assert len(graph._result.graph_series[0].segments) == 2
+    assert len(graph._result.graph_series) == 2
+    assert window.calculator_nav.isEnabled()
+    graph.axes.set_xlim(-2, 2)
+    assert graph.resample_button.isEnabled()
+    assert "Viewport changed" in graph.message.text()
+    graph.resample_button.click()
+    _wait_until(lambda: graph._result is not None)
+    assert graph.lower.value() == -2
+    assert graph.upper.value() == 2
+    assert not graph.resample_button.isEnabled()
+    graph.colors[0].setCurrentText("Sky")
+    assert graph._result is not None
+    assert any(line.get_color() == "#75C9F0" for line in graph.axes.lines)
+    graph.inputs[0].setText("x")
+    assert graph._result is None
+    assert not graph.resample_button.isEnabled()
+    window.calculator_nav.click()
+    assert window.pages.currentWidget() is window.workspace_scroll
+    assert window.expression_input.isVisible()
+
+
+def test_graph_cancel_and_recover(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.plot_button.click()
+    graph.cancel_button.click()
+    _wait_until(lambda: graph.plot_button.isEnabled())
+    assert "cancelled" in graph.message.text().lower()
+    assert graph._result is None
+    graph.plot_button.click()
+    _wait_until(lambda: graph._result is not None)
+    assert graph.toolbar.isEnabled()
+
+
+def test_graph_invalid_input_recovers(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.inputs[0].setText("y")
+    graph.plot_button.click()
+    _wait_until(lambda: graph.plot_button.isEnabled())
+    assert "Unknown name" in graph.message.text()
+    assert graph._result is None
+    graph.inputs[0].setText("x")
+    graph.plot_button.click()
+    _wait_until(lambda: graph._result is not None)

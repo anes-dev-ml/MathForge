@@ -2,9 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Equations and linear algebra (0.0.6).
+**Development status:** Interactive graphing (0.0.7).
 The desktop workstation supports rational arithmetic, symbolic polynomial
-operations, calculus, equation solving, linear algebra and offline typeset mathematical results.
+operations, calculus, equation solving, linear algebra, interactive graphs and offline typeset mathematical results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
@@ -132,11 +132,43 @@ Choose **Equations** and a real or complex domain.
   or plain-text fallback. Both new workspaces run in the same supervised
   worker and may hit the existing time, memory or output limits.
 
+### Interactive graphing
+
+Open **Graphing** and enter up to four real functions of `x`, each with its
+own color. For example, try `sin(x)`, `cos(x)`, `1/x` and `sqrt(x)`.
+Use the same explicit multiplication, functions, constants and power rules
+as the calculus workspace.
+
+- Choose x bounds between -10000 and 10000, at least 0.001 apart, and select
+  **Plot functions** (or Ctrl+Enter). Blank function fields are ignored.
+- Use the toolbar's pan and rectangle zoom modes, home/back/forward, and
+  move the pointer over the canvas to inspect cursor coordinates.
+  Navigation changes the view of existing samples; **Resample view**
+  explicitly recomputes the visible x range without resetting its y range.
+  Bounds are rounded to three decimals. Editing an expression or bound
+  clears old samples; color changes only redraw existing samples.
+- The original function's continuity/domain guards are checked in the
+  worker. Known disconnected components are drawn separately: `1/x`,
+  `tan(x)`, and `(x^2-1)/(x-1)` do not get lines across their known poles
+  or holes. Finite real samples only; non-real or overflowing values and
+  ordinates greater than 1e12 in magnitude are omitted.
+- At most 48 continuity components and 512 samples per curve. An unknown
+  domain representation is rejected, rather than connecting unverified
+  intervals. Highly oscillatory functions, narrow features, isolated points
+  or floating-point cancellation may be missed between samples. A sampled
+  plot is an approximation, not a proof of continuity or complete domain
+  analysis. The initial y range excludes extreme samples from its fit;
+  pan or zoom to inspect other ordinates.
+- The existing Matplotlib dependency provides native Qt plotting. The
+  worker returns bounded numeric coordinates in protocol v3; the UI never
+  evaluates expressions. The same cancellation, deadline and resource
+  monitoring apply. No web view, server, or new package is required.
+
 ## Computation safety and recovery
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 2) validates the exact request/result fields,
+- The versioned JSON protocol (version 3) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 128 KiB response, 32 KiB stderr.
