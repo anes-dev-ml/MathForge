@@ -28,7 +28,7 @@ def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path):
     assert process.returncode == 0, (data, process.stderr)
     assert data["ok"]
     assert data["version"] == version("mathforge")
-    assert len(data["checks"]) == 6
+    assert len(data["checks"]) == 7
     assert list(tmp_path.iterdir()) == [report]
 
 

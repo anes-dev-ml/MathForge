@@ -173,15 +173,18 @@ as the calculus workspace.
   `tan(x)`, and `(x^2-1)/(x-1)` do not get lines across their known poles
   or holes. Finite real samples only; non-real or overflowing values and
   ordinates greater than 1e12 in magnitude are omitted.
-- At most 48 continuity components and 512 samples per curve. An unknown
+- At most 48 continuity components, 4096 returned points and 32768 sampled
+  x positions per curve. An unknown
   domain representation is rejected, rather than connecting unverified
-  intervals. Highly oscillatory functions, narrow features, isolated points
-  or floating-point cancellation may be missed between samples. A sampled
+  intervals. Known trigonometric frequencies allocate samples before refinement;
+  independent interior probes detect curvature. Intervals that exceed the
+  sampling budget are omitted with a visible underresolution warning.
+  Narrow features and unknown oscillations may still be missed. A sampled
   plot is an approximation, not a proof of continuity or complete domain
   analysis. The initial y range excludes extreme samples from its fit;
   pan or zoom to inspect other ordinates.
 - The existing Matplotlib dependency provides native Qt plotting. The
-  worker returns bounded numeric coordinates in protocol v3; the UI never
+  worker returns bounded numeric coordinates in protocol v5; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
@@ -232,8 +235,8 @@ Numerical results are explicitly approximate and can be saved in history;
 no guarantee of an exact error bound is made. Bisection does not establish
 that all roots have been found. Improper numerical integrals are not
 supported. Advanced inputs and operation parameters can be stored in the
-local library. The existing protocol v3 request shape is unchanged, so
-previously saved requests remain readable; new operation names are additive.
+local library. V1 saved requests remain readable via an independent legacy
+decoder; the worker protocol can evolve separately.
 Downgrading an installation after saving new operations is not supported.
 
 ### Local library and preferences
@@ -266,10 +269,10 @@ server. The calculation worker does not open the database.
 - Preferences: enable/disable automatic history, remember window size, choose
   startup mathematical workspace. Save changes explicitly. Position and
   maximized state are not stored.
-- SQLite transactions protect each write and retention operation. Storage
-  schema version 1 refuses unknown versions and unrelated databases rather
-  than replacing them. Saved requests use the existing protocol v3 format;
-  future schema/protocol changes require explicit migrations.
+- SQLite transactions protect each write and retention operation. The V2
+  preview uses schema 2 and independent saved-document versions; the original
+  V1 schema 1 database is not modified. Unknown schemas and unrelated
+  databases are refused rather than replaced.
 - If opening the database fails, the app visibly falls back to a temporary
   in-memory library without replacing the original file. A failed history
   write does not erase a valid math result. Short SQLite lock waits avoid
@@ -281,10 +284,10 @@ server. The calculation worker does not open the database.
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 3) validates the exact request/result fields,
+- The versioned JSON protocol (version 5) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
-- Transport budgets: 16 KiB request, 128 KiB response, 32 KiB stderr.
+- Transport budgets: 16 KiB request, 1 MiB response, 32 KiB stderr.
   The parent drains output incrementally and stops the child if it exceeds a
   budget. Error output is discarded rather than displayed or retained.
 - The eight-second deadline (20 seconds for limits, Taylor polynomials, numerical
@@ -367,3 +370,5 @@ multiplication to the unchanged V1 engines and save the canonical request.
 The graph, equation, matrix and advanced grammars have not yet been changed.
 Ambiguous concatenation such as `xy` or scientific-notation text `1e3`
 is rejected; use explicit multiplication or powers of ten.
+
+For graph renderer and sampling measurements, see [V2 graph benchmark](docs/V2_GRAPH_BENCHMARK.md).

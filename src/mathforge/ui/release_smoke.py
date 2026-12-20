@@ -69,6 +69,18 @@ def run_smoke(app: QApplication, report: Path) -> int:
         _wait(app, lambda: graph._result is not None)
         _require(len(graph._result.graph_series[0].segments) == 2, "Graph discontinuity lost.")
         checks.append("graph worker and QtAgg")
+        graph.inputs[0].setText("sin(192*pi*x)")
+        graph.lower.setValue(-1)
+        graph.upper.setValue(1)
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        curve = graph._result.graph_series[0]
+        _require(not curve.underresolved, "Aliasing regression could not be resolved.")
+        _require(
+            max(y for segment in curve.segments for _, y in segment) > 0.99,
+            "Oscillating curve lost its amplitude.",
+        )
+        checks.append("frequency-aware graph worker")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:
