@@ -16,15 +16,16 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
-from mathforge.application.protocol import ProtocolError, decode_request, encode_request
 from mathforge.engine.advanced import PARAMETER_OPERATIONS, AdvancedOperation
 from mathforge.engine.algebra import AlgebraOperation
 from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
 from mathforge.engine.functions import VARIABLES
 from mathforge.engine.matrices import BINARY_OPERATIONS, MatrixOperation
+from mathforge.storage.codec import SavedRequestError, decode_saved_request, encode_saved_request
 
 SCHEMA_VERSION = 1
+PREVIEW_SCHEMA_VERSION = 2
 MAX_HISTORY = 500
 MAX_FAVORITES = 200
 MAX_PRESETS = 200
@@ -124,10 +125,12 @@ def request_summary(request: CalculationRequest) -> str:
     return summary
 
 
-def _validate_request(request: CalculationRequest, colors: tuple[str, ...]) -> bytes:
+def _validate_request(
+    request: CalculationRequest, colors: tuple[str, ...], *, legacy: bool
+) -> bytes:
     try:
-        payload = encode_request(request)
-    except ProtocolError as error:
+        payload = encode_saved_request(request, legacy=legacy)
+    except SavedRequestError as error:
         raise StorageError(f"Cannot save these inputs: {error}") from error
     workspace = workspace_for(request.operation)
     if workspace == "graphing":
@@ -178,6 +181,12 @@ def _validate_preferences(preferences: Preferences) -> None:
 class LocalStore:
     """One desktop-thread connection. Every modification is atomic."""
 
+    schema_version = SCHEMA_VERSION
+
+    @property
+    def _legacy(self) -> bool:
+        return self.schema_version == SCHEMA_VERSION
+
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
         self._db: sqlite3.Connection | None = None
@@ -220,8 +229,8 @@ class LocalStore:
                         )
                     """)
                     db.execute("INSERT INTO preferences VALUES (1, 1, 1, 'calculator', 1280, 800)")
-                    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                elif version != SCHEMA_VERSION:
+                    db.execute(f"PRAGMA user_version = {self.schema_version}")
+                elif version != self.schema_version:
                     raise StorageError("Unsupported local database version; data was left intact.")
                 # Verify the expected schema rather than silently recreating damaged tables.
                 db.execute(
@@ -262,7 +271,7 @@ class LocalStore:
             raise StorageError("Could not read local data.") from error
 
     def _insert(self, db, kind, title, request, colors, status="", result="", note="") -> int:
-        payload = _validate_request(request, colors)
+        payload = _validate_request(request, colors, legacy=self._legacy)
         cursor = db.execute(
             "INSERT INTO entries(kind,title,request,colors,created_at,status,result,note) "
             "VALUES (?,?,?,?,?,?,?,?)",
@@ -323,14 +332,14 @@ class LocalStore:
         try:
             entries = []
             for row in rows:
-                request = decode_request(row["request"])
+                request = decode_saved_request(row["request"], legacy=self._legacy)
                 if not isinstance(row["colors"], str) or len(row["colors"]) > 128:
                     raise ValueError("Invalid saved colors.")
                 colors_raw = json.loads(row["colors"])
                 if not isinstance(colors_raw, list):
                     raise ValueError("Invalid saved colors.")
                 colors = tuple(colors_raw)
-                _validate_request(request, colors)
+                _validate_request(request, colors, legacy=self._legacy)
                 if (
                     row["favorite"] not in (0, 1)
                     or not isinstance(row["title"], str)
@@ -357,7 +366,7 @@ class LocalStore:
                     )
                 )
             return entries
-        except (ProtocolError, ValueError, TypeError, StorageError) as error:
+        except (ValueError, TypeError, StorageError) as error:
             raise StorageError("A saved item is invalid or uses an unsupported version.") from error
 
     def set_favorite(self, entry_id: int, favorite: bool) -> None:
@@ -435,3 +444,9 @@ class LocalStore:
                 "UPDATE preferences SET width=?, height=? WHERE id=1 AND remember_size=1",
                 (width, height),
             )
+
+
+class PreviewStore(LocalStore):
+    """V2 storage; refuses to open an existing V1 database."""
+
+    schema_version = PREVIEW_SCHEMA_VERSION

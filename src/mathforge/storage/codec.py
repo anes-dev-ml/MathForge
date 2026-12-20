@@ -1,0 +1,157 @@
+"""Stable saved-request format, independent of the worker transport.
+
+Both the legacy worker-v3 shape and saved document v1 have frozen field limits.
+Changing the worker protocol must not change these readers.
+"""
+
+import json
+import math
+from dataclasses import asdict
+
+from mathforge.application.calculator import CalculationOperation, CalculationRequest
+
+MAX_LEGACY_BYTES = 16 * 1024
+MAX_SAVED_BYTES = MAX_LEGACY_BYTES + 64
+DOCUMENT_VERSION = 1
+LEGACY_VERSION = 3
+_TEXT_FIELDS = (
+    "expression",
+    "variable",
+    "lower",
+    "upper",
+    "point",
+    "direction",
+    "variables",
+    "domain",
+)
+_FIELDS = frozenset(
+    (
+        *_TEXT_FIELDS,
+        "operation",
+        "order",
+        "matrix_a",
+        "matrix_b",
+        "graph_functions",
+        "graph_lower",
+        "graph_upper",
+    )
+)
+_OPERATIONS = frozenset(
+    """
+arithmetic simplify expand factor derivative antiderivative definite_integral limit
+limit_lhopital solve linear_system matrix_add matrix_subtract matrix_multiply transpose
+determinant inverse rank rref eigenvalues eigenvectors graph taylor sequence summation
+vector_dot vector_cross vector_norm complex combinations permutations statistics
+numeric_integral numeric_root
+""".split()
+)
+
+
+class SavedRequestError(ValueError):
+    """A saved request cannot be safely decoded or encoded."""
+
+
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise SavedRequestError("Duplicate saved JSON key.")
+        result[key] = value
+    return result
+
+
+def _constant(value):
+    raise SavedRequestError("Nonstandard saved JSON constant.")
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or len(value) > limit:
+        raise SavedRequestError("Invalid saved text field.")
+
+
+def _request(data):
+    if not isinstance(data, dict) or set(data) != _FIELDS:
+        raise SavedRequestError("Unexpected or missing saved request fields.")
+    for name in _TEXT_FIELDS:
+        _text(data[name], 512)
+    if not isinstance(data["operation"], str) or data["operation"] not in _OPERATIONS:
+        raise SavedRequestError("Unsupported saved operation.")
+    if type(data["order"]) is not int or not 1 <= data["order"] <= 10:
+        raise SavedRequestError("Invalid saved order.")
+    matrices = {}
+    for name in ("matrix_a", "matrix_b"):
+        matrix = data[name]
+        if not isinstance(matrix, list | tuple) or len(matrix) > 6:
+            raise SavedRequestError("Invalid saved matrix.")
+        for row in matrix:
+            if not isinstance(row, list | tuple) or len(row) > 6:
+                raise SavedRequestError("Invalid saved matrix row.")
+            for cell in row:
+                _text(cell, 96)
+        matrices[name] = tuple(tuple(row) for row in matrix)
+    functions = data["graph_functions"]
+    if not isinstance(functions, list | tuple) or len(functions) > 4:
+        raise SavedRequestError("Invalid saved graph functions.")
+    for function in functions:
+        _text(function, 512)
+    lower, upper = data["graph_lower"], data["graph_upper"]
+    for value in (lower, upper):
+        if type(value) not in (int, float) or not -10000 <= value <= 10000:
+            raise SavedRequestError("Invalid saved graph bounds.")
+    if upper - lower < 0.001 and not math.isclose(upper - lower, 0.001, abs_tol=1e-11):
+        raise SavedRequestError("Invalid saved graph width.")
+    return CalculationRequest(
+        **{
+            **data,
+            **matrices,
+            "operation": CalculationOperation(data["operation"]),
+            "graph_functions": tuple(functions),
+        }
+    )
+
+
+def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -> bytes:
+    """Write an explicit document version, or the original V1 disk representation."""
+    try:
+        data = asdict(request)
+        # Reject new application fields until an explicit disk adapter is provided.
+        payload = asdict(_request(data))
+        payload = {key: payload[key] for key in _FIELDS}
+        envelope = (
+            {"version": LEGACY_VERSION, "request": payload}
+            if legacy
+            else {"document_version": DOCUMENT_VERSION, "calculation": payload}
+        )
+        raw = json.dumps(
+            envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+    except (TypeError, ValueError, KeyError, UnicodeError, RecursionError) as error:
+        raise SavedRequestError("Cannot encode saved request.") from error
+    if len(raw) > (MAX_LEGACY_BYTES if legacy else MAX_SAVED_BYTES):
+        raise SavedRequestError("Saved request exceeds its byte budget.")
+    return raw
+
+
+def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequest:
+    """Read only the expected disk format; never negotiate with the worker."""
+    if not isinstance(raw, bytes) or len(raw) > (MAX_LEGACY_BYTES if legacy else MAX_SAVED_BYTES):
+        raise SavedRequestError("Invalid saved request size or type.")
+    version_key, payload_key, version = (
+        ("version", "request", LEGACY_VERSION)
+        if legacy
+        else ("document_version", "calculation", DOCUMENT_VERSION)
+    )
+    try:
+        envelope = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_object, parse_constant=_constant
+        )
+        if (
+            not isinstance(envelope, dict)
+            or set(envelope) != {version_key, payload_key}
+            or type(envelope[version_key]) is not int
+            or envelope[version_key] != version
+        ):
+            raise SavedRequestError("Unsupported saved request version.")
+        return _request(envelope[payload_key])
+    except (ValueError, TypeError, UnicodeError, RecursionError) as error:
+        raise SavedRequestError("Invalid saved request.") from error
