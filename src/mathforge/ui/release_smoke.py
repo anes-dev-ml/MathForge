@@ -113,6 +113,30 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Strict inequality boundary must be dashed.",
         )
         checks.append("implicit relation and inequality worker")
+        graph.inputs[0].setText("x^2")
+        graph.rows[1].visible_curve.setChecked(False)
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        graph.calculus_toggle.setChecked(True)
+        panel = graph.calculus_panel
+        panel.run.click()
+        _wait(app, lambda: not graph._busy)
+        _require("2*x" in panel.output.text(), "Visual derivative incorrect.")
+        panel.mode.setCurrentText("Tangent")
+        panel.point.setText("2")
+        panel.run.click()
+        _wait(app, lambda: not graph._busy)
+        _require("slope = 4" in panel.output.text(), "Visual tangent incorrect.")
+        panel.mode.setCurrentText("Integral")
+        panel.lower.setText("0")
+        panel.upper.setText("2")
+        panel.run.click()
+        _wait(app, lambda: not graph._busy)
+        _require(
+            "8/3" in panel.output.text() and graph.canvas._region_artists[-1],
+            "Visual integral result or region missing.",
+        )
+        checks.append("visual calculus worker and overlays")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

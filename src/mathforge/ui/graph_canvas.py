@@ -16,6 +16,7 @@ from mathforge.ui.theme import COLORS
 
 class GraphCanvas(FigureCanvasQTAgg):
     viewport_changed = Signal()
+    point_pinned = Signal(object, float, float)
 
     def __init__(self):
         self.figure = Figure(facecolor=COLORS["background"])
@@ -338,7 +339,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             return
         drag, self._drag = self._drag, None
         if drag and not drag[-1] and event.inaxes is self.axes:
-            self.pin_nearest(event.x, event.y)
+            selected = self.pin_nearest(event.x, event.y)
+            if selected is not None:
+                self.point_pinned.emit(*selected)
 
     def _scroll(self, event):
         if event.inaxes is self.axes:

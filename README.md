@@ -192,6 +192,19 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
   Analysis is transient, cleared by expression/viewport changes and never
   written into history or presets.
+- Open **Calculus** after plotting a visible explicit function. Select its row,
+  choose Derivative (orders 1–3), Tangent or Integral, and select **Apply**.
+  Derivatives are symbolic curves sampled on the checked interior of the
+  original domain; tangents display the exact slope, point and line equation
+  only when a finite two-sided derivative can be established. Click an original
+  curve in tangent mode to populate the x field, or type an exact constant.
+  Definite integrals require continuity over the whole interval; gold and pink
+  shading indicate positive and negative integrand values, clipped to the
+  viewport. Signed integrals show exact values when established, not sampled
+  polygon areas. Improper integrals and unverified nonsmooth derivatives are
+  refused. Reversing bounds negates the integral, not the shading. These
+  separate cancellable overlays do not change the original graph or history,
+  and clear on expression, tool-input or x-viewport changes; apply again.
 - Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
   Saved presets/history retain visible evaluated expressions, colors and
   x/y limits, not hidden rows or parameter recipes. New relation or nondefault
@@ -212,7 +225,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   plot is an approximation, not a proof of continuity or complete domain
   analysis. Use Fit Y or adjust bounds to inspect other ordinates.
 - The existing Matplotlib dependency provides native Qt plotting. The
-  worker returns bounded numeric coordinates in protocol v8; the UI never
+  worker returns bounded numeric coordinates in protocol v9; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
@@ -312,7 +325,7 @@ server. The calculation worker does not open the database.
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 8) validates the exact request/result fields,
+- The versioned JSON protocol (version 9) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 3 MiB response, 32 KiB stderr.

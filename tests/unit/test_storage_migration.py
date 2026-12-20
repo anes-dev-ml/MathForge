@@ -265,7 +265,19 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "operation", [op for op in Op if op not in (Op.SCIENTIFIC, Op.GRAPH_ANALYSIS)]
+    "operation",
+    [
+        op
+        for op in Op
+        if op
+        not in (
+            Op.SCIENTIFIC,
+            Op.GRAPH_ANALYSIS,
+            Op.GRAPH_DERIVATIVE,
+            Op.GRAPH_TANGENT,
+            Op.GRAPH_INTEGRAL,
+        )
+    ],
 )
 def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
@@ -346,3 +358,11 @@ def test_relation_document_v4_round_trip_and_legacy_isolation(tmp_path):
         assert store.entries("preset")[0].request == request
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("operation", [Op.GRAPH_DERIVATIVE, Op.GRAPH_TANGENT, Op.GRAPH_INTEGRAL])
+def test_visual_calculus_not_persisted(operation):
+    req = CalculationRequest("x^2", operation)
+    for legacy in (False, True):
+        with pytest.raises(SavedRequestError):
+            encode_saved_request(req, legacy=legacy)
