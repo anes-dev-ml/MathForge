@@ -369,3 +369,32 @@ def test_visual_calculus_not_persisted(operation):
     for legacy in (False, True):
         with pytest.raises(SavedRequestError):
             encode_saved_request(req, legacy=legacy)
+
+
+def test_parametric_document_v5_roundtrip_and_legacy_isolation(tmp_path):
+    request = CalculationRequest(
+        "",
+        Op.GRAPH,
+        graph_functions=("param(cos(t),sin(t),0,2*pi)", "x"),
+        graph_y_lower=-2,
+        graph_y_upper=2,
+    )
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 5
+    assert decode_saved_request(raw) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(raw.replace(b'"document_version":5', b'"document_version":4'))
+    legacy = json.loads(
+        encode_saved_request(CalculationRequest("", Op.GRAPH, graph_functions=("x",)), legacy=True)
+    )
+    legacy["request"]["graph_functions"] = list(request.graph_functions)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(json.dumps(legacy).encode(), legacy=True)
+    store = PreviewStore(tmp_path / "parametric.sqlite3")
+    try:
+        store.save_preset("Circle", request, ("#A5A6FF", "#6ED6A0"))
+        assert store.entries("preset")[0].request == request
+    finally:
+        store.close()

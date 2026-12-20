@@ -1,6 +1,7 @@
 """Bounded real-valued graph samples on checked continuity components."""
 
 import math
+import re
 from dataclasses import dataclass, replace
 
 from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, sin, tan
@@ -8,7 +9,12 @@ from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify
 from mathforge.engine.functions import ParsedFunction, parse_function, real_continuous_domain
 from mathforge.engine.graph_relations import Polygon, explicit_expression, sample_relation
 from mathforge.engine.math_input import inspect_math_input
-from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
+from mathforge.engine.parsing import (
+    MAX_INPUT_LENGTH,
+    CalculationLimit,
+    InvalidExpression,
+    UndefinedExpression,
+)
 
 MAX_GRAPH_FUNCTIONS = 10
 MAX_GRAPH_POINTS = 4096  # total per curve across all segments
@@ -70,6 +76,9 @@ def sample_graph(
     first_error = None
     for index, expression in enumerate(expressions, 1):
         try:
+            if is_parametric(expression):
+                series.append(sample_parametric(expression))
+                continue
             explicit = explicit_expression(expression)
             if explicit is None:
                 geometry = sample_relation(expression, lower, upper, y_lower, y_upper)
@@ -93,6 +102,124 @@ def sample_graph(
     if all(curve.error for curve in series) and first_error is not None:
         raise first_error
     return tuple(series)
+
+
+_PARAMETRIC = re.compile(r"^param\s*\(")
+
+
+def is_parametric(source: str) -> bool:
+    """Recognize the dedicated curve syntax before ordinary expression parsing."""
+    return bool(_PARAMETRIC.match(source.strip()))
+
+
+def normalize_parametric(source: str, *, parameters=False) -> str:
+    """Validate four restricted scalar expressions without executing code."""
+    if len(source) > MAX_INPUT_LENGTH:
+        raise CalculationLimit("Parametric expression exceeds 512 characters.")
+    source = source.strip()
+    match = _PARAMETRIC.match(source)
+    if not match or not source.endswith(")"):
+        raise InvalidExpression("Use param(x(t), y(t), t_min, t_max).")
+    parts = source[match.end() : -1].split(",")
+    if len(parts) != 4 or not all(part.strip() for part in parts):
+        raise InvalidExpression("Parametric curves need x(t), y(t), t_min and t_max.")
+    normalized = [
+        inspect_math_input(
+            part,
+            variables=frozenset(("t" if index < 2 else "") + ("abc" if parameters else "")),
+        ).normalized
+        for index, part in enumerate(parts)
+    ]
+    result = "param(" + ",".join(normalized) + ")"
+    if len(result) > MAX_INPUT_LENGTH:
+        raise CalculationLimit("Normalized parametric expression exceeds 512 characters.")
+    return result
+
+
+def _parameter_range(lower, upper):
+    a, b = (parse_function(source, None).expression for source in (lower, upper))
+    if any(value.is_real is not True or value.is_finite is not True for value in (a, b)):
+        raise InvalidExpression("Parameter bounds must be finite real constants.")
+    try:
+        lo, hi = float(a), float(b)
+    except (ValueError, TypeError, OverflowError) as error:
+        raise InvalidExpression("Could not establish the parameter range.") from error
+    if (
+        (b - a).is_positive is not True
+        or not -MAX_X <= lo < hi <= MAX_X
+        or hi - lo < MIN_WIDTH - 1e-11
+    ):
+        raise InvalidExpression(
+            "Parameter bounds must increase, stay within ±10000 and be at least 0.001 apart."
+        )
+    return lo, hi
+
+
+def _parametric_segments(xs, ys, evaluate_x, evaluate_y):
+    """Merge only intersecting scalar sample runs in parameter order.
+
+    Both coordinates are evaluated at the shared parameter nodes. No path edge
+    spans a missing run of either scalar component.
+    """
+    segments = []
+    count = 0
+    i = j = 0
+    omitted = False
+    while i < len(xs) and j < len(ys):
+        xrun, yrun = xs[i], ys[j]
+        lo, hi = max(xrun[0][0], yrun[0][0]), min(xrun[-1][0], yrun[-1][0])
+        if lo <= hi:
+            nodes = sorted({lo, hi} | {t for run in (xrun, yrun) for t, _ in run if lo <= t <= hi})
+            current = []
+            for t in nodes:
+                x, y = _value(evaluate_x, t), _value(evaluate_y, t)
+                if x is None or y is None or abs(x) > MAX_X:
+                    omitted = True
+                    if current:
+                        segments.append(tuple(current))
+                        current = []
+                    continue
+                if current and current[-1] == (x, y):
+                    continue
+                count += 1
+                if count > MAX_GRAPH_POINTS:
+                    return (), True, omitted
+                current.append((x, y))
+            if current:
+                segments.append(tuple(current))
+        if xrun[-1][0] <= yrun[-1][0]:
+            i += 1
+        if yrun[-1][0] <= xrun[-1][0]:
+            j += 1
+    return tuple(segments), False, omitted
+
+
+def sample_parametric(source: str) -> GraphSeries:
+    normalized = normalize_parametric(source)
+    x_source, y_source, lower, upper = normalized[6:-1].split(",")
+    lo, hi = _parameter_range(lower, upper)
+    t = Symbol("t", real=True)
+    first, second = (parse_function(part, t) for part in (x_source, y_source))
+    samples = [sample_parsed_function(item, t, lo, hi, source) for item in (first, second)]
+    evaluators = [
+        tuple(
+            lambdify(t, expr, modules="math", docstring_limit=0)
+            for expr in (*item.guards, item.expression)
+        )
+        for item in (first, second)
+    ]
+    segments, exhausted, omitted = _parametric_segments(
+        samples[0].segments, samples[1].segments, *evaluators
+    )
+    unresolved = exhausted or any(sample.underresolved for sample in samples)
+    notes = []
+    if not segments:
+        notes.append("No resolved parametric path in the chosen t interval.")
+    if omitted or any("omitted" in sample.note and not sample.underresolved for sample in samples):
+        notes.append("Non-finite or out-of-range parametric coordinates were omitted.")
+    if unresolved:
+        notes.append("Underresolved parametric intervals omitted; narrow the t range.")
+    return GraphSeries(source, segments, " ".join(notes), unresolved, relation="parametric")
 
 
 def _components(domain):

@@ -29,7 +29,13 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graph_relations import is_relation, normalize_graph_side, split_relation
-from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, validate_viewport
+from mathforge.engine.graphing import (
+    MAX_GRAPH_FUNCTIONS,
+    MAX_X,
+    is_parametric,
+    normalize_parametric,
+    validate_viewport,
+)
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
@@ -83,6 +89,7 @@ class GraphRow(QFrame):
         self.expression = QLineEdit(text)
         self.expression.setObjectName("graphFunctionInput")
         self.expression.setPlaceholderText("e.g. x^2, x^2+y^2=25")
+        self.expression.setToolTip("Function, relation or param(x(t), y(t), t_min, t_max)")
         self.expression.setMaxLength(512)
         layout.addWidget(self.expression)
         self.note = QLabel()
@@ -197,6 +204,14 @@ class GraphWorkspace(QWidget):
         actions.addWidget(self.add_button, 1)
         actions.addWidget(self.save_button)
         left.addLayout(actions)
+        self.parametric_button = QPushButton("+ Parametric")
+        self.parametric_button.setToolTip(
+            "Insert an editable parametric curve: param(x(t), y(t), t_min, t_max)"
+        )
+        self.parametric_button.clicked.connect(
+            lambda: self.add_row("param(cos(t), sin(t), 0, 2*pi)")
+        )
+        left.addWidget(self.parametric_button)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
         self.rows_scroll.setObjectName("workspaceScroll")
@@ -371,6 +386,7 @@ class GraphWorkspace(QWidget):
 
     def _buttons(self):
         self.add_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
+        self.parametric_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         for index, row in enumerate(self.rows, 1):
             row.expression.setAccessibleName(f"Expression {index}")
         has_input = any(
@@ -407,16 +423,19 @@ class GraphWorkspace(QWidget):
 
     def _expression(self, text):
         try:
-            relation = split_relation(text)
+            if is_parametric(text):
+                normalized = normalize_parametric(text, parameters=True)
+            else:
+                relation = split_relation(text)
 
-            def normalize(part):
-                return normalize_graph_side(part, parameters=True)
+                def normalize(part):
+                    return normalize_graph_side(part, parameters=True)
 
-            normalized = (
-                normalize(text)
-                if relation is None
-                else (normalize(relation[0]) + relation[1] + normalize(relation[2]))
-            )
+                normalized = (
+                    normalize(text)
+                    if relation is None
+                    else (normalize(relation[0]) + relation[1] + normalize(relation[2]))
+                )
         except (CalculationLimit, InvalidExpression):
             return text  # Worker supplies authoritative errors for invalid rows.
         substituted = re.sub(
@@ -565,7 +584,15 @@ class GraphWorkspace(QWidget):
             for row in self.rows
             if row.visible_curve.isChecked() and is_relation(row.expression.text())
         ]
-        changed = new_x != self._last_x or (relations and new_y != self._last_y)
+        viewport_dependent = any(
+            row.visible_curve.isChecked()
+            and row.expression.text().strip()
+            and not is_parametric(row.expression.text())
+            for row in self.rows
+        )
+        changed = (viewport_dependent and new_x != self._last_x) or (
+            relations and new_y != self._last_y
+        )
         self._last_x, self._last_y = new_x, new_y
         if changed:
             for row in relations:

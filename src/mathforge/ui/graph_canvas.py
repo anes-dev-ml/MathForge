@@ -43,6 +43,7 @@ class GraphCanvas(FigureCanvasQTAgg):
         self._artists = {}
         self._region_artists = {}
         self._relation_keys = set()
+        self._parametric_keys = set()
         self._drag = None
         self.trace_enabled = False
         self._trace_key = None
@@ -160,6 +161,10 @@ class GraphCanvas(FigureCanvasQTAgg):
             self._relation_keys.discard(key)
         else:
             self._relation_keys.add(key)
+        if relation == "parametric":
+            self._parametric_keys.add(key)
+        else:
+            self._parametric_keys.discard(key)
         for patch in self._region_artists.pop(key, []):
             patch.remove()
         patches = []
@@ -187,6 +192,7 @@ class GraphCanvas(FigureCanvasQTAgg):
 
     def remove_curve(self, key):
         self._relation_keys.discard(key)
+        self._parametric_keys.discard(key)
         for patch in self._region_artists.pop(key, []):
             patch.remove()
         for line in self._artists.pop(key, []):
@@ -284,7 +290,11 @@ class GraphCanvas(FigureCanvasQTAgg):
         if best:
             _, point, color, key = best
             x, y = map(float, point)
-            label = "Boundary ≈" if key in self._relation_keys else "≈"
+            label = (
+                "Boundary ≈"
+                if key in self._relation_keys and key not in self._parametric_keys
+                else "≈"
+            )
             self._show_pin(x, y, color, f"{label} ({x:.6g}, {y:.6g})")
             return key, x, y
         self.draw_idle()
