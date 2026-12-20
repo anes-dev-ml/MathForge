@@ -514,3 +514,48 @@ def test_session_only_warning_does_not_block_math(app):
     assert widget.library_workspace.warning.isVisible()
     assert widget.library_workspace.table.rowCount() == 1
     widget.close()
+
+
+def test_lhopital_mode_and_advanced_workspace(window):
+    window.calculus_nav.click()
+    window.operation_choice.setCurrentText("Limit (L’Hôpital)")
+    window.expression_input.setText("(sin(x)-x)/x^3")
+    window.calculus_fields.point.setText("0")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "-1/6"
+    assert "3, 3" in window._result.note
+    window.advanced_nav.click()
+    window.operation_choice.setCurrentText("Numerical root (bisection)")
+    window.expression_input.setText("cos(x)-x")
+    window.advanced_fields.lower.setText("0")
+    window.advanced_fields.upper.setText("1")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_title.text() == "Approximate result"
+    window.library_nav.click()
+    assert window.library_workspace.table.rowCount() == 2
+
+
+def test_advanced_preset_restores_parameters(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Taylor practice", True))
+    window.advanced_nav.click()
+    window.operation_choice.setCurrentText("Taylor / Maclaurin polynomial")
+    window.advanced_fields.variable.setCurrentText("t")
+    window.advanced_fields.order.setValue(4)
+    window.advanced_fields.point.setText("1")
+    window.expression_input.setText("exp(t)")
+    window.save_preset_button.click()
+    window.library_nav.click()
+    library = window.library_workspace
+    library.mode.setCurrentText("Saved presets")
+    library.table.selectRow(0)
+    library.restore_button.click()
+    assert window.advanced_nav.isChecked()
+    assert window.expression_input.text() == "exp(t)"
+    assert window.advanced_fields.variable.currentText() == "t"
+    assert window.advanced_fields.point.text() == "1"
+    assert window.advanced_fields.order.value() == 4
+    assert not window.copy_button.isEnabled()

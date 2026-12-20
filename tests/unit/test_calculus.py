@@ -108,7 +108,7 @@ def test_unverified_continuity_never_returns_a_finite_value(expression, lower, u
         "1//2",
         "[x]",
         "1e5",
-        "sinh(x)",
+        "unknown(x)",
     ],
 )
 def test_restricted_function_grammar(expression):

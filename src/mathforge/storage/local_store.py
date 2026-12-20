@@ -17,6 +17,7 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.application.protocol import ProtocolError, decode_request, encode_request
+from mathforge.engine.advanced import PARAMETER_OPERATIONS, AdvancedOperation
 from mathforge.engine.algebra import AlgebraOperation
 from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
@@ -28,7 +29,15 @@ MAX_HISTORY = 500
 MAX_FAVORITES = 200
 MAX_PRESETS = 200
 MAX_TITLE = 100
-WORKSPACES = ("calculator", "algebra", "calculus", "equations", "linear algebra", "graphing")
+WORKSPACES = (
+    "calculator",
+    "algebra",
+    "calculus",
+    "equations",
+    "linear algebra",
+    "graphing",
+    "advanced",
+)
 RECORDABLE = frozenset(
     {
         CalculationStatus.EXACT,
@@ -77,6 +86,7 @@ def workspace_for(operation: CalculationOperation) -> str:
         ("calculus", CalculusOperation),
         ("equations", EquationOperation),
         ("linear algebra", MatrixOperation),
+        ("advanced", AdvancedOperation),
     ):
         if operation.value in {item.value for item in enum}:
             return workspace
@@ -100,8 +110,17 @@ def request_summary(request: CalculationRequest) -> str:
             summary += f"; order: {request.order}"
         elif operation is CalculationOperation.DEFINITE_INTEGRAL:
             summary += f"; bounds: {request.lower} to {request.upper}"
-        elif operation is CalculationOperation.LIMIT:
+        elif operation in (CalculationOperation.LIMIT, CalculationOperation.LIMIT_LHOPITAL):
             summary += f"; point: {request.point}; direction: {request.direction}"
+    if (
+        workspace_for(operation) == "advanced"
+        and AdvancedOperation(operation) in PARAMETER_OPERATIONS
+    ):
+        summary += f"  |  variable: {request.variable}"
+        if operation is CalculationOperation.TAYLOR:
+            summary += f"; degree: {request.order}; center: {request.point}"
+        else:
+            summary += f"; range: {request.lower} to {request.upper}"
     return summary
 
 
@@ -132,6 +151,8 @@ def _validate_request(request: CalculationRequest, colors: tuple[str, ...]) -> b
                 raise StorageError("Save a nonempty rectangular matrix.")
     elif workspace != "graphing" and not request.expression.strip():
         raise StorageError("Enter mathematical input before saving.")
+    if workspace == "advanced" and request.variable not in VARIABLES:
+        raise StorageError("Invalid saved advanced variable.")
     if workspace == "calculus" and (
         request.variable not in VARIABLES or request.direction not in ("both", "left", "right")
     ):

@@ -33,6 +33,7 @@ from mathforge.storage.local_store import (
     StorageError,
     workspace_for,
 )
+from mathforge.ui.advanced_fields import OPERATIONS, PLACEHOLDERS, AdvancedFields
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
@@ -114,7 +115,7 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(18, 24, 18, 24)
-        layout.setSpacing(8)
+        layout.setSpacing(5)
 
         brand = QLabel("MathForge")
         brand.setObjectName("brand")
@@ -127,6 +128,7 @@ class MainWindow(QMainWindow):
         self.matrices_nav = QPushButton("Linear algebra")
         self.graph_nav = QPushButton("Graphing")
         self.library_nav = QPushButton("Library")
+        self.advanced_nav = QPushButton("Advanced")
         for button in (
             self.calculator_nav,
             self.algebra_nav,
@@ -134,6 +136,7 @@ class MainWindow(QMainWindow):
             self.equations_nav,
             self.matrices_nav,
             self.graph_nav,
+            self.advanced_nav,
             self.library_nav,
         ):
             button.setObjectName("navigationButton")
@@ -147,6 +150,7 @@ class MainWindow(QMainWindow):
         self.matrices_nav.clicked.connect(lambda: self._select_workspace("linear algebra"))
         self.graph_nav.clicked.connect(lambda: self._select_workspace("graphing"))
         self.library_nav.clicked.connect(lambda: self._select_workspace("library"))
+        self.advanced_nav.clicked.connect(lambda: self._select_workspace("advanced"))
         layout.addStretch()
         return sidebar
 
@@ -168,6 +172,9 @@ class MainWindow(QMainWindow):
         self.calculus_fields = CalculusFields()
         self.calculus_fields.hide()
         layout.addWidget(self.calculus_fields)
+        self.advanced_fields = AdvancedFields()
+        self.advanced_fields.hide()
+        layout.addWidget(self.advanced_fields)
         self.equation_fields = EquationFields()
         self.equation_fields.hide()
         layout.addWidget(self.equation_fields)
@@ -189,7 +196,7 @@ class MainWindow(QMainWindow):
         card_layout.addWidget(label)
 
         self.calculus_help = QLabel(
-            "Use * for multiplication; sin, cos, tan, exp, log, sqrt. Angles in radians."
+            "Use * for multiplication; sin, cos, tan, exp, log, sqrt, abs; angles in radians."
         )
         self.calculus_help.setObjectName("muted")
         self.calculus_help.setWordWrap(True)
@@ -280,6 +287,7 @@ class MainWindow(QMainWindow):
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
         self.calculus_fields.changed.connect(self._operation_changed)
+        self.advanced_fields.changed.connect(self._operation_changed)
         self.equation_fields.changed.connect(self._operation_changed)
         self.matrix_fields.changed.connect(self._operation_changed)
 
@@ -295,6 +303,7 @@ class MainWindow(QMainWindow):
         self.matrices_nav.setChecked(workspace == "linear algebra")
         self.graph_nav.setChecked(workspace == "graphing")
         self.library_nav.setChecked(workspace == "library")
+        self.advanced_nav.setChecked(workspace == "advanced")
         if workspace == "library":
             self.pages.setCurrentWidget(self.library_scroll)
             self.library_workspace.refresh()
@@ -312,6 +321,7 @@ class MainWindow(QMainWindow):
         self.matrix_fields.setVisible(workspace == "linear algebra")
         self.operation_choice.setVisible(workspace != "calculator")
         self.calculus_fields.setVisible(workspace == "calculus")
+        self.advanced_fields.setVisible(workspace == "advanced")
         self.calculus_help.setVisible(workspace == "calculus")
         with QSignalBlocker(self.operation_choice):
             self.operation_choice.clear()
@@ -327,6 +337,7 @@ class MainWindow(QMainWindow):
                     ("Indefinite integral", CalculationOperation.ANTIDERIVATIVE),
                     ("Definite integral", CalculationOperation.DEFINITE_INTEGRAL),
                     ("Limit", CalculationOperation.LIMIT),
+                    ("Limit (L’Hôpital)", CalculationOperation.LIMIT_LHOPITAL),
                 )
             elif workspace == "equations":
                 operations = (
@@ -346,6 +357,8 @@ class MainWindow(QMainWindow):
                     ("Eigenvalues", CalculationOperation.EIGENVALUES),
                     ("Eigenvectors", CalculationOperation.EIGENVECTORS),
                 )
+            elif workspace == "advanced":
+                operations = tuple((label, op) for label, op, _ in OPERATIONS)
             else:
                 operations = ()
             for label, operation in operations:
@@ -357,6 +370,7 @@ class MainWindow(QMainWindow):
                 "calculus": "e.g. x*exp(x^2)",
                 "equations": "e.g. x^2 - 4 = 0",
                 "linear algebra": "",
+                "advanced": "e.g. exp(x)",
             }[workspace]
         )
         height = (
@@ -380,6 +394,10 @@ class MainWindow(QMainWindow):
                 CalculationOperation(self.operation_choice.currentData())
             )
         operation = self.operation_choice.currentData()
+        if self._workspace == "advanced" and operation:
+            op = CalculationOperation(operation)
+            self.advanced_fields.configure(op)
+            self.expression_input.setPlaceholderText(PLACEHOLDERS[op])
         if self._workspace == "equations" and operation:
             self.equation_fields.configure(CalculationOperation(operation))
         if self._workspace == "linear algebra" and operation:
@@ -447,6 +465,8 @@ class MainWindow(QMainWindow):
         operation = CalculationOperation(self.operation_choice.currentData())
         if self._workspace == "calculus":
             return self.calculus_fields.request(expression, operation)
+        if self._workspace == "advanced":
+            return self.advanced_fields.request(expression, operation)
         if self._workspace == "equations":
             return self.equation_fields.request(expression, operation)
         if self._workspace == "linear algebra":
@@ -512,6 +532,8 @@ class MainWindow(QMainWindow):
                 fields.upper.setText(request.upper)
                 fields.point.setText(request.point)
                 fields.direction.setCurrentIndex(fields.direction.findData(request.direction))
+            elif workspace == "advanced":
+                self.advanced_fields.restore(request)
             elif workspace == "equations":
                 self.equation_fields.variables.setText(request.variables)
                 self.equation_fields.domain.setCurrentIndex(
@@ -553,6 +575,7 @@ class MainWindow(QMainWindow):
             self.equations_nav,
             self.matrices_nav,
             self.graph_nav,
+            self.advanced_nav,
             self.library_nav,
         ):
             widget.setEnabled(not busy)
@@ -568,6 +591,7 @@ class MainWindow(QMainWindow):
         self._set_navigation_busy(busy)
         for widget in (
             self.calculus_fields,
+            self.advanced_fields,
             self.equation_fields,
             self.matrix_fields,
             self.operation_choice,
@@ -603,6 +627,7 @@ class MainWindow(QMainWindow):
         is_exact = result.status is CalculationStatus.EXACT
         has_math = result.status in (
             CalculationStatus.EXACT,
+            CalculationStatus.APPROXIMATE,
             CalculationStatus.UNEVALUATED,
             CalculationStatus.CONDITIONAL,
             CalculationStatus.DIVERGENT,
@@ -632,6 +657,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Calculated exactly")
         elif has_math:
             titles = {
+                CalculationStatus.APPROXIMATE: "Approximate result",
                 CalculationStatus.UNEVALUATED: "Unevaluated result",
                 CalculationStatus.CONDITIONAL: "Conditional result",
                 CalculationStatus.DIVERGENT: "Unbounded result",
@@ -646,7 +672,7 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(result.status.value.capitalize())
 
-        if self._workspace in ("calculus", "equations", "linear algebra"):
+        if self._workspace in ("calculus", "equations", "linear algebra", "advanced"):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
         self._record_result(result)
 

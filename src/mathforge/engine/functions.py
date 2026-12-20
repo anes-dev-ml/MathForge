@@ -4,8 +4,10 @@ import ast
 from dataclasses import dataclass
 
 from sympy import (
+    Abs,
     E,
     Expr,
+    FiniteSet,
     Rational,
     S,
     Symbol,
@@ -13,15 +15,20 @@ from sympy import (
     asin,
     atan,
     cos,
+    cosh,
     exp,
     log,
     oo,
     pi,
     sin,
+    sinh,
+    solveset,
     sqrt,
     tan,
+    tanh,
 )
 from sympy.calculus.util import continuous_domain
+from sympy.solvers.inequalities import solve_univariate_inequality
 
 from mathforge.engine.parsing import (
     CalculationLimit,
@@ -32,7 +39,7 @@ from mathforge.engine.parsing import (
     read_literal,
 )
 
-VARIABLES = ("x", "t", "y", "z", "a", "b", "c")
+VARIABLES = ("x", "t", "y", "z", "a", "b", "c", "n", "k")
 _FUNCTIONS = {
     "sin": sin,
     "cos": cos,
@@ -44,6 +51,10 @@ _FUNCTIONS = {
     "log": log,
     "ln": log,
     "sqrt": sqrt,
+    "abs": Abs,
+    "sinh": sinh,
+    "cosh": cosh,
+    "tanh": tanh,
 }
 _CONSTANTS = {"e": E, "pi": pi}
 
@@ -52,6 +63,7 @@ _CONSTANTS = {"e": E, "pi": pi}
 class ParsedFunction:
     expression: Expr
     guards: tuple[Expr, ...]
+    conditions: tuple[tuple[Expr, str], ...] = ()
 
 
 def parse_function(
@@ -60,8 +72,9 @@ def parse_function(
     """Construct SymPy expressions explicitly; preserve domain-sensitive subexpressions."""
     tree, normalized = parse_expression(source, symbolic=True)
     guards: list[Expr] = []
-    result = _evaluate(tree, normalized, variable, infinity, guards, 0)
-    return ParsedFunction(result, tuple(guards))
+    conditions: list[tuple[Expr, str]] = []
+    result = _evaluate(tree, normalized, variable, infinity, guards, conditions, 0)
+    return ParsedFunction(result, tuple(guards), tuple(conditions))
 
 
 def real_continuous_domain(parsed: ParsedFunction, variable: Symbol, base_domain=S.Reals):
@@ -74,18 +87,57 @@ def real_continuous_domain(parsed: ParsedFunction, variable: Symbol, base_domain
     return domain
 
 
+def real_continuous_on_interval(parsed: ParsedFunction, variable: Symbol, interval) -> bool:
+    """Check both continuity and original real-domain conditions, before simplification."""
+    if isinstance(interval, FiniteSet):
+        for point in interval:
+            for expr, kind in parsed.conditions:
+                val = expr.subs(variable, point)
+                valid = (
+                    val.is_positive
+                    if kind == "positive"
+                    else val.is_nonnegative
+                    if kind == "nonnegative"
+                    else val.is_nonzero
+                )
+                if valid is not True:
+                    return False
+            result = parsed.expression.subs(variable, point)
+            if result.is_real is not True or result.is_finite is not True:
+                return False
+        return True
+    try:
+        if interval.is_subset(real_continuous_domain(parsed, variable, interval)) is not True:
+            return False
+        for expr, kind in parsed.conditions:
+            if kind == "nonzero":
+                if solveset(expr, variable, domain=interval).is_empty is not True:
+                    return False
+            else:
+                relation = expr > 0 if kind == "positive" else expr >= 0
+                allowed = solve_univariate_inequality(
+                    relation, variable, relational=False, domain=interval
+                )
+                if interval.is_subset(allowed) is not True:
+                    return False
+        return True
+    except (NotImplementedError, ValueError, TypeError):
+        return False
+
+
 def _evaluate(
     node: ast.expr,
     source: str,
     variable: Symbol | None,
     infinity: bool,
     guards: list[Expr],
+    conditions: list[tuple[Expr, str]],
     depth: int,
 ) -> Expr:
     check_depth(depth)
 
     def child(item: ast.expr) -> Expr:
-        return _evaluate(item, source, variable, infinity, guards, depth + 1)
+        return _evaluate(item, source, variable, infinity, guards, conditions, depth + 1)
 
     if isinstance(node, ast.Constant):
         result = read_literal(node, source)
@@ -109,6 +161,15 @@ def _evaluate(
         ):
             raise InvalidExpression("Use a supported function with one argument.")
         argument = child(node.args[0])
+        name = node.func.id
+        if name in ("log", "ln"):
+            conditions.append((argument, "positive"))
+        elif name == "sqrt":
+            conditions.append((argument, "nonnegative"))
+        elif name in ("asin", "acos"):
+            conditions.extend(((1 - argument, "nonnegative"), (1 + argument, "nonnegative")))
+        elif name == "tan":
+            conditions.append((cos(argument), "nonzero"))
         result = _FUNCTIONS[node.func.id](argument)
         # Check the function before subsequent operations can cancel its restrictions.
         guards.append(result)
@@ -130,6 +191,7 @@ def _evaluate(
                 if right.is_zero:
                     raise UndefinedExpression("Division by zero is undefined.")
                 guards.append(1 / right)
+                conditions.append((right, "nonzero"))
                 result = left / right
             case ast.Pow():
                 if right.is_number:
@@ -145,10 +207,12 @@ def _evaluate(
                             raise CalculationLimit("Power exceeds the exact size limit.")
                     if right < 0:
                         guards.append(1 / left)
+                        conditions.append((left, "nonzero"))
                     if right.q != 1:
                         # SymPy's principal non-integer power may be complex on
                         # negative bases. Keep a conservative real-base guard.
                         guards.append(sqrt(left) if right > 0 else 1 / sqrt(left))
+                        conditions.append((left, "nonnegative" if right > 0 else "positive"))
                         if left.is_negative is True:
                             raise UndefinedExpression(
                                 "Fractional powers require a nonnegative real base."
@@ -158,6 +222,7 @@ def _evaluate(
                     if left.is_nonpositive is True:
                         raise UndefinedExpression("Variable powers require a positive real base.")
                     guards.append(log(left))
+                    conditions.append((left, "positive"))
                 result = left**right
                 guards.append(result)
     else:

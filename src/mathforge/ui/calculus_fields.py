@@ -60,7 +60,7 @@ class CalculusFields(QWidget):
             visible.add(self.order)
         elif operation is CalculationOperation.DEFINITE_INTEGRAL:
             visible.update((self.lower, self.upper))
-        elif operation is CalculationOperation.LIMIT:
+        elif operation in (CalculationOperation.LIMIT, CalculationOperation.LIMIT_LHOPITAL):
             visible.update((self.point, self.direction))
         for widget, label in self._labels.items():
             widget.setVisible(widget in visible)
@@ -74,8 +74,10 @@ class CalculusFields(QWidget):
             order=self.order.value(),
             lower=self.lower.text() if operation is CalculationOperation.DEFINITE_INTEGRAL else "",
             upper=self.upper.text() if operation is CalculationOperation.DEFINITE_INTEGRAL else "",
-            point=self.point.text() if operation is CalculationOperation.LIMIT else "",
+            point=self.point.text()
+            if operation in (CalculationOperation.LIMIT, CalculationOperation.LIMIT_LHOPITAL)
+            else "",
             direction=self.direction.currentData()
-            if operation is CalculationOperation.LIMIT
+            if operation in (CalculationOperation.LIMIT, CalculationOperation.LIMIT_LHOPITAL)
             else "both",
         )
