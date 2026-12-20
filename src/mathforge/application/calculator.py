@@ -10,6 +10,7 @@ from mathforge.engine.algebra import AlgebraOperation, evaluate_algebra
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
 from mathforge.engine.equations import EquationOperation, solve_equations
+from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
@@ -23,6 +24,7 @@ MAX_NOTE = 1024
 
 class CalculationStatus(StrEnum):
     EXACT = "exact"
+    APPROXIMATE = "approximate"
     INVALID = "invalid"
     UNDEFINED = "undefined"
     LIMIT = "limit"
@@ -55,6 +57,7 @@ class CalculationOperation(StrEnum):
     RREF = "rref"
     EIGENVALUES = "eigenvalues"
     EIGENVECTORS = "eigenvectors"
+    GRAPH = "graph"
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +74,9 @@ class CalculationRequest:
     domain: str = "real"
     matrix_a: tuple[tuple[str, ...], ...] = ()
     matrix_b: tuple[tuple[str, ...], ...] = ()
+    graph_functions: tuple[str, ...] = ()
+    graph_lower: float = -10.0
+    graph_upper: float = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,7 @@ class CalculationResult:
     formatted: str = ""
     latex: str = ""
     note: str = ""
+    graph_series: tuple[GraphSeries, ...] = ()
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -87,6 +94,14 @@ def calculate(request: CalculationRequest) -> CalculationResult:
     try:
         status = CalculationStatus.EXACT
         note = ""
+        if request.operation is CalculationOperation.GRAPH:
+            series = sample_graph(request.graph_functions, request.graph_lower, request.graph_upper)
+            return CalculationResult(
+                CalculationStatus.APPROXIMATE,
+                "Sampled graph",
+                note="Numerical samples, not an exact or complete description of the function.",
+                graph_series=series,
+            )
         if request.operation is CalculationOperation.ARITHMETIC:
             exact = evaluate_arithmetic(request.expression)
         elif request.operation.value in {operation.value for operation in AlgebraOperation}:

@@ -132,7 +132,11 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["muted"]};
     }}
-    QComboBox, QSpinBox {{
+    QLineEdit#graphFunctionInput {{
+        padding: 7px 10px;
+        font-size: 15px;
+    }}
+    QComboBox, QSpinBox, QDoubleSpinBox {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};

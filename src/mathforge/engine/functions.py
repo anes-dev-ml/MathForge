@@ -21,6 +21,7 @@ from sympy import (
     sqrt,
     tan,
 )
+from sympy.calculus.util import continuous_domain
 
 from mathforge.engine.parsing import (
     CalculationLimit,
@@ -61,6 +62,16 @@ def parse_function(
     guards: list[Expr] = []
     result = _evaluate(tree, normalized, variable, infinity, guards, 0)
     return ParsedFunction(result, tuple(guards))
+
+
+def real_continuous_domain(parsed: ParsedFunction, variable: Symbol, base_domain=S.Reals):
+    """Intersect continuity sets for the expression and original domain guards."""
+    domain = base_domain
+    for expression in (*parsed.guards, parsed.expression):
+        if domain.is_empty is True:
+            return S.EmptySet
+        domain = domain.intersect(continuous_domain(expression, variable, base_domain))
+    return domain
 
 
 def _evaluate(

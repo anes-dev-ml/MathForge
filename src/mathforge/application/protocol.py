@@ -13,9 +13,17 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.engine.graphing import (
+    MAX_GRAPH_FUNCTIONS,
+    MAX_GRAPH_POINTS,
+    MAX_X,
+    MAX_Y,
+    GraphSeries,
+    validate_viewport,
+)
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -122,7 +130,20 @@ def _request(data: dict) -> CalculationRequest:
             for cell in row:
                 _check_text(cell, MAX_CELL_LENGTH, name)
         matrices[name] = tuple(tuple(row) for row in matrix)
-    return CalculationRequest(**{**data, **matrices, "operation": op})
+    functions = data["graph_functions"]
+    if not isinstance(functions, tuple | list):
+        raise ProtocolError("Graph functions must be an array.")
+    if len(functions) > MAX_GRAPH_FUNCTIONS:
+        raise ProtocolLimit("Too many graph functions.")
+    for function in functions:
+        _check_text(function, MAX_REQUEST_FIELD, "Graph function")
+    try:
+        validate_viewport(data["graph_lower"], data["graph_upper"])
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    return CalculationRequest(
+        **{**data, **matrices, "operation": op, "graph_functions": tuple(functions)}
+    )
 
 
 def _result(data: dict) -> CalculationResult:
@@ -141,7 +162,49 @@ def _result(data: dict) -> CalculationResult:
         status = CalculationStatus(data["status"])
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown calculation status.") from error
-    return CalculationResult(**{**data, "status": status})
+    series = _graph_series(data["graph_series"])
+    if (status is CalculationStatus.APPROXIMATE) != bool(series):
+        raise ProtocolError("Graph payload does not match its result status.")
+    return CalculationResult(**{**data, "status": status, "graph_series": series})
+
+
+def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
+    if not isinstance(raw, tuple | list):
+        raise ProtocolError("Graph series must be an array.")
+    if len(raw) > MAX_GRAPH_FUNCTIONS:
+        raise ProtocolLimit("Too many graph series.")
+    result = []
+    for series in raw:
+        if not isinstance(series, dict) or set(series) != {"expression", "segments", "note"}:
+            raise ProtocolError("Invalid graph series.")
+        _check_text(series["expression"], MAX_REQUEST_FIELD, "Graph expression")
+        _check_text(series["note"], MAX_NOTE, "Graph note")
+        segments = series["segments"]
+        if not isinstance(segments, tuple | list):
+            raise ProtocolError("Graph segments must be an array.")
+        if len(segments) > MAX_GRAPH_POINTS:
+            raise ProtocolLimit("Too many graph segments.")
+        checked = []
+        count = 0
+        for segment in segments:
+            if not isinstance(segment, tuple | list) or not segment:
+                raise ProtocolError("Graph segment must be a nonempty array.")
+            count += len(segment)
+            if count > MAX_GRAPH_POINTS:
+                raise ProtocolLimit("Too many graph points.")
+            points = []
+            for point in segment:
+                if not isinstance(point, tuple | list) or len(point) != 2:
+                    raise ProtocolError("Graph point must be an x/y pair.")
+                for value, limit in zip(point, (MAX_X, MAX_Y), strict=True):
+                    if type(value) not in (float, int) or not -limit <= value <= limit:
+                        raise ProtocolError("Graph coordinate is invalid or out of bounds.")
+                if points and point[0] <= points[-1][0]:
+                    raise ProtocolError("Graph segment x coordinates must increase.")
+                points.append(tuple(point))
+            checked.append(tuple(points))
+        result.append(GraphSeries(series["expression"], tuple(checked), series["note"]))
+    return tuple(result)
 
 
 def encode_request(request: CalculationRequest) -> bytes:

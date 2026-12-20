@@ -129,3 +129,59 @@ def test_bad_matrix_payload_rejected(matrix):
     data["matrix_a"] = matrix
     with pytest.raises(ProtocolError):
         decode_request(json.dumps({"version": PROTOCOL_VERSION, "request": data}).encode())
+
+
+def test_graph_request_round_trip():
+    request = CalculationRequest(
+        "",
+        CalculationOperation.GRAPH,
+        graph_functions=("sin(x)", "1/x"),
+        graph_lower=-3.5,
+        graph_upper=1.125,
+    )
+    assert decode_request(encode_request(request)) == request
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("graph_functions", "x"),
+        ("graph_functions", ["x"] * 5),
+        ("graph_functions", [123]),
+        ("graph_lower", True),
+        ("graph_upper", -11),
+        ("graph_lower", -10001),
+    ],
+)
+def test_bad_graph_requests(field, value):
+    data = asdict(CalculationRequest(""))
+    data[field] = value
+    with pytest.raises(ProtocolError):
+        decode_request(json.dumps({"version": PROTOCOL_VERSION, "request": data}).encode())
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        [[[0, 0], [0, 1]]],
+        [[[1, 2], [0, 1]]],
+        [[[0, "1"]]],
+        [[[0, 1e20]]],
+        [[[20000, 1]]],
+        [[[False, 0]]],
+        [[[0, 1]]] * 513,
+        [[]],
+        "bad",
+    ],
+)
+def test_bad_graph_result_segments(segments):
+    data = asdict(CalculationResult(Status.APPROXIMATE, "Sampled graph"))
+    data["graph_series"] = [{"expression": "x", "note": "", "segments": segments}]
+    with pytest.raises(ProtocolError):
+        decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+def test_old_protocol_rejected():
+    data = asdict(CalculationRequest("2"))
+    with pytest.raises(ProtocolError):
+        decode_request(json.dumps({"version": PROTOCOL_VERSION - 1, "request": data}).encode())

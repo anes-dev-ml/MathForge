@@ -22,9 +22,13 @@ from sympy import (
     oo,
     simplify,
 )
-from sympy.calculus.util import continuous_domain
 
-from mathforge.engine.functions import VARIABLES, ParsedFunction, parse_function
+from mathforge.engine.functions import (
+    VARIABLES,
+    ParsedFunction,
+    parse_function,
+    real_continuous_domain,
+)
 from mathforge.engine.parsing import InvalidExpression, UndefinedExpression
 
 
@@ -102,7 +106,7 @@ def evaluate_calculus(
         try:
             interval = Interval(lo, hi)
             base_domain = S.Reals if lo == hi else interval
-            continuous = interval.is_subset(_domain(parsed, x, base_domain))
+            continuous = interval.is_subset(real_continuous_domain(parsed, x, base_domain))
         except (NotImplementedError, ValueError, TypeError):
             continuous = None
         if continuous is not True:
@@ -180,17 +184,6 @@ def _target(source: str, *, infinity: bool) -> Expr:
     return value
 
 
-def _domain(parsed: ParsedFunction, variable: Symbol, base_domain=S.Reals):
-    domain = base_domain
-    for expression in (*parsed.guards, parsed.expression):
-        if domain.is_empty is True:
-            return S.EmptySet
-        # Use the same base interval for each expression rather than passing
-        # arbitrary intersections as continuous_domain's domain argument.
-        domain = domain.intersect(continuous_domain(expression, variable, base_domain))
-    return domain
-
-
 def _approach_available(parsed: ParsedFunction, variable: Symbol, point: Expr, direction: str):
     if point not in (oo, -oo):
         # Prove a punctured one-sided neighborhood contained in the real domain.
@@ -203,12 +196,12 @@ def _approach_available(parsed: ParsedFunction, variable: Symbol, point: Expr, d
                 else Interval.open(point, point + delta)
             )
             try:
-                if nearby.is_subset(_domain(parsed, variable, nearby)) is True:
+                if nearby.is_subset(real_continuous_domain(parsed, variable, nearby)) is True:
                     return True
             except (NotImplementedError, ValueError, TypeError):
                 continue
     try:
-        domain = _domain(parsed, variable)
+        domain = real_continuous_domain(parsed, variable)
         if domain.is_empty is True:
             return False
         if point == oo:
