@@ -913,3 +913,34 @@ def test_visual_calculus_worker_result_discarded_after_expression_change(window)
     assert not graph._calculus_keys
     assert graph._result is None
     assert not graph.calculus_panel.output.text()
+
+
+def test_area_between_curves_selection_overlay_and_invalidation(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x")
+    graph.add_row("x^2")
+    graph.add_row("x^2+y^2=4")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    before = len(window._store.entries("history"))
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    panel.mode.setCurrentText("Area")
+    assert panel.second.count() == panel.source.count() == 2
+    assert panel.second.currentData() != panel.source.currentData()
+    panel.second.setCurrentIndex(0)
+    assert not panel.run.isEnabled()
+    panel.second.setCurrentIndex(1)
+    assert panel.run.isEnabled()
+    panel.lower.setText("0")
+    panel.upper.setText("1")
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert panel.output.text() == "Area between curves: 1/6"
+    assert graph.canvas._region_artists[-1]
+    assert len(window._store.entries("history")) == before
+    graph.rows[1].visible_curve.setChecked(False)
+    assert not graph._calculus_keys
+    assert not panel.run.isEnabled()

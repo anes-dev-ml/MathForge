@@ -68,6 +68,7 @@ class CalculationOperation(StrEnum):
     GRAPH_DERIVATIVE = "graph_derivative"
     GRAPH_TANGENT = "graph_tangent"
     GRAPH_INTEGRAL = "graph_integral"
+    GRAPH_AREA = "graph_area"
     TAYLOR = "taylor"
     SEQUENCE = "sequence"
     SUMMATION = "summation"
@@ -120,6 +121,11 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         status = CalculationStatus.EXACT
         note = ""
         if request.operation.value in {op.value for op in GraphCalculusOperation}:
+            if (
+                request.operation is CalculationOperation.GRAPH_AREA
+                and len(request.graph_functions) != 1
+            ):
+                raise InvalidExpression("Choose exactly two explicit functions for area.")
             outcome = visual_calculus(
                 request.expression,
                 GraphCalculusOperation(request.operation),
@@ -129,6 +135,9 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 point=request.point,
                 lower=request.lower,
                 upper=request.upper,
+                second=request.graph_functions[0]
+                if request.operation is CalculationOperation.GRAPH_AREA
+                else "",
             )
             if len(outcome.text) > MAX_RESULT_TEXT:
                 raise CalculationLimit("Visual calculus result exceeds its display budget.")

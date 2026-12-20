@@ -193,7 +193,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   Analysis is transient, cleared by expression/viewport changes and never
   written into history or presets.
 - Open **Calculus** after plotting a visible explicit function. Select its row,
-  choose Derivative (orders 1–3), Tangent or Integral, and select **Apply**.
+  choose Derivative (orders 1–3), Tangent, Integral or Area, and select **Apply**.
   Derivatives are symbolic curves sampled on the checked interior of the
   original domain; tangents display the exact slope, point and line equation
   only when a finite two-sided derivative can be established. Click an original
@@ -205,6 +205,14 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   refused. Reversing bounds negates the integral, not the shading. These
   separate cancellable overlays do not change the original graph or history,
   and clear on expression, tool-input or x-viewport changes; apply again.
+- For **Area**, select two different visible explicit function rows and enter
+  the x bounds. The result integrates the absolute difference by splitting at
+  verified intersections (up to 32 interior roots), so crossings never cancel
+  geometric area and reversed bounds return the same value. Both functions
+  must be continuous throughout the whole interval. Gold shading shows the
+  approximate region clipped to the view; it is omitted if the intersections
+  or samples cannot be verified within the budget. If symbolic integration
+  fails, the app explicitly reports that the exact area was not evaluated.
 - Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
   Saved presets/history retain visible evaluated expressions, colors and
   x/y limits, not hidden rows or parameter recipes. New relation or nondefault

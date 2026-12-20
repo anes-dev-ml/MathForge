@@ -168,7 +168,9 @@ class GraphWorkspace(QWidget):
         top.addWidget(self.trace)
         self.calculus_toggle = QPushButton("Calculus")
         self.calculus_toggle.setCheckable(True)
-        self.calculus_toggle.setToolTip("Visual derivatives, tangents and definite integrals")
+        self.calculus_toggle.setToolTip(
+            "Visual derivatives, tangents, integrals and area between curves"
+        )
         top.addWidget(self.calculus_toggle)
         top.addStretch()
         self.cancel_button = QPushButton("Cancel")
@@ -630,6 +632,11 @@ class GraphWorkspace(QWidget):
         row = self._row(panel.source.currentData())
         if row is None:
             return
+        second = None
+        if panel.operation is CalculationOperation.GRAPH_AREA:
+            second = self._row(panel.second.currentData())
+            if second is None or second.key == row.key:
+                return
         self.timer.stop()
         self._clear_calculus()
         _, request, _ = self._capture()
@@ -637,13 +644,14 @@ class GraphWorkspace(QWidget):
             request,
             operation=panel.operation,
             expression=self._expression(row.expression.text()),
-            graph_functions=(),
+            graph_functions=(self._expression(second.expression.text()),) if second else (),
             order=panel.order.value(),
             point=panel.point.text(),
             lower=panel.lower.text(),
             upper=panel.upper.text(),
         )
-        self._job = GraphJob(self._revision, (row.key,), request, (), False)
+        keys = (row.key, second.key) if second else (row.key,)
+        self._job = GraphJob(self._revision, keys, request, (), False)
         self._busy = True
         self._cancelled = False
         self._buttons()
@@ -665,6 +673,7 @@ class GraphWorkspace(QWidget):
             "Tangent point": ("#75C9F0", "none"),
             "Positive integrand": ("#F5BE76", "-"),
             "Negative integrand": ("#F19DBE", "-"),
+            "Between curves": ("#F5BE76", "-"),
         }
         if len(result.graph_series) > 2 or any(
             curve.expression not in styles or curve.error for curve in result.graph_series

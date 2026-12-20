@@ -4,7 +4,22 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 
-from sympy import Derivative, FiniteSet, Interval, S, Symbol
+from sympy import (
+    AccumBounds,
+    Derivative,
+    FiniteSet,
+    Float,
+    Integral,
+    Interval,
+    Limit,
+    Piecewise,
+    S,
+    Symbol,
+    integrate,
+    lambdify,
+    simplify,
+    solveset,
+)
 
 from mathforge.engine.calculus import CalculusOperation, CalculusState, evaluate_calculus
 from mathforge.engine.functions import ParsedFunction, parse_function, real_continuous_on_interval
@@ -27,6 +42,7 @@ class GraphCalculusOperation(StrEnum):
     DERIVATIVE = "graph_derivative"
     TANGENT = "graph_tangent"
     INTEGRAL = "graph_integral"
+    AREA = "graph_area"
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +128,148 @@ def _signed_regions(segment):
     return regions
 
 
-def visual_calculus(source, operation, lo, hi, *, order=1, point="", lower="", upper=""):
+MAX_AREA_INTERSECTIONS = 32
+
+
+def _area_roots(gap, x, a, b):
+    """Return proven, strictly ordered interior intersections, or None."""
+    try:
+        roots = solveset(gap, x, domain=Interval.open(a, b))
+        if roots is S.EmptySet:
+            return ()
+        if not isinstance(roots, FiniteSet) or len(roots) > MAX_AREA_INTERSECTIONS:
+            return None
+        if any(
+            root.has(Float) or root.is_real is not True or root.is_finite is not True
+            for root in roots
+        ):
+            return None
+        ordered = tuple(sorted(roots, key=float))
+        points = (a, *ordered, b)
+        if any(
+            (right - left).is_positive is not True
+            for left, right in zip(points, points[1:], strict=False)
+        ):
+            return None
+        return ordered
+    except (NotImplementedError, ValueError, TypeError, OverflowError):
+        return None
+
+
+def _exact_area(gap, x, points):
+    """On each root-free interval the continuous difference has constant sign."""
+    total = S.Zero
+    for left, right in zip(points, points[1:], strict=False):
+        try:
+            value = integrate(gap, (x, left, right))
+        except (NotImplementedError, ValueError, TypeError):
+            return None
+        if (
+            value.has(Integral, Derivative, Limit, Piecewise, Float, AccumBounds)
+            or value.free_symbols
+            or value.is_real is not True
+            or value.is_finite is not True
+        ):
+            return None
+        total += abs(value)
+    total = simplify(total)
+    return total if total.is_nonnegative is True and total.is_finite is True else None
+
+
+def _area_geometry(first, second, gap, x, lo, hi, roots):
+    """Sample both boundaries and their difference; close separate crossing-free rings."""
+    samples = [
+        sample_parsed_function(parsed, x, lo, hi, "Area boundary")
+        for parsed in (first, second, ParsedFunction(gap, ()))
+    ]
+    if any(
+        sample.underresolved
+        or len(sample.segments) != 1
+        or sample.segments[0][0][0] != lo
+        or sample.segments[0][-1][0] != hi
+        for sample in samples
+    ):
+        return None
+    crossings = [float(root) for root in roots if lo < float(root) < hi]
+    if len(set(crossings)) != len(crossings):
+        return None
+    xs = sorted({point[0] for sample in samples for point in sample.segments[0]} | set(crossings))
+    if 2 * len(xs) + 3 * len(crossings) + 1 > MAX_RELATION_POINTS:
+        return None
+    evaluators = [
+        lambdify(x, item.expression, modules="math", docstring_limit=0) for item in (first, second)
+    ]
+    rings = []
+    upper, lower = [], []
+    crossing_set = set(crossings)
+    try:
+        for value in xs:
+            ys = [float(evaluate(value)) for evaluate in evaluators]
+            if any(not math.isfinite(y) or abs(y) > MAX_Y for y in ys):
+                return None
+            if value in crossing_set:
+                # The symbolic intersection is exact; eliminate floating-point seams.
+                ys = [sum(ys) / 2] * 2
+            upper.append((value, max(ys)))
+            lower.append((value, min(ys)))
+            if value in crossing_set or value == hi:
+                if len(upper) >= 2 and upper != lower:
+                    ring = (*upper, *reversed(lower), upper[0])
+                    rings.append((ring,))
+                upper, lower = upper[-1:], lower[-1:]
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    return tuple(rings)
+
+
+def _between_curves(first, second_source, x, lo, hi, lower, upper):
+    explicit = explicit_expression(second_source)
+    if explicit is None:
+        raise InvalidExpression("Area requires two explicit real functions y=f(x).")
+    second = parse_function(normalize_graph_side(explicit), x)
+    a, b = _constant(lower), _constant(upper)
+    if (a - b).is_positive is True:
+        a, b = b, a
+    if (b - a).is_nonnegative is not True:
+        raise InvalidExpression("Could not establish the order of the area bounds.")
+    interval = FiniteSet(a) if a == b else Interval(a, b)
+    if not all(real_continuous_on_interval(item, x, interval) for item in (first, second)):
+        raise UndefinedExpression("Both curves must be continuous on the entire area interval.")
+    note = "Gold: area between curves. Geometric area is nonnegative; shading is approximate."
+    gap = simplify(first.expression - second.expression)
+    if gap.count_ops() > 256:
+        raise CalculationLimit("Difference exceeds the visual calculus complexity budget.")
+    if a == b or gap.is_zero is True:
+        return GraphCalculusOutcome("Area between curves: 0", note + " No nonzero region.", ())
+    roots = _area_roots(gap, x, a, b)
+    if roots is None:
+        return GraphCalculusOutcome(
+            "Area not evaluated exactly.",
+            "Could not establish all intersections within the exact area budget; shading omitted.",
+            (),
+        )
+    exact = _exact_area(gap, x, (a, *roots, b))
+    text = f"Area between curves: {exact}" if exact is not None else "Area not evaluated exactly."
+    left, right = max(float(a), lo), min(float(b), hi)
+    if left >= right:
+        return GraphCalculusOutcome(text, note + " No nonzero visible interval.", ())
+    try:
+        regions = _area_geometry(first, second, gap, x, left, right, roots)
+    except (InvalidExpression, UndefinedExpression, CalculationLimit):
+        regions = None
+    if regions is None:
+        return GraphCalculusOutcome(
+            text, note + " Shading omitted: unresolved samples or vertex budget.", ()
+        )
+    series = (
+        (GraphSeries("Between curves", (), relation="integral", regions=regions),)
+        if regions
+        else ()
+    )
+    return GraphCalculusOutcome(text, note, series)
+
+
+def visual_calculus(source, operation, lo, hi, *, order=1, point="", lower="", upper="", second=""):
     validate_viewport(lo, hi)
     explicit = explicit_expression(source)
     if explicit is None:
@@ -120,6 +277,9 @@ def visual_calculus(source, operation, lo, hi, *, order=1, point="", lower="", u
     explicit = normalize_graph_side(explicit)
     x = Symbol("x", real=True)
     parsed = parse_function(explicit, x)
+
+    if operation is GraphCalculusOperation.AREA:
+        return _between_curves(parsed, second, x, lo, hi, lower, upper)
 
     if operation is GraphCalculusOperation.DERIVATIVE:
         if type(order) is not int or not 1 <= order <= 3:
