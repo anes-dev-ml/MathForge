@@ -121,3 +121,11 @@ def test_worker_cli_rejects_bad_message():
         check=True,
     )
     assert decode_result(result.stdout).status is Status.INVALID
+
+
+@pytest.mark.parametrize("matrix", ["bad", [1], [[1]], [["1"] * 7], [["1" * 97]]])
+def test_bad_matrix_payload_rejected(matrix):
+    data = asdict(CalculationRequest(""))
+    data["matrix_a"] = matrix
+    with pytest.raises(ProtocolError):
+        decode_request(json.dumps({"version": PROTOCOL_VERSION, "request": data}).encode())

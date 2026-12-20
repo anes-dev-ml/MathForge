@@ -2,9 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Hardened local computation (0.0.5).
+**Development status:** Equations and linear algebra (0.0.6).
 The desktop workstation supports rational arithmetic, symbolic polynomial
-operations, calculus and offline typeset mathematical results.
+operations, calculus, equation solving, linear algebra and offline typeset mathematical results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
@@ -98,11 +98,45 @@ Open **Calculus** and select the operation with its relevant parameters.
   Cancel (or Escape) terminates a pending calculation. Editing any request
   field clears outdated output. No cloud, server or external TeX.
 
+### Equations
+
+Choose **Equations** and a real or complex domain.
+
+- Single polynomial: `x^2 - 4 = 0` → {-2, 2}. Without an equals sign,
+  an expression is interpreted as equal to zero. Exact higher-degree roots
+  can appear as SymPy root objects rather than radicals.
+- Linear system: declare variables in order (e.g. `x,y`), enter one equation
+  per line (`x+y=5`, then `2*x-y=1`), and calculate → {(2, 3)}.
+- Identities, empty solution sets, inconsistent systems and free variables
+  have distinct interpretation notes. Free variables range over the selected
+  domain. Limits: three declared variables, six equations, 512 total input
+  characters, and the existing rational polynomial bounds. No nonlinear
+  systems, rational functions with variable denominators, or transcendental
+  equations yet.
+
+### Linear algebra
+
+- Editable matrix grids with row/column counts from 1 to 6. New cells start
+  at zero, existing overlapping entries survive resizing; removed cells are
+  discarded. Enter exact rational arithmetic, such as `2/3` or `0.25`.
+- Supports addition, subtraction, multiplication, transpose, determinant,
+  inverse, rank, reduced row echelon form, eigenvalues and eigenvectors.
+  Binary operations use A and B; others use A only. Eigen calculations are
+  limited to square matrices of order at most four.
+- Eigenvalue output includes algebraic multiplicity; eigenvector output
+  includes the eigenspace basis. Complex eigenvalues are supported for real
+  rational matrices. Entries themselves are rational only, up to 96 input
+  characters and 256-bit numerators/denominators.
+- Incompatible dimensions and singular inverses produce clear errors.
+  Matrices and other unsupported MathText notation use selectable Unicode
+  or plain-text fallback. Both new workspaces run in the same supervised
+  worker and may hit the existing time, memory or output limits.
+
 ## Computation safety and recovery
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol validates the exact request/result fields,
+- The versioned JSON protocol (version 2) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 128 KiB response, 32 KiB stderr.

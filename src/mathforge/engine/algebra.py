@@ -33,14 +33,7 @@ def evaluate_algebra(expression: str, operation: AlgebraOperation) -> Expr:
     Variable denominators and negative variable powers are rejected to avoid
     silently removing domain restrictions. No raw user text enters SymPy.
     """
-    tree, source = parse_expression(expression, symbolic=True)
-    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
-    if not names <= ALLOWED_SYMBOLS:
-        raise InvalidExpression("Supported variables: a, b, c, t, x, y and z.")
-    if len(names) > MAX_VARIABLES:
-        raise CalculationLimit(f"Use at most {MAX_VARIABLES} distinct variables.")
-    symbols = tuple(Symbol(name) for name in sorted(names or {"x"}))
-    poly = _evaluate(tree, source, symbols, 0)
+    poly = parse_polynomial(expression)
     result = poly.as_expr()
     match operation:
         case AlgebraOperation.SIMPLIFY:
@@ -50,6 +43,21 @@ def evaluate_algebra(expression: str, operation: AlgebraOperation) -> Expr:
         case AlgebraOperation.FACTOR:
             return factor(result)
     raise InvalidExpression("Unknown algebra operation.")
+
+
+def parse_polynomial(expression: str, symbols: tuple[Symbol, ...] | None = None) -> Poly:
+    """Parse into an exact bounded polynomial with optional declared variables."""
+    tree, source = parse_expression(expression, symbolic=True)
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    if not names <= ALLOWED_SYMBOLS:
+        raise InvalidExpression("Supported variables: a, b, c, t, x, y and z.")
+    if len(names) > MAX_VARIABLES:
+        raise CalculationLimit(f"Use at most {MAX_VARIABLES} distinct variables.")
+    if symbols is None:
+        symbols = tuple(Symbol(name) for name in sorted(names or {"x"}))
+    elif not names <= {str(symbol) for symbol in symbols}:
+        raise InvalidExpression("Expression contains an undeclared variable.")
+    return _evaluate(tree, source, symbols, 0)
 
 
 def _evaluate(node: ast.expr, source: str, symbols: tuple[Symbol, ...], depth: int) -> Poly:

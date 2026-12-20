@@ -9,6 +9,8 @@ from sympy import latex, pretty
 from mathforge.engine.algebra import AlgebraOperation, evaluate_algebra
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
+from mathforge.engine.equations import EquationOperation, solve_equations
+from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,18 @@ class CalculationOperation(StrEnum):
     ANTIDERIVATIVE = "antiderivative"
     DEFINITE_INTEGRAL = "definite_integral"
     LIMIT = "limit"
+    SOLVE = "solve"
+    LINEAR_SYSTEM = "linear_system"
+    MATRIX_ADD = "matrix_add"
+    MATRIX_SUBTRACT = "matrix_subtract"
+    MATRIX_MULTIPLY = "matrix_multiply"
+    TRANSPOSE = "transpose"
+    DETERMINANT = "determinant"
+    INVERSE = "inverse"
+    RANK = "rank"
+    RREF = "rref"
+    EIGENVALUES = "eigenvalues"
+    EIGENVECTORS = "eigenvectors"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +67,10 @@ class CalculationRequest:
     upper: str = ""
     point: str = ""
     direction: str = "both"
+    variables: str = "x"
+    domain: str = "real"
+    matrix_a: tuple[tuple[str, ...], ...] = ()
+    matrix_b: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +91,17 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             exact = evaluate_arithmetic(request.expression)
         elif request.operation.value in {operation.value for operation in AlgebraOperation}:
             exact = evaluate_algebra(request.expression, AlgebraOperation(request.operation))
+        elif request.operation.value in {operation.value for operation in EquationOperation}:
+            exact, note = solve_equations(
+                request.expression,
+                EquationOperation(request.operation),
+                request.variables,
+                request.domain,
+            )
+        elif request.operation.value in {operation.value for operation in MatrixOperation}:
+            exact, note = calculate_matrix(
+                MatrixOperation(request.operation), request.matrix_a, request.matrix_b
+            )
         else:
             outcome = evaluate_calculus(
                 request.expression,
