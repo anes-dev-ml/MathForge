@@ -6,6 +6,7 @@ import psutil
 from PySide6.QtCore import QElapsedTimer, QObject, QProcess, Qt, QTimer, Signal, Slot
 
 from mathforge.application.calculator import (
+    CalculationOperation,
     CalculationRequest,
     CalculationResult,
     CalculationStatus,
@@ -20,6 +21,16 @@ from mathforge.application.protocol import (
 )
 
 DEFAULT_TIMEOUT_MS = 8000
+EXTENDED_TIMEOUT_MS = 20000
+EXTENDED_OPERATIONS = frozenset(
+    {
+        CalculationOperation.LIMIT,
+        CalculationOperation.LIMIT_LHOPITAL,
+        CalculationOperation.TAYLOR,
+        CalculationOperation.NUMERIC_INTEGRAL,
+        CalculationOperation.NUMERIC_ROOT,
+    }
+)
 DEFAULT_MEMORY_BYTES = 384 * 1024 * 1024
 MONITOR_INTERVAL_MS = 100
 
@@ -40,13 +51,14 @@ class CalculationWorker(QObject):
         self,
         parent: QObject | None = None,
         *,
-        timeout_ms: int = DEFAULT_TIMEOUT_MS,
+        timeout_ms: int | None = None,
         memory_bytes: int = DEFAULT_MEMORY_BYTES,
     ) -> None:
         super().__init__(parent)
-        if timeout_ms < 1 or memory_bytes < 1:
+        if (timeout_ms is not None and timeout_ms < 1) or memory_bytes < 1:
             raise ValueError("Worker limits must be positive.")
-        self._timeout_ms = timeout_ms
+        self._configured_timeout_ms = timeout_ms
+        self._timeout_ms = timeout_ms if timeout_ms is not None else DEFAULT_TIMEOUT_MS
         self._memory_bytes = memory_bytes
         self._process: QProcess | None = None
         self._pending = b""
@@ -82,6 +94,13 @@ class CalculationWorker(QObject):
             )
             return True
 
+        self._timeout_ms = (
+            self._configured_timeout_ms
+            if self._configured_timeout_ms is not None
+            else EXTENDED_TIMEOUT_MS
+            if request.operation in EXTENDED_OPERATIONS
+            else DEFAULT_TIMEOUT_MS
+        )
         process = QProcess(self)
         self._process = process
         self._pending = payload

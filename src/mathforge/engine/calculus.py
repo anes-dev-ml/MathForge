@@ -17,7 +17,6 @@ from sympy import (
     Symbol,
     diff,
     integrate,
-    limit,
     log,
     oo,
     simplify,
@@ -28,6 +27,13 @@ from mathforge.engine.functions import (
     ParsedFunction,
     parse_function,
     real_continuous_domain,
+    real_continuous_on_interval,
+)
+from mathforge.engine.limits import (
+    domain_approach,
+    lhopital_limit,
+    require_approach,
+    symbolic_limit,
 )
 from mathforge.engine.parsing import InvalidExpression, UndefinedExpression
 
@@ -37,6 +43,7 @@ class CalculusOperation(StrEnum):
     ANTIDERIVATIVE = "antiderivative"
     DEFINITE_INTEGRAL = "definite_integral"
     LIMIT = "limit"
+    LIMIT_LHOPITAL = "limit_lhopital"
 
 
 class CalculusState(StrEnum):
@@ -103,12 +110,8 @@ def evaluate_calculus(
             return CalculusOutcome(
                 Integral(f, (x, a, b)), CalculusState.UNEVALUATED, "Could not order the bounds."
             )
-        try:
-            interval = Interval(lo, hi)
-            base_domain = S.Reals if lo == hi else interval
-            continuous = interval.is_subset(real_continuous_domain(parsed, x, base_domain))
-        except (NotImplementedError, ValueError, TypeError):
-            continuous = None
+        interval = Interval(lo, hi)
+        continuous = real_continuous_on_interval(parsed, x, interval)
         if continuous is not True:
             return CalculusOutcome(
                 Integral(f, (x, a, b)),
@@ -124,40 +127,58 @@ def evaluate_calculus(
             )
         return outcome
 
-    if operation is CalculusOperation.LIMIT:
+    if operation in (CalculusOperation.LIMIT, CalculusOperation.LIMIT_LHOPITAL):
         if direction not in ("both", "left", "right"):
             raise InvalidExpression("Choose a limit direction.")
         target = _target(point, infinity=True)
+        explicit = operation is CalculusOperation.LIMIT_LHOPITAL
         if target in (oo, -oo):
-            available = _approach_available(parsed, x, target, direction)
-            if available is False:
-                raise UndefinedExpression("The real domain does not approach the target.")
-            if available is None:
-                return CalculusOutcome(
-                    Limit(f, x, target),
-                    CalculusState.UNEVALUATED,
-                    "Could not establish a real approach domain.",
-                )
-            return _classify(limit(f, x, target), "Limit at infinity.")
-        sides = ("-", "+") if direction == "both" else (("-",) if direction == "left" else ("+",))
-        values = []
+            sides = ("-" if target == oo else "+",)
+        else:
+            sides = (
+                ("-", "+") if direction == "both" else (("-",) if direction == "left" else ("+",))
+            )
+        values, steps = [], []
         for side in sides:
-            available = _approach_available(parsed, x, target, side)
-            if available is False:
-                raise UndefinedExpression(
-                    "The original real function cannot approach from that side."
-                )
+            verified_neighborhood = domain_approach(parsed, x, target, side)
+            available = verified_neighborhood
+            if available is None and not explicit:
+                available = _approach_available(parsed, x, target, side)
+            require_approach(available)
             if available is None:
                 return CalculusOutcome(
                     Limit(f, x, target, dir=side),
                     CalculusState.UNEVALUATED,
                     "Could not establish a real approach domain.",
                 )
-            values.append(limit(f, x, target, dir=side))
-        for value in values:
+            if explicit:
+                verified = lhopital_limit(f, x, target, side)
+                if verified is None:
+                    return CalculusOutcome(
+                        Limit(f, x, target, dir=side),
+                        CalculusState.UNEVALUATED,
+                        "Could not verify L'Hôpital's conditions or derivative limit. "
+                        "Try automatic limit.",
+                    )
+                value, count = verified
+                steps.append(count)
+            else:
+                value = symbolic_limit(f, x, target, side)
+                if value.has(Limit) and verified_neighborhood is True:
+                    verified = lhopital_limit(f, x, target, side)
+                    if verified is not None:
+                        value, count = verified
+                        steps.append(count)
             outcome = _classify(value)
             if outcome.state is CalculusState.UNEVALUATED:
                 return outcome
+            if value not in (oo, -oo) and value.is_real is not True:
+                return CalculusOutcome(
+                    Limit(f, x, target, dir=side),
+                    CalculusState.UNEVALUATED,
+                    "Could not verify a real limiting value.",
+                )
+            values.append(value)
         if len(values) == 2 and values[0] != values[1]:
             if values[0] in (oo, -oo) or values[1] in (oo, -oo):
                 raise UndefinedExpression("Left and right limits are different.")
@@ -170,7 +191,11 @@ def evaluate_calculus(
                     CalculusState.UNEVALUATED,
                     "Could not verify equality of the one-sided limits.",
                 )
-        return _classify(values[0], "Real limit with the selected approach direction.")
+        note = "Exact symbolic limit with checked real approach domain."
+        if steps:
+            counts = ", ".join(map(str, steps))
+            note = f"Verified L'Hôpital differentiation steps per checked side: {counts}."
+        return _classify(values[0], note)
 
     raise InvalidExpression("Unknown calculus operation.")
 
@@ -222,7 +247,9 @@ def _classify(expression: Expr, note: str = "") -> CalculusOutcome:
         if expression not in (oo, -oo):
             raise UndefinedExpression("No single real result exists.")
     if expression in (oo, -oo):
-        return CalculusOutcome(expression, CalculusState.DIVERGENT, "The result is unbounded.")
+        return CalculusOutcome(
+            expression, CalculusState.DIVERGENT, note or "The result is unbounded."
+        )
     if expression.has(Integral, Derivative, Limit):
         return CalculusOutcome(
             expression, CalculusState.UNEVALUATED, "No closed-form result was found."

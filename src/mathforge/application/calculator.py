@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from sympy import latex, pretty
 
+from mathforge.engine.advanced import AdvancedOperation, evaluate_advanced
 from mathforge.engine.algebra import AlgebraOperation, evaluate_algebra
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
@@ -45,6 +46,7 @@ class CalculationOperation(StrEnum):
     ANTIDERIVATIVE = "antiderivative"
     DEFINITE_INTEGRAL = "definite_integral"
     LIMIT = "limit"
+    LIMIT_LHOPITAL = "limit_lhopital"
     SOLVE = "solve"
     LINEAR_SYSTEM = "linear_system"
     MATRIX_ADD = "matrix_add"
@@ -58,6 +60,18 @@ class CalculationOperation(StrEnum):
     EIGENVALUES = "eigenvalues"
     EIGENVECTORS = "eigenvectors"
     GRAPH = "graph"
+    TAYLOR = "taylor"
+    SEQUENCE = "sequence"
+    SUMMATION = "summation"
+    VECTOR_DOT = "vector_dot"
+    VECTOR_CROSS = "vector_cross"
+    VECTOR_NORM = "vector_norm"
+    COMPLEX = "complex"
+    COMBINATIONS = "combinations"
+    PERMUTATIONS = "permutations"
+    STATISTICS = "statistics"
+    NUMERIC_INTEGRAL = "numeric_integral"
+    NUMERIC_ROOT = "numeric_root"
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +118,18 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             )
         if request.operation is CalculationOperation.ARITHMETIC:
             exact = evaluate_arithmetic(request.expression)
+        elif request.operation.value in {operation.value for operation in AdvancedOperation}:
+            exact, note, approximate = evaluate_advanced(
+                request.expression,
+                AdvancedOperation(request.operation),
+                variable=request.variable,
+                order=request.order,
+                lower=request.lower,
+                upper=request.upper,
+                point=request.point,
+            )
+            if approximate:
+                status = CalculationStatus.APPROXIMATE
         elif request.operation.value in {operation.value for operation in AlgebraOperation}:
             exact = evaluate_algebra(request.expression, AlgebraOperation(request.operation))
         elif request.operation.value in {operation.value for operation in EquationOperation}:

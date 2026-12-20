@@ -189,3 +189,38 @@ def test_frozen_dispatch_command_shape(monkeypatch):
 def test_source_worker_uses_isolated_python_mode(monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
     assert module.worker_command() == (sys.executable, ["-I", "-m", "mathforge", "--worker"])
+
+
+def test_extended_budget_is_selected_only_for_expensive_operations(app, monkeypatch):
+    from mathforge.application.calculator import CalculationOperation
+
+    inject(monkeypatch, "import sys,time; sys.stdin.buffer.read(); time.sleep(5)")
+    worker = CalculationWorker()
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(CalculationRequest("sin(x)/x", CalculationOperation.LIMIT, point="0"))
+        assert worker._timeout_ms == module.EXTENDED_TIMEOUT_MS
+        worker.cancel()
+        wait_for_result(results)
+        worker.start(CalculationRequest("2"))
+        assert worker._timeout_ms == module.DEFAULT_TIMEOUT_MS
+        worker.cancel()
+        wait_for_result(results, count=2)
+    finally:
+        worker.shutdown()
+
+
+def test_explicit_worker_timeout_overrides_extended_budget(app, monkeypatch):
+    from mathforge.application.calculator import CalculationOperation
+
+    inject(monkeypatch, "import sys,time; sys.stdin.buffer.read(); time.sleep(5)")
+    worker = CalculationWorker(timeout_ms=10)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(CalculationRequest("sin(x)/x", CalculationOperation.LIMIT, point="0"))
+        wait_for_result(results)
+        assert results[0].status is Status.TIMEOUT
+    finally:
+        worker.shutdown()

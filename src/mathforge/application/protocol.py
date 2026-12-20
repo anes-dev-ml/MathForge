@@ -163,7 +163,7 @@ def _result(data: dict) -> CalculationResult:
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown calculation status.") from error
     series = _graph_series(data["graph_series"])
-    if (status is CalculationStatus.APPROXIMATE) != bool(series):
+    if series and status is not CalculationStatus.APPROXIMATE:
         raise ProtocolError("Graph payload does not match its result status.")
     return CalculationResult(**{**data, "status": status, "graph_series": series})
 

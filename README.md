@@ -2,9 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Local library and preferences (0.0.8).
+**Development status:** Advanced mathematics and stronger limits (0.0.9).
 The desktop workstation supports rational arithmetic, symbolic polynomial
-operations, calculus, equation solving, linear algebra, interactive graphs and offline typeset mathematical results.
+operations, calculus, equation solving, linear algebra, interactive graphs, advanced mathematics and offline typeset results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
@@ -83,7 +83,7 @@ Open **Calculus** and select the operation with its relevant parameters.
   mismatched sides or absent real approach domains are not labelled exact.
   Limit targets can be `oo` / `-oo` (or ∞). Infinite limits are labeled
   unbounded. Oscillatory or non-existent limits are not numerical results.
-- Real functions: sin, cos, tan, asin, acos, atan, exp, log/ln, sqrt;
+- Real functions: sin, cos, tan, asin, acos, atan, exp, log/ln, sqrt, abs, sinh, cosh, tanh;
   pi / π and e constants; angles in radians. Use explicit multiplication.
   Fractional powers are conservatively restricted to nonnegative bases
   (positive for negative powers), general variable powers to positive bases.
@@ -93,8 +93,8 @@ Open **Calculus** and select the operation with its relevant parameters.
   valid expressions cannot be verified in this restricted real engine.
 - Output may use special functions or notation not yet accepted as input.
   No general symbolic parameter calculus, convergence analysis, complex
-  calculus, numeric integration, or step-by-step solution engine yet.
-- Calculus uses the same local eight-second worker deadline as algebra.
+  calculus, improper integration, or full step-by-step solution engine yet.
+- Calculus uses the local worker: eight seconds normally, 20 seconds for limits.
   Cancel (or Escape) terminates a pending calculation. Editing any request
   field clears outdated output. No cloud, server or external TeX.
 
@@ -164,6 +164,57 @@ as the calculus workspace.
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
+### Stronger real limits and L’Hôpital’s rule
+
+- **Limit** uses SymPy's symbolic limit algorithms, with original denominator,
+  root, logarithm, inverse-trig and power conditions checked before finding
+  a limiting value. Sign analysis in a punctured one-sided neighborhood
+  can confirm real approaches without solving an entire global domain.
+  Unproved approaches use conservative domain checks; a false approach
+  is rejected even if symbolic simplification would otherwise give a number.
+- Examples: `(exp(x)-1-x)/x^2` at 0 → 1/2; `(sin(x)-x)/x^3`
+  at 0 → -1/6; `(1+1/x)^x` at oo → e; `log(x)/x` at oo → 0.
+- **Limit (L’Hôpital)** explicitly attempts the rule on a 0/0 or
+  infinity/infinity quotient, checks the approach domain, continuous
+  derivatives and eventually nonzero denominator derivative, and repeats
+  differentiation up to five times. The note reports actual rule
+  applications for each side. Automatic limit can fall back to the same
+  checked technique when the symbolic result is unevaluated.
+- This is not a full proof assistant or step-by-step algebra tutor. Not
+  every indeterminate form is directly a quotient, and not every valid
+  limit can be verified. Try automatic limit for 0×infinity, 1^infinity
+  and other nonquotient forms. Unknown applicability stays unevaluated.
+- `abs(x)`, `sinh(x)`, `cosh(x)`, `tanh(x)` are now accepted wherever
+  the restricted real-function grammar is used. Existing arithmetic,
+  symbolic complexity and memory bounds remain.
+
+### Advanced mathematical tools
+
+Open **Advanced**, select an operation and enter the expression using its
+placeholder and the applicable parameters.
+
+| Tool | Example | Limits / result semantics |
+|---|---|---|
+| Taylor / Maclaurin | `exp(x)`, center 0, degree 5 | Degree 1–10, checked two-sided ordinary polynomial; exact coefficients, not exact global function |
+| Sequence | `n^2`, variable n, start 1, end 5 | At most 50 finite exact terms |
+| Summation | `n^2`, 1 to 10 | At most 200 finite exact terms, result 385 |
+| Dot product | `1,2,3;4,5,6` | Up to six rational components, exact result 32 |
+| Cross product | `1,0,0;0,1,0` | Two 3D rational vectors |
+| Norm | `3,4` | Exact Euclidean norm 5 |
+| Complex arithmetic | `(1+2*i)/(3-i)` | Exact rational real/imaginary parts; lowercase i, integer powers ±32 |
+| Combinations / permutations | `10,3` | 0 ≤ r ≤ n ≤ 200, exact count |
+| Descriptive statistics | `1,2,3,4,5` | Up to 64 rational values; count, mean, median, population variance/std, min, max |
+| Numerical integral | `exp(-x^2)` on [0,1] | Finite verified continuous interval; approximate quadrature |
+| Numerical root | `cos(x)-x` on [0,1] | Continuous sign-changing bracket (or endpoint root), bounded bisection |
+
+Numerical results are explicitly approximate and can be saved in history;
+no guarantee of an exact error bound is made. Bisection does not establish
+that all roots have been found. Improper numerical integrals are not
+supported. Advanced inputs and operation parameters can be stored in the
+local library. The existing protocol v3 request shape is unchanged, so
+previously saved requests remain readable; new operation names are additive.
+Downgrading an installation after saving new operations is not supported.
+
 ### Local library and preferences
 
 The desktop uses Python's built-in SQLite database, in the per-user Qt
@@ -215,7 +266,8 @@ server. The calculation worker does not open the database.
 - Transport budgets: 16 KiB request, 128 KiB response, 32 KiB stderr.
   The parent drains output incrementally and stops the child if it exceeds a
   budget. Error output is discarded rather than displayed or retained.
-- The eight-second deadline includes process startup. Cancel and timeout
+- The eight-second deadline (20 seconds for limits, Taylor polynomials, numerical
+  integration and numerical roots) includes process startup. Cancel and timeout
   preserve the first stop cause; new work is accepted only after the previous
   child finishes. Closing the desktop terminates pending work and suppresses
   UI updates during shutdown.
