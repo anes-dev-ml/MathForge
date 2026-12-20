@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 
 from mathforge.application.calculator import CalculationRequest
 from mathforge.application.calculator import CalculationStatus as Status
+from mathforge.application.protocol import MAX_RESPONSE_BYTES, MAX_STDERR_BYTES
 from mathforge.ui import calculation_worker as module
 from mathforge.ui.calculation_worker import CalculationWorker
 
@@ -29,8 +30,11 @@ def inject(monkeypatch, program):
     [
         ("import sys; sys.stdin.buffer.read(); sys.exit(7)", Status.FAILED),
         ("import sys; sys.stdin.buffer.read(); print('not json')", Status.FAILED),
-        ("import sys; sys.stdin.buffer.read(); print('x'*200000)", Status.LIMIT),
-        ("import sys; sys.stdin.buffer.read(); sys.stderr.write('x'*50000)", Status.LIMIT),
+        (f"import sys; sys.stdin.buffer.read(); print('x'*{MAX_RESPONSE_BYTES + 1})", Status.LIMIT),
+        (
+            f"import sys; sys.stdin.buffer.read(); sys.stderr.write('x'*{MAX_STDERR_BYTES + 1})",
+            Status.LIMIT,
+        ),
         (
             'import sys; sys.stdin.buffer.read(); print(\'{"version":1,"result":{}}\')',
             Status.FAILED,

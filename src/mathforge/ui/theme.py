@@ -16,6 +16,7 @@ COLORS = {
     "text": "#F2F3F7",
     "muted": "#AAB3C2",
     "success": "#6ED6A0",
+    "warning": "#F5BE76",
     "error": "#FF818B",
 }
 

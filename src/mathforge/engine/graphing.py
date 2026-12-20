@@ -3,15 +3,19 @@
 import math
 from dataclasses import dataclass
 
-from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, lambdify
+from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, sin, tan
 
 from mathforge.engine.functions import parse_function, real_continuous_domain
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
 MAX_GRAPH_FUNCTIONS = 4
-MAX_GRAPH_POINTS = 512  # total per curve across all segments
+MAX_GRAPH_POINTS = 4096  # total per curve across all segments
+MAX_EVALUATIONS = 8 * MAX_GRAPH_POINTS
 MAX_COMPONENTS = 48
-SAMPLE_STEPS = 384
+BASE_STEPS = 128
+SAMPLES_PER_PERIOD = 16
+MAX_REFINEMENT_DEPTH = 12
+PROBE_FRACTIONS = (0.3819660112501051, 0.5, 0.7236067977499789)
 MAX_X = 10_000
 MIN_WIDTH = 0.001
 MAX_Y = 1e12
@@ -25,6 +29,7 @@ class GraphSeries:
     expression: str
     segments: tuple[Segment, ...]
     note: str = ""
+    underresolved: bool = False
 
 
 def validate_viewport(lower: float, upper: float) -> None:
@@ -80,58 +85,209 @@ def _sample(expression: str, lower: float, upper: float) -> GraphSeries:
         lambdify(x, expr, modules="math", docstring_limit=0)
         for expr in (*parsed.guards, parsed.expression)
     )
+    components = _components(domain)
+    intervals = [component for component in components if isinstance(component, Interval)]
+    isolated = sum(len(component) for component in components if isinstance(component, FiniteSet))
+    total_width = sum(float(item.measure) for item in intervals)
+    # Each interval receives endpoints, then a proportional share of the remaining budget.
+    available = MAX_GRAPH_POINTS - isolated - 2 * len(intervals)
+    phases = _phases(parsed.expression, x)
+    sampler = _Sampler(evaluators, phases)
     segments = []
-    omitted = False
-    for component in _components(domain):
+    for component in components:
         if isinstance(component, FiniteSet):
             for value in sorted(component, key=float):
                 point = float(value)
-                y = _value(evaluators, point)
+                y = sampler.value(point)
                 if y is not None:
                     segments.append(((point, y),))
-                else:
-                    omitted = True
-            continue
+                continue
         lo, hi = float(component.start), float(component.end)
         if lo >= hi:
-            omitted = True
+            sampler.omitted = True
             continue
-        steps = max(1, math.ceil(SAMPLE_STEPS * (hi - lo) / (upper - lower)))
-        # Keep open endpoints strictly inside their intervals; avoid generating
-        # enormous pole values by sampling halfway into the first/last cell.
+        if total_width <= 0:
+            sampler.unresolved = True
+            continue
+        share = (hi - lo) / total_width
+        budget = 2 + int(available * share)
+        steps = max(1, math.ceil(BASE_STEPS * (hi - lo) / (upper - lower)))
+        # A known affine phase is a firm lower bound on sampling demand.
+        cycles = sum(rate for rate, _ in phases if rate is not None) * (hi - lo)
+        if not math.isfinite(cycles) or cycles * SAMPLES_PER_PERIOD > budget - 1:
+            sampler.unresolved = True
+            continue
+        steps = max(steps, math.ceil(cycles * SAMPLES_PER_PERIOD))
+        steps = min(steps, budget - 1)
+        # Stay inside open endpoints, preserving all domain breaks.
         first = 0.5 if component.left_open else 0.0
         last = steps - 0.5 if component.right_open else float(steps)
         if first == last:
             first, last = 0.25, 0.75
-        current = []
-        for index in range(steps + 1):
-            fraction = (first + (last - first) * index / steps) / steps
-            point = min(hi, max(lo, lo + (hi - lo) * fraction))
-            if (component.left_open and point <= lo) or (component.right_open and point >= hi):
-                omitted = True
-                continue
-            if current and point <= current[-1][0]:
-                continue
-            y = _value(evaluators, point)
-            if y is None:
-                omitted = True
-                if current:
-                    segments.append(tuple(current))
-                    current = []
-            else:
-                current.append((point, y))
-        if current:
-            segments.append(tuple(current))
+        xs = [
+            lo + (hi - lo) * (first + (last - first) * i / steps) / steps for i in range(steps + 1)
+        ]
+        if not component.left_open:
+            xs[0] = lo
+        if not component.right_open:
+            xs[-1] = hi
+        xs = sorted(
+            {
+                point
+                for point in xs
+                if (lo < point or not component.left_open)
+                and (point < hi or not component.right_open)
+            }
+        )
+        segments.extend(sampler.interval(xs, budget))
     segments.sort(key=lambda segment: segment[0][0])
     if sum(map(len, segments)) > MAX_GRAPH_POINTS:
         raise CalculationLimit("Graph exceeds its point budget.")
+    notes = []
     if not segments:
-        note = "No finite real samples in this range."
-    elif omitted:
-        note = "Non-real, overflowing or very large samples were omitted."
-    else:
-        note = ""
-    return GraphSeries(expression, tuple(segments), note)
+        notes.append(
+            "No finite real samples in this range."
+            if not sampler.unresolved
+            else "No reliably resolved samples in this range."
+        )
+    if sampler.omitted:
+        notes.append("Non-real, overflowing or very large samples were omitted.")
+    if sampler.unresolved:
+        notes.append("Underresolved intervals omitted; zoom in or use a narrower x range.")
+    return GraphSeries(expression, tuple(segments), " ".join(notes), sampler.unresolved)
+
+
+def _phases(expression, x):
+    """Find trigonometric phases; rates are cycles per x unit or local probes."""
+    phases = []
+    for atom in sorted(expression.atoms(sin, cos, tan), key=str):
+        period = math.pi if atom.func == tan else 2 * math.pi
+        derivative = atom.args[0].diff(x)
+        if not derivative.has(x):
+            try:
+                rate = abs(float(derivative)) / period
+            except (TypeError, ValueError, OverflowError):
+                rate = math.inf
+            phases.append((rate, None))
+        else:
+            evaluate = lambdify(x, derivative / period, modules="math", docstring_limit=0)
+            phases.append((None, evaluate))
+    return phases
+
+
+class _Sampler:
+    """Per-curve bounded adaptive sampler. Invalid or unresolved edges are never joined."""
+
+    def __init__(self, evaluators, phases):
+        self.evaluators = evaluators
+        self.phases = phases
+        self.cache = {}
+        self.omitted = False
+        self.unresolved = False
+
+    def value(self, x):
+        if x not in self.cache:
+            if len(self.cache) >= MAX_EVALUATIONS:
+                self.unresolved = True
+                return None
+            self.cache[x] = _value(self.evaluators, x)
+            if self.cache[x] is None:
+                self.omitted = True
+        return self.cache[x]
+
+    def phase_resolved(self, xs):
+        # Non-affine phases are checked with derivative probes, rather than relying on
+        # function values alone (which can all coincide on a regular sampling lattice).
+        width = xs[-1] - xs[0]
+        rate = 0.0
+        for constant, evaluate in self.phases:
+            if constant is not None:
+                rate += constant
+            else:
+                try:
+                    rate += max(abs(float(evaluate(x))) for x in xs)
+                except (ArithmeticError, ValueError, TypeError):
+                    return False
+        return math.isfinite(rate) and width * rate <= 1.000000001 / SAMPLES_PER_PERIOD
+
+    def edges(self, lo, hi, leaves, scale):
+        """Spend a bounded per-cell budget where curvature actually needs it."""
+        remaining = 2 * leaves - 1
+
+        def visit(left, right, depth):
+            nonlocal remaining
+            if left >= right:
+                return
+            if remaining <= 0:
+                self.unresolved = True
+                return
+            remaining -= 1
+            xs = (left, *(left + (right - left) * f for f in PROBE_FRACTIONS), right)
+            ys = tuple(self.value(x) for x in xs)
+            if all(y is None for y in ys):
+                return
+            if all(y is not None for y in ys):
+                local_range = max(ys) - min(ys)
+                roundoff = 32 * math.ulp(max(abs(y) for y in ys))
+                tolerance = max(1e-12, 0.01 * max(scale, local_range), roundoff)
+                error = max(
+                    abs(y - (ys[0] + (ys[-1] - ys[0]) * f))
+                    for y, f in zip(ys[1:-1], PROBE_FRACTIONS, strict=True)
+                )
+                if error <= tolerance and self.phase_resolved(xs):
+                    yield ((left, ys[0]), (right, ys[-1]))
+                    return
+            midpoint = xs[2]
+            if depth >= MAX_REFINEMENT_DEPTH or not left < midpoint < right:
+                self.unresolved = True
+                return
+            yield from visit(left, midpoint, depth + 1)
+            yield from visit(midpoint, right, depth + 1)
+
+        yield from visit(lo, hi, 0)
+
+    def interval(self, xs, budget):
+        if len(xs) < 2:
+            self.unresolved = True
+            return []
+        values = sorted(y for x in xs if (y := self.value(x)) is not None)
+        # Robust range avoids letting a handful of near-pole samples hide curvature.
+        scale = (
+            values[int(0.98 * (len(values) - 1))] - values[int(0.02 * (len(values) - 1))]
+            if values
+            else 0.0
+        )
+        steps = len(xs) - 1
+        base, extra = divmod(budget - 1, steps)
+        segments = []
+        current = []
+        count = 0
+        for i, (lo, hi) in enumerate(zip(xs, xs[1:], strict=False)):
+            for left, right in self.edges(lo, hi, base + (i < extra), scale):
+                joins = bool(current and current[-1] == left)
+                needed = 1 if joins else 2
+                if count + needed > budget:
+                    self.unresolved = True
+                    if current:
+                        segments.append(tuple(current))
+                    return segments
+                if not joins:
+                    if current:
+                        segments.append(tuple(current))
+                    current = [left]
+                current.append(right)
+                count += needed
+        if current:
+            segments.append(tuple(current))
+        if not segments:
+            # Preserve a genuine isolated valid sample (e.g. a removable cancellation
+            # that is real at only one point). Never invent a connecting edge.
+            valid = [
+                (x, y) for x, y in self.cache.items() if xs[0] <= x <= xs[-1] and y is not None
+            ]
+            if len(valid) == 1:
+                segments.append((valid[0],))
+        return segments
 
 
 def _value(evaluators, point: float) -> float | None:

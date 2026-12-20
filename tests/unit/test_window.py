@@ -705,3 +705,19 @@ def test_template_selection_undo_and_compact_keypad(window):
     window.math_input_tools.keypad_toggle.click()
     assert window.math_input_tools.keypad.isVisible()
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_graph_resolution_warning_visible_and_no_false_curve(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.inputs[0].setText("sin(100000*pi*x)")
+    graph.lower.setValue(-1)
+    graph.upper.setValue(1)
+    graph.plot_button.click()
+    _wait_until(lambda: graph._result is not None)
+    assert graph._result.graph_series[0].underresolved
+    assert not graph._result.graph_series[0].segments
+    assert "Underresolved intervals omitted" in graph.message.text()
+    assert COLORS["warning"] in graph.message.styleSheet()
+    graph.inputs[0].setText("sin(x)")
+    assert not graph.message.styleSheet()

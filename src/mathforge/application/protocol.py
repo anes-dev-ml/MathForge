@@ -23,9 +23,9 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 MAX_REQUEST_BYTES = 16 * 1024
-MAX_RESPONSE_BYTES = 128 * 1024
+MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
 MAX_REQUEST_FIELD = 512
 
@@ -175,10 +175,17 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         raise ProtocolLimit("Too many graph series.")
     result = []
     for series in raw:
-        if not isinstance(series, dict) or set(series) != {"expression", "segments", "note"}:
+        if not isinstance(series, dict) or set(series) != {
+            "expression",
+            "segments",
+            "note",
+            "underresolved",
+        }:
             raise ProtocolError("Invalid graph series.")
         _check_text(series["expression"], MAX_REQUEST_FIELD, "Graph expression")
         _check_text(series["note"], MAX_NOTE, "Graph note")
+        if type(series["underresolved"]) is not bool:
+            raise ProtocolError("Graph resolution flag must be boolean.")
         segments = series["segments"]
         if not isinstance(segments, tuple | list):
             raise ProtocolError("Graph segments must be an array.")
@@ -202,8 +209,14 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
                 if points and point[0] <= points[-1][0]:
                     raise ProtocolError("Graph segment x coordinates must increase.")
                 points.append(tuple(point))
+            if checked and points[0][0] <= checked[-1][-1][0]:
+                raise ProtocolError("Graph segments must be ordered and nonoverlapping.")
             checked.append(tuple(points))
-        result.append(GraphSeries(series["expression"], tuple(checked), series["note"]))
+        result.append(
+            GraphSeries(
+                series["expression"], tuple(checked), series["note"], series["underresolved"]
+            )
+        )
     return tuple(result)
 
 

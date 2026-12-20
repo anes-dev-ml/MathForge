@@ -110,7 +110,10 @@ def digest(path):
 def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
     expected = CalculationRequest("x^2", Op.DEFINITE_INTEGRAL, lower="0", upper="1")
     assert (
-        protocol.decode_request(V1_PAYLOAD.replace(b'"version":3', b'"version":4', 1)) == expected
+        protocol.decode_request(
+            V1_PAYLOAD.replace(b'"version":3', f'"version":{protocol.PROTOCOL_VERSION}'.encode(), 1)
+        )
+        == expected
     )
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
     with pytest.raises(protocol.ProtocolError):
@@ -264,11 +267,13 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
 def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
     raw = protocol.encode_request(request)
-    raw = raw.replace(b'"version":4', b'"version":3', 1)
+    raw = raw.replace(f'"version":{protocol.PROTOCOL_VERSION}'.encode(), b'"version":3', 1)
     assert decode_saved_request(raw, legacy=True) == request
     assert (
         protocol.decode_request(
-            encode_saved_request(request, legacy=True).replace(b'"version":3', b'"version":4', 1)
+            encode_saved_request(request, legacy=True).replace(
+                b'"version":3', f'"version":{protocol.PROTOCOL_VERSION}'.encode(), 1
+            )
         )
         == request
     )

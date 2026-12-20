@@ -112,10 +112,13 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         note = ""
         if request.operation is CalculationOperation.GRAPH:
             series = sample_graph(request.graph_functions, request.graph_lower, request.graph_upper)
+            note = "Numerical samples, not an exact or complete description of the function."
+            if any(curve.underresolved for curve in series):
+                note += " Some intervals could not be resolved within the sampling budget."
             return CalculationResult(
                 CalculationStatus.APPROXIMATE,
                 "Sampled graph",
-                note="Numerical samples, not an exact or complete description of the function.",
+                note=note,
                 graph_series=series,
             )
         if request.operation is CalculationOperation.ARITHMETIC:

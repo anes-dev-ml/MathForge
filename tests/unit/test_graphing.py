@@ -50,8 +50,15 @@ def test_graph_samples_match_independent_math(expression, function):
 )
 def test_graph_does_not_connect_across_poles_or_cancelled_holes(expression, pole):
     (series,) = sample_graph((expression,), -3, 3)
-    assert len(series.segments) == 2
-    assert series.segments[0][-1][0] < pole < series.segments[1][0][0]
+    if expression == "sin(1/x)":
+        # A bounded sampler can deliberately leave unresolved gaps near the pole.
+        assert len(series.segments) >= 2
+        assert "Underresolved" in series.note
+    else:
+        assert len(series.segments) == 2
+    assert any(segment[-1][0] < pole for segment in series.segments)
+    assert any(segment[0][0] > pole for segment in series.segments)
+    assert all(not segment[0][0] <= pole <= segment[-1][0] for segment in series.segments)
     assert all(x != pole for x, _ in points(series))
 
 
@@ -164,3 +171,93 @@ def test_component_budget(monkeypatch):
     result = calculate(CalculationRequest("", Op.GRAPH, graph_functions=("x",)))
     assert result.status is Status.LIMIT
     assert "Too many domain components" in result.text
+
+
+def test_v1_alias_counterexample_resolves_full_amplitude_and_interpolation():
+    (series,) = sample_graph(("sin(192*pi*x)",), -1, 1)
+    assert not series.underresolved
+    assert len(series.segments) == 1
+    assert max(y for _, y in points(series)) == pytest.approx(1, abs=1e-10)
+    assert min(y for _, y in points(series)) == pytest.approx(-1, abs=1e-10)
+    for (a, ya), (b, yb) in zip(series.segments[0], series.segments[0][1:], strict=False):
+        midpoint = (a + b) / 2
+        assert abs(math.sin(192 * math.pi * midpoint) - (ya + yb) / 2) <= 0.02
+
+
+def test_excessive_frequency_is_omitted_not_drawn_as_false_line():
+    result = calculate(
+        CalculationRequest(
+            "",
+            Op.GRAPH,
+            graph_functions=("sin(100000*pi*x)", "x"),
+            graph_lower=-1,
+            graph_upper=1,
+        )
+    )
+    unresolved, ordinary = result.graph_series
+    assert unresolved.underresolved and not unresolved.segments
+    assert "narrower" in unresolved.note
+    assert "could not be resolved" in result.note
+    assert ordinary.segments and not ordinary.underresolved
+    assert decode_result(encode_result(result)) == result
+
+
+def test_zoom_recovers_a_frequency_limited_curve():
+    (series,) = sample_graph(("sin(100000*pi*x)",), 0, 0.001)
+    assert not series.underresolved
+    assert max(y for _, y in points(series)) == pytest.approx(1, abs=1e-5)
+    assert min(y for _, y in points(series)) == pytest.approx(-1, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("expr", "oracle", "span"),
+    [
+        ("sin(x)", math.sin, 2),
+        ("x^2", lambda x: x * x, 16),
+        ("abs(x)", abs, 4),
+        ("exp(x)", math.exp, math.exp(4) - math.exp(-4)),
+    ],
+)
+def test_smooth_curve_chords_match_independent_midpoint_oracle(expr, oracle, span):
+    (series,) = sample_graph((expr,), -4, 4)
+    assert not series.underresolved
+    for (a, ya), (b, yb) in zip(series.segments[0], series.segments[0][1:], strict=False):
+        assert abs(oracle((a + b) / 2) - (ya + yb) / 2) <= 0.01 * span
+
+
+def test_evaluation_and_point_budgets_are_bounded(monkeypatch):
+    from mathforge.engine import graphing
+
+    count = 0
+    original = graphing._value
+
+    def tracked(*args):
+        nonlocal count
+        count += 1
+        return original(*args)
+
+    monkeypatch.setattr(graphing, "_value", tracked)
+    (series,) = sample_graph(("sin(1/x)",), -3, 3)
+    assert count <= graphing.MAX_EVALUATIONS
+    assert len(points(series)) <= MAX_GRAPH_POINTS
+    assert series.underresolved
+
+
+def test_narrow_peak_does_not_bridge_unresolved_interval():
+    (series,) = sample_graph(("exp(-1000000*(x-0.123)^2)",), -1, 1)
+    assert series.underresolved
+    assert all(not segment[0][0] < 0.123 < segment[-1][0] for segment in series.segments)
+
+
+def test_maximum_four_curve_payload_fits_transport_budget():
+    from mathforge.application.calculator import CalculationResult
+    from mathforge.engine.graphing import GraphSeries
+
+    segment = tuple(
+        (i * 0.000123456789123, (-1) ** i * 123456789.12345679) for i in range(MAX_GRAPH_POINTS)
+    )
+    curves = tuple(GraphSeries(f"x+{i}", (segment,)) for i in range(4))
+    result = CalculationResult(Status.APPROXIMATE, "Sampled graph", graph_series=curves)
+    payload = encode_result(result)
+    assert len(payload) < MAX_RESPONSE_BYTES
+    assert decode_result(payload) == result

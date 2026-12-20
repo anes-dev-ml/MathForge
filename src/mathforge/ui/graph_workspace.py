@@ -168,6 +168,7 @@ class GraphWorkspace(QWidget):
         self._request = None
         self._active_slots = ()
         self._draw()
+        self.message.setStyleSheet("")
         self.message.setText("Enter up to four real functions of x. Use explicit multiplication.")
         self.plot_button.setEnabled(any(field.text().strip() for field in self.inputs))
         self.save_button.setEnabled(self.plot_button.isEnabled())
@@ -252,6 +253,7 @@ class GraphWorkspace(QWidget):
         self.cancel_button.setVisible(True)
         self.cancel_button.setEnabled(True)
         self._draw()
+        self.message.setStyleSheet("")
         self.message.setText("Sampling functions locally…")
         self.requested.emit(self._request)
 
@@ -269,6 +271,8 @@ class GraphWorkspace(QWidget):
             self._result = result
             self._draw(preserve_y=self._preserve_y)
             self.toolbar.setEnabled(True)
+            if any(series.underresolved for series in result.graph_series):
+                self.message.setStyleSheet(f"color: {COLORS['warning']};")
             self.message.setText(self._result_message())
         else:
             self._result = None
