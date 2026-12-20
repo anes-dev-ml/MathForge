@@ -61,3 +61,33 @@ def test_keyboard_shortcut_focuses_expression(window):
     QTest.keyClick(window.clear_button, Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier)
     QApplication.processEvents()
     assert window.expression_input.hasFocus()
+
+
+def test_calculate_copy_and_invalidate(window):
+    assert not window.calculate_button.isEnabled()
+    assert not window.copy_button.isEnabled()
+    window.expression_input.setText("1/3 + 1/6")
+    window.calculate_button.click()
+    assert window.result_output.toPlainText() == "1/2"
+    assert window.result_title.text() == "Exact result"
+    assert window.copy_button.isEnabled()
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "1/2"
+
+    window.expression_input.setText("3/4")
+    assert window.result_output.toPlainText() == ""
+    assert not window.copy_button.isEnabled()
+
+
+def test_enter_calculates_then_recovers_from_error(window):
+    window.expression_input.setText("1/0")
+    QTest.keyClick(window.expression_input, Qt.Key.Key_Return)
+    assert "zero" in window.result_output.toPlainText()
+    assert not window.copy_button.isEnabled()
+
+    window.expression_input.setText("0.1 + 0.2")
+    QTest.keyClick(window.expression_input, Qt.Key.Key_Return)
+    assert window.result_output.toPlainText() == "3/10"
+    window.clear_button.click()
+    assert window.result_output.toPlainText() == ""
+    assert not window.calculate_button.isEnabled()
