@@ -1,15 +1,20 @@
-"""Application entry point."""
+"""Desktop entry point and isolated worker dispatch."""
 
 import sys
 
-from PySide6.QtWidgets import QApplication
-
-from mathforge.ui.main_window import MainWindow
-from mathforge.ui.theme import apply_theme
-
 
 def main() -> int:
-    """Create the desktop application and run the Qt event loop."""
+    """Dispatch worker mode before importing Qt; otherwise launch the desktop."""
+    if sys.argv[1:] == ["--worker"]:
+        from mathforge.application.worker import main as worker_main
+
+        return worker_main()
+
+    from PySide6.QtWidgets import QApplication
+
+    from mathforge.ui.main_window import MainWindow
+    from mathforge.ui.theme import apply_theme
+
     app = QApplication(sys.argv)
     app.setApplicationName("MathForge")
     app.setOrganizationName("MathForge")

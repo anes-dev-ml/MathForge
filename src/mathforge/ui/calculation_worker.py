@@ -1,52 +1,188 @@
-"""Qt supervision of one local symbolic computation process at a time."""
+"""Supervise a fresh local calculation process for each request."""
 
-import json
 import sys
-from dataclasses import asdict
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+import psutil
+from PySide6.QtCore import QElapsedTimer, QObject, QProcess, Qt, QTimer, Signal, Slot
 
 from mathforge.application.calculator import (
     CalculationRequest,
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.application.protocol import (
+    MAX_RESPONSE_BYTES,
+    MAX_STDERR_BYTES,
+    ProtocolError,
+    ProtocolLimit,
+    decode_result,
+    encode_request,
+)
+
+DEFAULT_TIMEOUT_MS = 8000
+DEFAULT_MEMORY_BYTES = 384 * 1024 * 1024
+MONITOR_INTERVAL_MS = 100
+
+
+def worker_command() -> tuple[str, list[str]]:
+    """Launch the same runtime in worker mode, including future frozen builds."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, ["--worker"]
+    return sys.executable, ["-I", "-m", "mathforge", "--worker"]
 
 
 class CalculationWorker(QObject):
+    """One active child, one terminal result, no reused process buffers."""
+
     finished = Signal(object)
 
-    def __init__(self, parent: QObject | None = None, *, timeout_ms: int = 8000) -> None:
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        timeout_ms: int = DEFAULT_TIMEOUT_MS,
+        memory_bytes: int = DEFAULT_MEMORY_BYTES,
+    ) -> None:
         super().__init__(parent)
-        self._process = QProcess(self)
-        self._process.started.connect(self._send_request)
-        self._process.finished.connect(self._on_finished)
-        self._process.errorOccurred.connect(self._on_error)
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(timeout_ms)
-        self._timer.timeout.connect(self._timeout)
-        self._pending: bytes | None = None
+        if timeout_ms < 1 or memory_bytes < 1:
+            raise ValueError("Worker limits must be positive.")
+        self._timeout_ms = timeout_ms
+        self._memory_bytes = memory_bytes
+        self._process: QProcess | None = None
+        self._pending = b""
+        self._stdout = bytearray()
+        self._stderr_bytes = 0
         self._override: CalculationResult | None = None
+        self._closing = False
+        self._elapsed = QElapsedTimer()
+        self._deadline = QTimer(self)
+        self._deadline.setSingleShot(True)
+        self._deadline.setTimerType(Qt.TimerType.PreciseTimer)
+        self._deadline.timeout.connect(self._timeout)
+        self._monitor = QTimer(self)
+        self._monitor.setInterval(MONITOR_INTERVAL_MS)
+        self._monitor.timeout.connect(self._check_resources)
 
     @property
     def busy(self) -> bool:
-        return self._pending is not None
+        return self._process is not None
 
-    def start(self, request: CalculationRequest) -> None:
-        if self.busy:
-            return
-        self._pending = json.dumps(asdict(request)).encode("utf-8")
+    def start(self, request: CalculationRequest) -> bool:
+        """Return False if busy/closed; accepted requests complete exactly once."""
+        if self.busy or self._closing:
+            return False
+        try:
+            payload = encode_request(request)
+        except ProtocolLimit as error:
+            self.finished.emit(CalculationResult(CalculationStatus.LIMIT, str(error)))
+            return True
+        except ProtocolError:
+            self.finished.emit(
+                CalculationResult(CalculationStatus.INVALID, "Invalid calculation request.")
+            )
+            return True
+
+        process = QProcess(self)
+        self._process = process
+        self._pending = payload
+        self._stdout.clear()
+        self._stderr_bytes = 0
         self._override = None
-        self._process.setProgram(sys.executable)
-        self._process.setArguments(["-m", "mathforge.application.worker"])
-        self._timer.start()
-        self._process.start()
 
-    def _send_request(self) -> None:
-        if self._pending is not None:
-            self._process.write(self._pending)
-            self._process.closeWriteChannel()
+        # Receiver-bound slots avoid lambda reference cycles around QProcess.
+        process.started.connect(self._started_signal)
+        process.readyReadStandardOutput.connect(self._output_signal)
+        process.readyReadStandardError.connect(self._output_signal)
+        process.finished.connect(self._finished_signal)
+        process.errorOccurred.connect(self._error_signal)
+
+        executable, arguments = worker_command()
+        process.setProgram(executable)
+        process.setArguments(arguments)
+        self._elapsed.start()
+        self._deadline.start(self._timeout_ms)
+        process.start()
+        return True
+
+    @Slot()
+    def _started_signal(self) -> None:
+        process = self.sender()
+        if isinstance(process, QProcess):
+            self._on_started(process)
+
+    @Slot()
+    def _output_signal(self) -> None:
+        process = self.sender()
+        if isinstance(process, QProcess):
+            self._drain(process)
+
+    @Slot(int, QProcess.ExitStatus)
+    def _finished_signal(self, code: int, status: QProcess.ExitStatus) -> None:
+        process = self.sender()
+        if isinstance(process, QProcess):
+            self._on_finished(process, code, status)
+
+    @Slot(QProcess.ProcessError)
+    def _error_signal(self, error: QProcess.ProcessError) -> None:
+        process = self.sender()
+        if isinstance(process, QProcess):
+            self._on_error(process, error)
+
+    def _on_started(self, process: QProcess) -> None:
+        if process is not self._process:
+            return
+        if self._override is not None:
+            process.kill()
+            return
+        if self._elapsed.elapsed() >= self._timeout_ms:
+            self._timeout()
+            return
+        self._monitor.start()
+        self._check_resources()
+        if self._override is not None:
+            return
+        if process.write(self._pending) != len(self._pending):
+            self._stop(CalculationStatus.FAILED, "Could not send calculation request.")
+        else:
+            process.closeWriteChannel()
+
+    def _drain(self, process: QProcess) -> None:
+        if process is not self._process:
+            return
+        output = process.readAllStandardOutput()
+        errors = process.readAllStandardError()
+        if self._override is not None:
+            return
+        self._stderr_bytes += errors.size()
+        # Never retain stderr or append oversized stdout to the application buffer.
+        if (
+            len(self._stdout) + output.size() > MAX_RESPONSE_BYTES
+            or self._stderr_bytes > MAX_STDERR_BYTES
+        ):
+            self._stop(CalculationStatus.LIMIT, "Worker output exceeded its size budget.")
+            return
+        self._stdout.extend(bytes(output))
+
+    def _check_resources(self) -> None:
+        process = self._process
+        if process is None or self._override is not None:
+            return
+        if self._elapsed.elapsed() >= self._timeout_ms:
+            self._timeout()
+            return
+        pid = process.processId()
+        if not pid:
+            return
+        try:
+            memory = psutil.Process(pid).memory_info()
+            used = max(memory.rss, getattr(memory, "private", 0))
+        except psutil.NoSuchProcess:
+            return  # normal exit notification may be queued
+        except (psutil.AccessDenied, OSError):
+            self._stop(CalculationStatus.FAILED, "Unable to monitor worker memory.")
+            return
+        if used > self._memory_bytes:
+            self._stop(CalculationStatus.LIMIT, "Calculation exceeded the worker memory budget.")
 
     def cancel(self) -> None:
         self._stop(CalculationStatus.CANCELLED, "Calculation cancelled.")
@@ -55,44 +191,78 @@ class CalculationWorker(QObject):
         self._stop(CalculationStatus.TIMEOUT, "Calculation exceeded the time limit.")
 
     def _stop(self, status: CalculationStatus, text: str) -> None:
-        if self.busy:
-            self._override = CalculationResult(status, text)
-            self._process.kill()
+        process = self._process
+        if process is None or self._override is not None:
+            return  # preserve the first terminal cause
+        self._override = CalculationResult(status, text)
+        self._deadline.stop()
+        self._monitor.stop()
+        process.kill()
 
-    def _on_error(self, error: QProcess.ProcessError) -> None:
+    def _on_error(self, process: QProcess, error: QProcess.ProcessError) -> None:
+        if process is not self._process:
+            return
         if error == QProcess.ProcessError.FailedToStart:
-            self._complete(CalculationResult(CalculationStatus.FAILED, "Worker could not start."))
-
-    def _on_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
-        output = bytes(self._process.readAllStandardOutput())
-        self._process.readAllStandardError()
-        if not self.busy:
-            return
-        if self._override is not None:
-            self._complete(self._override)
-            return
-        try:
-            if exit_code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
-                raise ValueError("Worker failed.")
-            data = json.loads(output)
-            result = CalculationResult(
-                CalculationStatus(data["status"]),
-                data["text"],
-                data["formatted"],
-                data["latex"],
-                data["note"],
+            self._complete(
+                process,
+                self._override
+                or CalculationResult(CalculationStatus.FAILED, "Worker could not start."),
             )
-        except (ValueError, KeyError, TypeError):
-            result = CalculationResult(CalculationStatus.FAILED, "Calculation worker failed.")
-        self._complete(result)
+        elif error in (QProcess.ProcessError.ReadError, QProcess.ProcessError.WriteError):
+            self._stop(CalculationStatus.FAILED, "Worker communication failed.")
+        # Crashed is followed by finished; process exit is handled there.
 
-    def _complete(self, result: CalculationResult) -> None:
-        self._timer.stop()
-        self._pending = None
+    def _on_finished(
+        self, process: QProcess, exit_code: int, exit_status: QProcess.ExitStatus
+    ) -> None:
+        if process is not self._process:
+            return
+        self._drain(process)
+        if self._override is not None:
+            result = self._override
+        elif self._elapsed.elapsed() >= self._timeout_ms:
+            result = CalculationResult(
+                CalculationStatus.TIMEOUT, "Calculation exceeded the time limit."
+            )
+        elif exit_code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
+            result = CalculationResult(
+                CalculationStatus.FAILED, "Calculation worker exited unexpectedly."
+            )
+        else:
+            try:
+                result = decode_result(bytes(self._stdout))
+            except ProtocolLimit as error:
+                result = CalculationResult(CalculationStatus.LIMIT, str(error))
+            except ProtocolError:
+                result = CalculationResult(
+                    CalculationStatus.FAILED, "Invalid calculation worker response."
+                )
+        self._complete(process, result)
+
+    def _complete(self, process: QProcess, result: CalculationResult) -> None:
+        if process is not self._process:
+            return
+        self._deadline.stop()
+        self._monitor.stop()
+        self._process = None
+        self._pending = b""
+        self._stdout.clear()
+        self._stderr_bytes = 0
         self._override = None
-        self.finished.emit(result)
+        process.started.disconnect(self._started_signal)
+        process.readyReadStandardOutput.disconnect(self._output_signal)
+        process.readyReadStandardError.disconnect(self._output_signal)
+        process.finished.disconnect(self._finished_signal)
+        process.errorOccurred.disconnect(self._error_signal)
+        process.deleteLater()
+        if not self._closing:
+            self.finished.emit(result)
 
     def shutdown(self) -> None:
-        if self.busy:
+        self._closing = True
+        process = self._process
+        if process is not None:
             self.cancel()
-            self._process.waitForFinished(1000)
+            # Only application shutdown waits, and only for a bounded interval.
+            if process is self._process:
+                process.waitForFinished(1000)
