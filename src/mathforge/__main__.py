@@ -10,8 +10,12 @@ def main() -> int:
 
         return worker_main()
 
+    from pathlib import Path
+
+    from PySide6.QtCore import QStandardPaths
     from PySide6.QtWidgets import QApplication
 
+    from mathforge.storage.local_store import LocalStore, StorageError
     from mathforge.ui.main_window import MainWindow
     from mathforge.ui.theme import apply_theme
 
@@ -20,7 +24,20 @@ def main() -> int:
     app.setOrganizationName("MathForge")
     apply_theme(app)
 
-    window = MainWindow()
+    warning = ""
+    try:
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        )
+        if not location:
+            raise StorageError("No writable local data location.")
+        store = LocalStore(Path(location) / "mathforge.sqlite3")
+    except StorageError:
+        store = LocalStore(":memory:")
+        warning = (
+            "Local database unavailable. This session is temporary; existing data was not replaced."
+        )
+    window = MainWindow(store, warning)
     window.show()
     return app.exec()
 

@@ -1,5 +1,7 @@
 """Interactive graph presentation. The worker owns all mathematical sampling."""
 
+from contextlib import ExitStack
+
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
@@ -48,6 +50,7 @@ class GraphToolbar(NavigationToolbar2QT):
 class GraphWorkspace(QWidget):
     requested = Signal(object)
     cancel_requested = Signal()
+    save_preset_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -111,7 +114,10 @@ class GraphWorkspace(QWidget):
         self.plot_button = QPushButton("Plot functions")
         self.plot_button.setObjectName("primaryButton")
         self.plot_button.clicked.connect(self.plot)
-        fields.addWidget(self.plot_button, 6, 0, 1, 4)
+        fields.addWidget(self.plot_button, 6, 0, 1, 3)
+        self.save_button = QPushButton("Save preset")
+        self.save_button.clicked.connect(self.save_preset_requested.emit)
+        fields.addWidget(self.save_button, 6, 3)
         layout.addWidget(self.controls)
 
         self.message = QLabel()
@@ -164,6 +170,7 @@ class GraphWorkspace(QWidget):
         self._draw()
         self.message.setText("Enter up to four real functions of x. Use explicit multiplication.")
         self.plot_button.setEnabled(any(field.text().strip() for field in self.inputs))
+        self.save_button.setEnabled(self.plot_button.isEnabled())
         self.resample_button.setEnabled(False)
         self.toolbar.setEnabled(False)
 
@@ -171,6 +178,32 @@ class GraphWorkspace(QWidget):
         if self._result is not None and not self._busy:
             self._draw(view=(self.axes.get_xlim(), self.axes.get_ylim()))
             self._view_changed(self.axes)
+
+    def capture(self) -> tuple[CalculationRequest, tuple[str, ...]]:
+        slots = tuple(i for i, field in enumerate(self.inputs) if field.text().strip())
+        request = CalculationRequest(
+            "",
+            CalculationOperation.GRAPH,
+            graph_functions=tuple(self.inputs[i].text().strip() for i in slots),
+            graph_lower=self.lower.value(),
+            graph_upper=self.upper.value(),
+        )
+        return request, tuple(self.colors[i].currentData() for i in slots)
+
+    def restore(self, request: CalculationRequest, colors: tuple[str, ...]) -> None:
+        # Restore the draft only; the graph must be explicitly recalculated.
+        with ExitStack() as stack:
+            for widget in (*self.inputs, *self.colors, self.lower, self.upper):
+                stack.enter_context(QSignalBlocker(widget))
+            for i, field in enumerate(self.inputs):
+                field.setText(
+                    request.graph_functions[i] if i < len(request.graph_functions) else ""
+                )
+                index = self.colors[i].findData(colors[i]) if i < len(colors) else -1
+                self.colors[i].setCurrentIndex(index if index >= 0 else i)
+            self.lower.setValue(request.graph_lower)
+            self.upper.setValue(request.graph_upper)
+        self._invalidate()
 
     def plot(self) -> None:
         self._start(self.lower.value(), self.upper.value())
@@ -227,6 +260,7 @@ class GraphWorkspace(QWidget):
         self.controls.setEnabled(True)
         self.cancel_button.hide()
         self.plot_button.setEnabled(any(field.text().strip() for field in self.inputs))
+        self.save_button.setEnabled(self.plot_button.isEnabled())
         expected = self._request.graph_functions if self._request else ()
         if (
             result.status is CalculationStatus.APPROXIMATE

@@ -57,6 +57,17 @@ class MatrixEditor(QWidget):
             )
         self.changed.emit()
 
+    def restore(self, values: tuple[tuple[str, ...], ...]) -> None:
+        with QSignalBlocker(self.rows), QSignalBlocker(self.columns):
+            self.rows.setValue(len(values))
+            self.columns.setValue(len(values[0]))
+        self._resize()
+        with QSignalBlocker(self.table):
+            for row, cells in enumerate(values):
+                for col, value in enumerate(cells):
+                    self.table.item(row, col).setText(value)
+        self.changed.emit()
+
     def values(self) -> tuple[tuple[str, ...], ...]:
         return tuple(
             tuple(self.table.item(row, col).text() for col in range(self.table.columnCount()))
