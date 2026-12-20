@@ -29,11 +29,13 @@ from mathforge.application.calculator import (
     CalculationStatus,
     calculate,
 )
-from mathforge.engine.parsing import MAX_LITERAL_DIGITS
+from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.storage.local_store import (
     Entry,
     LocalStore,
     Preferences,
+    PreviewStore,
     StorageError,
     workspace_for,
 )
@@ -43,6 +45,7 @@ from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
+from mathforge.ui.math_input_tools import MathInputTools
 from mathforge.ui.math_renderer import decimal_preview, render_math
 from mathforge.ui.matrix_fields import MatrixFields
 from mathforge.ui.navigation import WorkspaceNavigation
@@ -61,7 +64,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, store: LocalStore | None = None, storage_warning: str = "") -> None:
         super().__init__()
-        self._store = store if store is not None else LocalStore(":memory:")
+        self._store = store if store is not None else PreviewStore(":memory:")
         self._preferences = self._store.load_preferences()
         self._pending_request: CalculationRequest | None = None
         self._pending_colors: tuple[str, ...] = ()
@@ -148,11 +151,14 @@ class MainWindow(QMainWindow):
             self._tab_shortcuts.append(shortcut)
         self._select_workspace(self._preferences.startup_workspace)
         self.navigation.resize_for_window(self.width())
+        self.math_input_tools.resize_for_window(self.height())
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if hasattr(self, "navigation"):
             self.navigation.resize_for_window(event.size().width())
+        if hasattr(self, "math_input_tools"):
+            self.math_input_tools.resize_for_window(event.size().height())
 
     def _build_workspace(self) -> QWidget:
         workspace = QWidget()
@@ -191,12 +197,12 @@ class MainWindow(QMainWindow):
         self.expression_input.setObjectName("expressionInput")
         self.expression_input.setMinimumHeight(48)
         self.expression_input.setAccessibleName("Mathematical expression")
-        self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6")
+        self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6 or sin(π/6)")
         label.setBuddy(self.expression_input)
         card_layout.addWidget(label)
 
         self.calculus_help = QLabel(
-            "Use * for multiplication; sin, cos, tan, exp, log, sqrt, abs; angles in radians."
+            "Implicit or explicit multiplication; use function parentheses. Angles are in radians."
         )
         self.calculus_help.setObjectName("muted")
         self.calculus_help.setWordWrap(True)
@@ -212,6 +218,8 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self._clear_expression)
         input_row.addWidget(self.clear_button)
         card_layout.addLayout(input_row)
+        self.math_input_tools = MathInputTools(self.expression_input)
+        card_layout.addWidget(self.math_input_tools)
         self.matrix_fields = MatrixFields()
         self.matrix_fields.hide()
         card_layout.addWidget(self.matrix_fields)
@@ -386,7 +394,7 @@ class MainWindow(QMainWindow):
                 self.operation_choice.addItem(label, operation.value)
         self.expression_input.setPlaceholderText(
             {
-                "calculator": "e.g. 1/3 + 1/6",
+                "calculator": "e.g. 1/3 + 1/6 or sin(π/6)",
                 "algebra": "e.g. (x + 2)^2",
                 "calculus": "e.g. x*exp(x^2)",
                 "equations": "e.g. x^2 - 4 = 0",
@@ -415,6 +423,7 @@ class MainWindow(QMainWindow):
             self.expression_input.setText(draft.expression)
             self.expression_input.setCursorPosition(draft.cursor)
         self._operation_changed()
+        self.math_input_tools.configure(workspace, self.calculus_fields.variable.currentText())
         if draft.result is not None:
             self._render_math_result(draft.result)
         self._focus_input()
@@ -439,6 +448,9 @@ class MainWindow(QMainWindow):
         self.clear_button.setVisible(expression_visible)
         self.expression_label.setText(
             "&Equation" if self._workspace == "equations" else "&Expression"
+        )
+        self.math_input_tools.configure(
+            self._workspace, self.calculus_fields.variable.currentText()
         )
         self._update_draft_state(self.expression_input.text())
 
@@ -495,7 +507,23 @@ class MainWindow(QMainWindow):
     def _capture_math_request(self) -> CalculationRequest:
         expression = self.expression_input.text()
         if self._workspace == "calculator":
-            return CalculationRequest(expression)
+            try:
+                info = inspect_math_input(expression)
+            except (InvalidExpression, CalculationLimit):
+                # Preserve the immediate legacy arithmetic error path for malformed input.
+                return CalculationRequest(expression)
+            return CalculationRequest(
+                expression,
+                CalculationOperation.SCIENTIFIC
+                if info.scientific
+                else CalculationOperation.ARITHMETIC,
+            )
+        if self._workspace in ("algebra", "calculus"):
+            try:
+                expression = self.math_input_tools.inspect(expression).normalized
+            except (InvalidExpression, CalculationLimit):
+                # The existing engine remains the authority for invalid inputs.
+                pass
         operation = CalculationOperation(self.operation_choice.currentData())
         if self._workspace == "calculus":
             return self.calculus_fields.request(expression, operation)
@@ -520,7 +548,7 @@ class MainWindow(QMainWindow):
         request = self._capture_math_request()
         self._pending_request = request
         self._pending_colors = ()
-        if self._workspace != "calculator":
+        if request.operation is not CalculationOperation.ARITHMETIC:
             self._update_draft_state(self.expression_input.text())
             self._set_busy(True)
             self._worker.start(request)
@@ -620,6 +648,7 @@ class MainWindow(QMainWindow):
             self.matrix_fields,
             self.operation_choice,
             self.expression_input,
+            self.math_input_tools,
         ):
             widget.setEnabled(not busy)
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))
@@ -682,14 +711,18 @@ class MainWindow(QMainWindow):
         self.latex_button.setEnabled(has_math and bool(result.latex))
         self.copy_button.setEnabled(has_math)
         calculator_exact = self._workspace == "calculator" and is_exact
-        reusable = calculator_exact and all(
-            len(part.lstrip("-")) <= MAX_LITERAL_DIGITS for part in result.text.split("/")
-        )
+        reusable = False
+        if calculator_exact:
+            try:
+                inspect_math_input(result.text)
+                reusable = True
+            except (InvalidExpression, CalculationLimit):
+                pass
         self.reuse_button.setEnabled(reusable)
         self.reuse_button.setToolTip(
             "Use the exact value as the next expression"
             if reusable or not calculator_exact
-            else "Result exceeds the calculator's input digit budget"
+            else "Result cannot be entered within the supported grammar and input budget"
         )
         decimal = decimal_preview(result.text) if calculator_exact else ""
         self.decimal_label.setText(decimal)
@@ -714,7 +747,9 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(result.status.value.capitalize())
 
-        if self._workspace in ("calculus", "equations", "linear algebra", "advanced"):
+        if self._workspace in ("calculus", "equations", "linear algebra", "advanced") or (
+            self._workspace == "calculator" and self.height() < 700
+        ):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
 
     def _reuse_result(self) -> None:

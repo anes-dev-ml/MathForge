@@ -78,7 +78,7 @@ class Entry:
 
 
 def workspace_for(operation: CalculationOperation) -> str:
-    if operation is CalculationOperation.ARITHMETIC:
+    if operation in (CalculationOperation.ARITHMETIC, CalculationOperation.SCIENTIFIC):
         return "calculator"
     if operation is CalculationOperation.GRAPH:
         return "graphing"

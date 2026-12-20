@@ -654,3 +654,54 @@ def test_all_workspace_tabs_fit_compact_shell_without_duplicate_tabs(window):
     assert window.navigation.tabs.count() == 8
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
     assert window.expression_input.isVisible()
+
+
+def test_scientific_keypad_preview_worker_and_reuse(window):
+    tools = window.math_input_tools
+    tools.buttons["sqrt"].click()
+    assert window.expression_input.text() == "sqrt()"
+    assert window.expression_input.cursorPosition() == 5
+    QTest.keyClicks(window.expression_input, "2")
+    _wait_until(lambda: tools.preview_scroll.isVisible())
+    assert window._result is None
+    window.calculate_button.click()
+    assert not tools.isEnabled()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "sqrt(2)"
+    assert "Approximate decimal" in window.result_note.text()
+    assert window._store.entries("history")[0].request.operation.value == "scientific"
+    window.reuse_button.click()
+    assert window.expression_input.text() == "sqrt(2)"
+    window.expression_input.setText("2sin(π/6)")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "1"
+
+
+def test_editor_normalizes_implicit_algebra_and_calculus_without_changing_legacy_engine(window):
+    window.algebra_nav.click()
+    window.expression_input.setText("2x+3x")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "5*x"
+    assert window._store.entries("history")[0].request.expression == "2*x+3*x"
+    window.calculus_nav.click()
+    window.expression_input.setText("3x^2")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "6*x"
+
+
+def test_template_selection_undo_and_compact_keypad(window):
+    window.expression_input.setText("1+2")
+    window.expression_input.selectAll()
+    window.math_input_tools.buttons["sin"].click()
+    assert window.expression_input.text() == "sin(1+2)"
+    window.expression_input.undo()
+    assert window.expression_input.text() == "1+2"
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert not window.math_input_tools.keypad.isVisible()
+    window.math_input_tools.keypad_toggle.click()
+    assert window.math_input_tools.keypad.isVisible()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0

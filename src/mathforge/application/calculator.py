@@ -14,6 +14,7 @@ from mathforge.engine.equations import EquationOperation, solve_equations
 from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
+from mathforge.engine.scientific import evaluate_scientific
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class CalculationStatus(StrEnum):
 
 class CalculationOperation(StrEnum):
     ARITHMETIC = "arithmetic"
+    SCIENTIFIC = "scientific"
     SIMPLIFY = "simplify"
     EXPAND = "expand"
     FACTOR = "factor"
@@ -118,6 +120,8 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             )
         if request.operation is CalculationOperation.ARITHMETIC:
             exact = evaluate_arithmetic(request.expression)
+        elif request.operation is CalculationOperation.SCIENTIFIC:
+            exact, note = evaluate_scientific(request.expression)
         elif request.operation.value in {operation.value for operation in AdvancedOperation}:
             exact, note, approximate = evaluate_advanced(
                 request.expression,

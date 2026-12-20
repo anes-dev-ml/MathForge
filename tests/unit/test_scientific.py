@@ -1,0 +1,136 @@
+"""Editor grammar, exact scientific math, worker and saved-document compatibility."""
+
+import json
+
+import pytest
+
+from mathforge.application.calculator import CalculationOperation as Op
+from mathforge.application.calculator import CalculationRequest, CalculationStatus, calculate
+from mathforge.application.protocol import decode_request, encode_request
+from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.storage.codec import SavedRequestError, decode_saved_request, encode_saved_request
+from mathforge.storage.local_store import LocalStore, PreviewStore, StorageError
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("2π", "2*pi"),
+        ("2sin(π/6)", "1"),
+        ("cos(0)+sin(pi/2)", "2"),
+        ("sqrt(2)^2", "2"),
+        ("ln(e)", "1"),
+        ("2^(1/2)", "sqrt(2)"),
+        ("2(3+4)", "14"),
+        ("(2+3)(4+5)", "45"),
+        ("(1/2)3", "3/2"),
+        ("abs(-5)", "5"),
+        ("asin(1)", "pi/2"),
+        ("exp(0)", "1"),
+        ("sinh(0)+tanh(0)+cosh(0)", "1"),
+        ("-2^2", "-4"),
+        ("2^3^2", "512"),
+        ("0.1+0.2", "3/10"),
+    ],
+)
+def test_scientific_exact(source, expected):
+    result = calculate(CalculationRequest(source, Op.SCIENTIFIC))
+    assert result.status is CalculationStatus.EXACT
+    assert result.text == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "1e3",
+        "2e3",
+        "1 2",
+        "1.2.3",
+        "2* *3",
+        "sin 2",
+        "sin(1,2)",
+        "lambda x:x",
+        "__import__('os')",
+        "1.__class__",
+        "sin(x)",
+        "foo(1)",
+        "[1]",
+        "3//2",
+        "1%2",
+        "2\n+3",
+        "1;2",
+        "1_000",
+        "sin(pi=2)",
+    ],
+)
+def test_editor_and_scientific_reject_unsafe_or_ambiguous(source):
+    with pytest.raises(InvalidExpression):
+        inspect_math_input(source)
+    assert calculate(CalculationRequest(source, Op.SCIENTIFIC)).status is CalculationStatus.INVALID
+
+
+@pytest.mark.parametrize("source", ["sqrt(-1)", "log(0)", "asin(2)", "tan(pi/2)", "1/0", "0^0"])
+def test_scientific_domain(source):
+    assert (
+        calculate(CalculationRequest(source, Op.SCIENTIFIC)).status is CalculationStatus.UNDEFINED
+    )
+
+
+@pytest.mark.parametrize("source", ["9" * 65, "1" * 513, "2^129", "2^(1/129)", "2^(2^20)"])
+def test_scientific_budgets(source):
+    assert calculate(CalculationRequest(source, Op.SCIENTIFIC)).status is CalculationStatus.LIMIT
+
+
+def test_editor_normalizes_variables_and_preserves_precedence():
+    info = inspect_math_input("2x(x+1)", variables=frozenset("x"))
+    assert info.normalized == "2*x*(x+1)"
+    assert r"\cdot" in info.latex
+    assert inspect_math_input("1/3").latex == r"\frac{1}{3}"
+    assert inspect_math_input("2^(1/2)").scientific
+    assert not inspect_math_input("1/3").scientific
+    with pytest.raises(CalculationLimit):
+        inspect_math_input("-" * 34 + "1")
+
+
+def test_irrational_result_has_approximation_not_fake_exact_decimal():
+    result = calculate(CalculationRequest("sqrt(2)", Op.SCIENTIFIC))
+    assert result.text == "sqrt(2)"
+    assert result.status is CalculationStatus.EXACT
+    assert "Approximate decimal" in result.note
+    assert "1.41421356237" in result.note
+
+
+def test_scientific_transport_and_disk_version_are_separate(tmp_path):
+    request = CalculationRequest("2π", Op.SCIENTIFIC)
+    assert decode_request(encode_request(request)) == request
+    document = encode_saved_request(request)
+    assert json.loads(document)["document_version"] == 2
+    assert decode_saved_request(document) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(document.replace(b'"document_version":2', b'"document_version":1'))
+    old_path = tmp_path / "v1.sqlite3"
+    old = LocalStore(old_path)
+    try:
+        before = old_path.read_bytes()
+        with pytest.raises(StorageError):
+            old.record(request, calculate(request))
+        assert not old.entries("history")
+        assert old_path.read_bytes() == before
+    finally:
+        old.close()
+    path = tmp_path / "preview.sqlite3"
+    store = PreviewStore(path)
+    try:
+        store.record(request, calculate(request))
+        assert store.entries("history")[0].request == request
+        store.save_preset("π example", request)
+    finally:
+        store.close()
+    reopened = PreviewStore(path)
+    try:
+        assert reopened.entries("preset")[0].request == request
+    finally:
+        reopened.close()

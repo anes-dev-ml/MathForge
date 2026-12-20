@@ -109,7 +109,9 @@ def digest(path):
 
 def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
     expected = CalculationRequest("x^2", Op.DEFINITE_INTEGRAL, lower="0", upper="1")
-    assert protocol.decode_request(V1_PAYLOAD) == expected
+    assert (
+        protocol.decode_request(V1_PAYLOAD.replace(b'"version":3', b'"version":4', 1)) == expected
+    )
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
     with pytest.raises(protocol.ProtocolError):
         protocol.decode_request(V1_PAYLOAD)
@@ -258,12 +260,18 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
         store.close()
 
 
-@pytest.mark.parametrize("operation", list(Op))
+@pytest.mark.parametrize("operation", [op for op in Op if op is not Op.SCIENTIFIC])
 def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
     raw = protocol.encode_request(request)
+    raw = raw.replace(b'"version":4', b'"version":3', 1)
     assert decode_saved_request(raw, legacy=True) == request
-    assert protocol.decode_request(encode_saved_request(request, legacy=True)) == request
+    assert (
+        protocol.decode_request(
+            encode_saved_request(request, legacy=True).replace(b'"version":3', b'"version":4', 1)
+        )
+        == request
+    )
 
 
 def test_locked_source_fails_without_publishing(v1, tmp_path, monkeypatch):
