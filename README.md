@@ -2,8 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Development status:** Exact arithmetic (0.0.2). The desktop calculator supports rational arithmetic,
-integer powers and safe mathematical input.
+**Development status:** Exact arithmetic and polynomial algebra (0.0.3).
+The desktop workstation supports rational arithmetic, symbolic polynomial
+operations, and offline typeset mathematical results.
 
 See [the project blueprint](docs/PROJECT_BLUEPRINT.md) for the architecture,
 design direction, planned features, and contribution workflow.
@@ -41,8 +42,29 @@ The installed app does not use network services.
   mathematically valid inputs are rejected. Zero to the zero or a negative
   power is reported as undefined. There is no raw-code evaluation.
 
-All computation in this slice is tightly bounded and runs synchronously.
-General symbolic computations will require supervised cancellable workers.
+### Polynomial algebra
+
+Open **Algebra**, choose Simplify, Expand or Factor, and enter an expression.
+
+- Simplify: `2*x + 3*x` → `5*x`.
+- Expand: `(x+2)^2` → `x^2+4*x+4`.
+- Factor over the rationals: `x^2-1` → `(x-1)*(x+1)`.
+- Exact rational coefficients, explicit multiplication, variables a, b, c, t,
+  x, y, z (maximum three per expression), degree ≤ 12, up to 64 terms and
+  512-bit coefficients. Intermediate operations are also bounded.
+- Simplify collects like terms and extracts common factors.
+- The polynomial workspace rejects variable denominators, negative variable
+  powers, roots and functions. This avoids silently discarding domain
+  restrictions; rational functions and transcendental functions are future work.
+- Result formatting uses bundled MathText fonts, no external TeX installation,
+  with readable Unicode/plain-text fallback for long or unsupported formulas.
+  Copy returns reusable expression text; Copy LaTeX exports typesetting syntax.
+  A compact workspace scrolls rather than clipping the controls.
+- Algebra executes in a supervised local process, with an eight-second
+  deadline (including process startup), Cancel, and recovery. No server.
+  Arithmetic remains synchronous because its operations are bounded.
+  The worker is isolation for responsiveness, not an operating-system sandbox;
+  deployment and further resource hardening remain future work.
 
 ## Run quality checks on Windows
 

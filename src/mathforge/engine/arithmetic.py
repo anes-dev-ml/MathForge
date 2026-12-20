@@ -1,32 +1,20 @@
 """Restricted arithmetic grammar backed by SymPy exact rational numbers."""
 
 import ast
-import re
 
 from sympy import Integer, Rational
 
-MAX_INPUT_LENGTH = 512
-MAX_NODES = 128
-MAX_DEPTH = 32
-MAX_LITERAL_DIGITS = 64
+from mathforge.engine.parsing import (
+    CalculationLimit,
+    InvalidExpression,
+    UndefinedExpression,
+    check_depth,
+    parse_expression,
+    read_literal,
+)
+
 MAX_EXPONENT = 128
 MAX_RESULT_BITS = 4096
-
-_ALLOWED_INPUT = re.compile(r"[0-9.()+*/^ \t-]+", re.ASCII)
-_NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", re.ASCII)
-_NORMALIZATION = str.maketrans({"×": "*", "÷": "/", "−": "-"})
-
-
-class InvalidExpression(ValueError):
-    """The input is outside the supported arithmetic grammar."""
-
-
-class UndefinedExpression(ValueError):
-    """An operation has no defined rational result."""
-
-
-class CalculationLimit(ValueError):
-    """An expression exceeds the calculator's resource budget."""
 
 
 def evaluate_arithmetic(expression: str) -> Rational:
@@ -35,37 +23,15 @@ def evaluate_arithmetic(expression: str) -> Rational:
     Only decimal/integer literals, grouping, unary signs, and the five rational
     arithmetic operations are supported. AST nodes are explicitly interpreted.
     """
-    if len(expression) > MAX_INPUT_LENGTH:
-        raise CalculationLimit(f"Expression exceeds {MAX_INPUT_LENGTH} characters.")
-    source = expression.strip(" \t").translate(_NORMALIZATION).replace("^", "**")
-    if not source:
-        raise InvalidExpression("Enter an expression first.")
-    if not _ALLOWED_INPUT.fullmatch(source):
-        raise InvalidExpression("Use numbers, parentheses, +, -, *, / and ^ or **.")
-
-    try:
-        tree = ast.parse(source, mode="eval")
-    except (SyntaxError, ValueError, RecursionError) as error:
-        raise InvalidExpression("Check the expression syntax and parentheses.") from error
-
-    if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
-        raise CalculationLimit("Too many operations in one expression.")
-
-    return _evaluate(tree.body, source, depth=0)
+    tree, source = parse_expression(expression)
+    return _evaluate(tree, source, depth=0)
 
 
 def _evaluate(node: ast.expr, source: str, depth: int) -> Rational:
-    if depth > MAX_DEPTH:
-        raise CalculationLimit("Expression nesting is too deep.")
+    check_depth(depth)
 
     if isinstance(node, ast.Constant):
-        # The original literal is essential: AST float values are already rounded.
-        literal = ast.get_source_segment(source, node)
-        if literal is None or not _NUMBER.fullmatch(literal):
-            raise InvalidExpression("Only ordinary decimal and integer numbers are supported.")
-        if len(literal.replace(".", "")) > MAX_LITERAL_DIGITS:
-            raise CalculationLimit(f"Numbers may contain at most {MAX_LITERAL_DIGITS} digits.")
-        return _bounded(Rational(literal))
+        return _bounded(read_literal(node, source))
 
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
         value = _evaluate(node.operand, source, depth + 1)

@@ -70,6 +70,7 @@ def test_calculate_copy_and_invalidate(window):
     window.calculate_button.click()
     assert window.result_output.toPlainText() == "1/2"
     assert window.result_title.text() == "Exact result"
+    assert window.result_stack.currentWidget() is window.math_view
     assert window.copy_button.isEnabled()
     window.copy_button.click()
     assert QApplication.clipboard().text() == "1/2"
@@ -91,3 +92,80 @@ def test_enter_calculates_then_recovers_from_error(window):
     window.clear_button.click()
     assert window.result_output.toPlainText() == ""
     assert not window.calculate_button.isEnabled()
+
+
+def _wait_until(predicate, timeout_ms=10000):
+    for _ in range(timeout_ms // 20):
+        QApplication.processEvents()
+        if predicate():
+            return
+        QTest.qWait(20)
+    pytest.fail("Timed out waiting for calculation worker")
+
+
+def test_algebra_workflow_and_latex(window):
+    window.algebra_nav.click()
+    assert window.page_title.text() == "Algebra"
+    window.operation_choice.setCurrentText("Factor")
+    window.expression_input.setText("x^2-1")
+    window.calculate_button.click()
+    assert not window.calculate_button.isEnabled()
+    _wait_until(lambda: window.calculate_button.isEnabled())
+    assert window.result_title.text() == "Exact result"
+    assert window.copy_button.isEnabled()
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "(x - 1)*(x + 1)"
+    window.latex_button.click()
+    assert "x - 1" in QApplication.clipboard().text()
+    window.operation_choice.setCurrentText("Expand")
+    assert not window.copy_button.isEnabled()
+    window.calculator_nav.click()
+    assert not window.operation_choice.isVisible()
+
+
+def test_worker_cancel_and_recover(window):
+    window.algebra_nav.click()
+    window.expression_input.setText("(x+y+1)^10")
+    window.calculate_button.click()
+    window.cancel_button.click()
+    _wait_until(lambda: window.calculate_button.isEnabled())
+    assert window.result_title.text() == "Calculation stopped"
+    assert "cancelled" in window.result_output.toPlainText().lower()
+    window.expression_input.setText("x+x")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "2*x"
+
+
+def test_worker_deadline_and_recovery(app):
+    from mathforge.application.calculator import CalculationOperation, CalculationRequest
+    from mathforge.ui.calculation_worker import CalculationWorker
+
+    worker = CalculationWorker(timeout_ms=1)
+    results = []
+    worker.finished.connect(results.append)
+    worker.start(CalculationRequest("x+x", CalculationOperation.SIMPLIFY))
+    _wait_until(lambda: len(results) == 1)
+    assert results[0].status.value == "timeout"
+    assert not worker.busy
+    worker.shutdown()
+
+
+def test_math_renderer_and_typeset_result(app, window):
+    from mathforge.ui.math_renderer import render_math
+
+    picture = render_math(r"\frac{1}{2}x^{2}")
+    assert picture is not None and not picture.isNull()
+    assert render_math(r"\unsupportedcommand") is None
+    assert render_math("x" * 257) is None
+
+    window.algebra_nav.click()
+    window.operation_choice.setCurrentText("Expand")
+    window.expression_input.setText("(x+2)^2")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_stack.currentWidget() is window.math_view
+    assert not window.formula_label.pixmap().isNull()
+    window.expression_input.setText("x")
+    assert window.result_stack.currentWidget() is window.result_output
