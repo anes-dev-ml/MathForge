@@ -23,9 +23,9 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 MAX_REQUEST_BYTES = 16 * 1024
-MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
 MAX_REQUEST_FIELD = 512
 
@@ -180,15 +180,19 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
             "segments",
             "note",
             "underresolved",
+            "error",
         }:
             raise ProtocolError("Invalid graph series.")
         _check_text(series["expression"], MAX_REQUEST_FIELD, "Graph expression")
         _check_text(series["note"], MAX_NOTE, "Graph note")
+        _check_text(series["error"], MAX_NOTE, "Graph error")
         if type(series["underresolved"]) is not bool:
             raise ProtocolError("Graph resolution flag must be boolean.")
         segments = series["segments"]
         if not isinstance(segments, tuple | list):
             raise ProtocolError("Graph segments must be an array.")
+        if series["error"] and (segments or series["underresolved"]):
+            raise ProtocolError("Failed graph rows cannot carry points or resolution flags.")
         if len(segments) > MAX_GRAPH_POINTS:
             raise ProtocolLimit("Too many graph segments.")
         checked = []
@@ -214,7 +218,11 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
             checked.append(tuple(points))
         result.append(
             GraphSeries(
-                series["expression"], tuple(checked), series["note"], series["underresolved"]
+                series["expression"],
+                tuple(checked),
+                series["note"],
+                series["underresolved"],
+                series["error"],
             )
         )
     return tuple(result)

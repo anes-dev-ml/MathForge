@@ -11,7 +11,7 @@ from mathforge.application.calculator import (
 from mathforge.application.calculator import CalculationRequest, calculate
 from mathforge.application.calculator import CalculationStatus as Status
 from mathforge.application.protocol import MAX_RESPONSE_BYTES, decode_result, encode_result
-from mathforge.engine.graphing import MAX_GRAPH_POINTS, sample_graph
+from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_GRAPH_POINTS, sample_graph
 
 
 def points(series):
@@ -108,7 +108,7 @@ def test_disconnected_real_domain():
     ("functions", "lower", "upper", "status"),
     [
         ((), -1, 1, Status.INVALID),
-        (("x",) * 5, -1, 1, Status.LIMIT),
+        (("x",) * (MAX_GRAPH_FUNCTIONS + 1), -1, 1, Status.LIMIT),
         (("x+y",), -1, 1, Status.INVALID),
         (("open(x)",), -1, 1, Status.INVALID),
         (("x",), 1, -1, Status.INVALID),
@@ -130,13 +130,26 @@ def test_graph_rejections(functions, lower, upper, status):
     assert not result.graph_series
 
 
-def test_four_curves_fit_protocol_budget():
+def test_ten_curves_fit_protocol_budget():
     request = CalculationRequest(
-        "", Op.GRAPH, graph_functions=("sin(x)", "cos(x)", "tan(x)", "exp(x)")
+        "",
+        Op.GRAPH,
+        graph_functions=(
+            "sin(x)",
+            "cos(x)",
+            "tan(x)",
+            "exp(x)",
+            "x",
+            "x^2",
+            "sqrt(x)",
+            "1/x",
+            "abs(x)",
+            "log(x)",
+        ),
     )
     result = calculate(request)
     assert result.status is Status.APPROXIMATE
-    assert len(result.graph_series) == 4
+    assert len(result.graph_series) == 10
     payload = encode_result(result)
     assert len(payload) < MAX_RESPONSE_BYTES
     assert decode_result(payload) == result
@@ -152,8 +165,11 @@ def test_graph_limits_large_ordinates():
 
 def test_error_identifies_function():
     result = calculate(CalculationRequest("", Op.GRAPH, graph_functions=("x", "y")))
-    assert result.status is Status.INVALID
-    assert "Function 2" in result.text
+    assert result.status is Status.APPROXIMATE
+    assert result.graph_series[0].segments
+    assert "Unknown name" in result.graph_series[1].error
+    assert not result.graph_series[1].segments
+    assert decode_result(encode_result(result)) == result
 
 
 def test_minimum_width_allows_decimal_roundoff():
@@ -249,14 +265,14 @@ def test_narrow_peak_does_not_bridge_unresolved_interval():
     assert all(not segment[0][0] < 0.123 < segment[-1][0] for segment in series.segments)
 
 
-def test_maximum_four_curve_payload_fits_transport_budget():
+def test_maximum_ten_curve_payload_fits_transport_budget():
     from mathforge.application.calculator import CalculationResult
     from mathforge.engine.graphing import GraphSeries
 
     segment = tuple(
         (i * 0.000123456789123, (-1) ** i * 123456789.12345679) for i in range(MAX_GRAPH_POINTS)
     )
-    curves = tuple(GraphSeries(f"x+{i}", (segment,)) for i in range(4))
+    curves = tuple(GraphSeries(f"x+{i}", (segment,)) for i in range(MAX_GRAPH_FUNCTIONS))
     result = CalculationResult(Status.APPROXIMATE, "Sampled graph", graph_series=curves)
     payload = encode_result(result)
     assert len(payload) < MAX_RESPONSE_BYTES

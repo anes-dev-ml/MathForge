@@ -1,11 +1,12 @@
-"""Interactive graph presentation. The worker owns all mathematical sampling."""
+"""Canvas-first workspace, bounded dynamic rows and coalesced graph requests."""
 
-from contextlib import ExitStack
+import re
+from dataclasses import dataclass
+from itertools import count
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
-from matplotlib.figure import Figure
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
@@ -14,6 +15,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
+    QSlider,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -24,7 +28,10 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
-from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, MIN_WIDTH, validate_viewport
+from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS, MAX_X, validate_viewport
+from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.ui.graph_canvas import GraphCanvas
 from mathforge.ui.theme import COLORS
 
 CURVE_COLORS = (
@@ -34,340 +41,536 @@ CURVE_COLORS = (
     ("Pink", "#F19DBE"),
     ("Sky", "#75C9F0"),
     ("Coral", "#FF818B"),
+    ("Teal", "#55D9CF"),
+    ("Orange", "#FFAB70"),
+    ("Lime", "#C4E778"),
+    ("Violet", "#C79CFF"),
 )
 
 
-class GraphToolbar(NavigationToolbar2QT):
-    """Only navigation actions; the graph remains entirely local."""
+class GraphRow(QFrame):
+    changed = Signal(int)
+    recolored = Signal(int)
+    removed = Signal(int)
+    submitted = Signal()
 
-    toolitems = tuple(
-        item
-        for item in NavigationToolbar2QT.toolitems
-        if item[0] in ("Home", "Back", "Forward", "Pan", "Zoom")
-    )
+    def __init__(self, key, index, text=""):
+        super().__init__()
+        self.key = key
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+        header = QHBoxLayout()
+        self.visible_curve = QCheckBox("Show")
+        self.visible_curve.setChecked(True)
+        self.visible_curve.setAccessibleName("Show curve")
+        self.color = QComboBox()
+        for name, value in CURVE_COLORS:
+            self.color.addItem(name, value)
+        self.color.setCurrentIndex(index % len(CURVE_COLORS))
+        self.color.setAccessibleName("Curve color")
+        self._style_color()
+        self.remove_button = QPushButton("×")
+        self.remove_button.setObjectName("graphSmallButton")
+        self.remove_button.setAccessibleName("Remove function")
+        self.remove_button.setToolTip("Remove function")
+        header.addWidget(self.visible_curve)
+        header.addWidget(self.color, 1)
+        header.addWidget(self.remove_button)
+        layout.addLayout(header)
+        self.expression = QLineEdit(text)
+        self.expression.setObjectName("graphFunctionInput")
+        self.expression.setPlaceholderText("e.g. 2x, sin(x)")
+        self.expression.setMaxLength(512)
+        layout.addWidget(self.expression)
+        self.note = QLabel()
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setWordWrap(True)
+        self.note.hide()
+        layout.addWidget(self.note)
+        self.expression.textChanged.connect(lambda _: self.changed.emit(self.key))
+        self.expression.returnPressed.connect(self.submitted)
+        self.visible_curve.toggled.connect(lambda _: self.changed.emit(self.key))
+        self.color.currentIndexChanged.connect(self._on_color_changed)
+        self.remove_button.clicked.connect(lambda: self.removed.emit(self.key))
+
+    def _style_color(self):
+        self.color.setStyleSheet(f"QComboBox {{ color: {self.color.currentData()}; }}")
+
+    def _on_color_changed(self, _index):
+        self._style_color()
+        self.recolored.emit(self.key)
+
+    def set_note(self, text, *, error=False):
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {COLORS['error' if error else 'warning']};")
+        self.note.setVisible(bool(text))
+
+
+@dataclass(frozen=True, slots=True)
+class GraphJob:
+    revision: int
+    keys: tuple[int, ...]
+    request: CalculationRequest
+    colors: tuple[str, ...]
+    record: bool
 
 
 class GraphWorkspace(QWidget):
     requested = Signal(object)
     cancel_requested = Signal()
+    superseded = Signal()
     save_preset_requested = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self):
         super().__init__()
         self.setObjectName("workspace")
         self._busy = False
-        self._result: CalculationResult | None = None
+        self._active = False
+        self._suppress = False
+        self._revision = 0
+        self._job: GraphJob | None = None
         self._request: CalculationRequest | None = None
-        self._active_slots: tuple[int, ...] = ()
-        self._rendering = False
-        self._preserve_y: tuple[float, float] | None = None
+        self._result: CalculationResult | None = None
+        self._queued_manual = False
+        self._cancelled = False
+        self._keys = count()
+        self.rows = []
+        self._last_x = (-10.0, 10.0)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(280)
+        self.timer.timeout.connect(self._launch_live)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(36, 16, 36, 16)
-        layout.setSpacing(10)
-        title = QLabel("Graphing")
-        title.setObjectName("pageTitle")
-        layout.addWidget(title)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 8, 12, 8)
+        root.setSpacing(6)
+        top = QHBoxLayout()
+        self.panel_toggle = QPushButton("Expressions")
+        self.panel_toggle.setCheckable(True)
+        self.panel_toggle.setChecked(True)
+        top.addWidget(self.panel_toggle)
+        self.live = QCheckBox("Live")
+        self.live.setChecked(True)
+        self.live.toggled.connect(self._live_toggled)
+        top.addWidget(self.live)
+        top.addStretch()
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.hide()
+        self.cancel_button.clicked.connect(self.cancel_requested)
+        top.addWidget(self.cancel_button)
+        root.addLayout(top)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        root.addWidget(self.splitter, 1)
 
         self.controls = QFrame()
-        self.controls.setObjectName("card")
-        fields = QGridLayout(self.controls)
-        fields.setContentsMargins(16, 12, 16, 12)
-        fields.setHorizontalSpacing(12)
-        fields.setVerticalSpacing(8)
-        self.inputs = []
-        self.colors = []
-        for index in range(MAX_GRAPH_FUNCTIONS):
-            expression = QLineEdit()
-            expression.setAccessibleName(f"Function {index + 1}")
-            expression.setObjectName("graphFunctionInput")
-            expression.setPlaceholderText(("sin(x)", "cos(x)", "x^2", "1/x")[index])
-            expression.setMaxLength(512)
-            color = QComboBox()
-            color.setAccessibleName(f"Color for function {index + 1}")
-            for name, value in CURVE_COLORS:
-                color.addItem(name, value)
-            color.setCurrentIndex(index)
-            label = QLabel(f"f{index + 1}(x)")
-            label.setBuddy(expression)
-            row, col = divmod(index, 2)
-            fields.addWidget(label, row * 2, col * 2, 1, 2)
-            fields.addWidget(expression, row * 2 + 1, col * 2)
-            fields.addWidget(color, row * 2 + 1, col * 2 + 1)
-            fields.setColumnStretch(col * 2, 1)
-            expression.textChanged.connect(self._invalidate)
-            expression.returnPressed.connect(self.plot)
-            color.currentIndexChanged.connect(self._recolor)
-            self.inputs.append(expression)
-            self.colors.append(color)
+        self.controls.setMinimumWidth(220)
+        left = QVBoxLayout(self.controls)
+        left.setContentsMargins(0, 0, 4, 0)
+        left.setSpacing(6)
+        actions = QHBoxLayout()
+        self.add_button = QPushButton("+ Function")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.clicked.connect(lambda: self.add_row())
+        self.save_button = QPushButton("Save")
+        self.save_button.setToolTip("Save visible functions as a preset")
+        self.save_button.clicked.connect(self.save_preset_requested)
+        actions.addWidget(self.add_button, 1)
+        actions.addWidget(self.save_button)
+        left.addLayout(actions)
+        self.rows_scroll = QScrollArea()
+        self.rows_scroll.setWidgetResizable(True)
+        self.rows_scroll.setObjectName("workspaceScroll")
+        rows_widget = QWidget()
+        self.row_layout = QVBoxLayout(rows_widget)
+        self.row_layout.setContentsMargins(0, 0, 0, 0)
+        self.row_layout.setSpacing(6)
+        self.row_layout.addStretch()
+        self.rows_scroll.setWidget(rows_widget)
+        left.addWidget(self.rows_scroll, 1)
 
-        self.lower = self._bound(-10.0, "Minimum x")
-        self.upper = self._bound(10.0, "Maximum x")
-        for col, (name, widget) in enumerate(
-            (("Minimum x", self.lower), ("Maximum x", self.upper))
-        ):
-            label = QLabel(name)
-            label.setBuddy(widget)
-            fields.addWidget(label, 4, col * 2, 1, 2)
-            fields.addWidget(widget, 5, col * 2, 1, 2)
-            widget.valueChanged.connect(self._invalidate)
-        self.plot_button = QPushButton("Plot functions")
-        self.plot_button.setObjectName("primaryButton")
+        self.parameter_toggle = QPushButton("Parameters  a, b, c")
+        self.parameter_toggle.setCheckable(True)
+        left.addWidget(self.parameter_toggle)
+        self.parameter_panel = QFrame()
+        self.parameter_panel.hide()
+        parameter_layout = QGridLayout(self.parameter_panel)
+        parameter_layout.setContentsMargins(2, 2, 2, 2)
+        self.parameters = {}
+        for index, (name, value) in enumerate((("a", 1), ("b", 1), ("c", 0))):
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(-100, 100)
+            slider.setValue(value * 10)
+            slider.setAccessibleName(f"Parameter {name}")
+            value_label = QLabel(f"{value:g}")
+            parameter_layout.addWidget(QLabel(name), index, 0)
+            parameter_layout.addWidget(slider, index, 1)
+            parameter_layout.addWidget(value_label, index, 2)
+            slider.valueChanged.connect(lambda v, label=value_label: label.setText(f"{v / 10:g}"))
+            slider.valueChanged.connect(lambda _: self._invalidate_all())
+            self.parameters[name] = slider
+        self.parameter_toggle.toggled.connect(self.parameter_panel.setVisible)
+        left.addWidget(self.parameter_panel)
+
+        self.plot_button = QPushButton("Plot now")
         self.plot_button.clicked.connect(self.plot)
-        fields.addWidget(self.plot_button, 6, 0, 1, 3)
-        self.save_button = QPushButton("Save preset")
-        self.save_button.clicked.connect(self.save_preset_requested.emit)
-        fields.addWidget(self.save_button, 6, 3)
-        layout.addWidget(self.controls)
+        left.addWidget(self.plot_button)
+        self.splitter.addWidget(self.controls)
 
-        self.message = QLabel()
+        right = QWidget()
+        canvas_layout = QVBoxLayout(right)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_layout.setSpacing(5)
+        self.canvas = GraphCanvas()
+        self.axes = self.canvas.axes
+        self.figure = self.canvas.figure
+        self.canvas.viewport_changed.connect(self._view_changed)
+        # Lightweight native controls, no Matplotlib mode toolbar.
+        self.toolbar = QWidget()
+        tools = QHBoxLayout(self.toolbar)
+        tools.setContentsMargins(0, 0, 0, 0)
+        for label, callback, tip in (
+            ("+", lambda: self.canvas.zoom(0.8), "Zoom in"),
+            ("−", lambda: self.canvas.zoom(1.25), "Zoom out"),
+            ("Reset", self.canvas.reset, "Reset view"),
+            ("Fit Y", self.canvas.fit_y, "Fit visible curve values"),
+            ("1:1", self.canvas.square_units, "Equal x and y unit scale"),
+        ):
+            button = QPushButton(label)
+            button.setObjectName("graphSmallButton")
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            # clicked(bool) must not be forwarded as a mathematical argument.
+            button.clicked.connect(lambda _checked=False, fn=callback: fn())
+            tools.addWidget(button)
+        tools.addStretch()
+        self.view_toggle = QPushButton("Bounds")
+        self.view_toggle.setCheckable(True)
+        tools.addWidget(self.view_toggle)
+        self.resample_button = QPushButton("Refresh")
+        self.resample_button.clicked.connect(self.resample)
+        tools.addWidget(self.resample_button)
+        canvas_layout.addWidget(self.toolbar)
+
+        self.view_panel = QFrame()
+        self.view_panel.hide()
+        fields = QGridLayout(self.view_panel)
+        fields.setContentsMargins(0, 0, 0, 0)
+        self.lower, self.upper = self._bound(-10, "X min", MAX_X), self._bound(10, "X max", MAX_X)
+        self.y_lower, self.y_upper = self._bound(-10, "Y min", 1e12), self._bound(10, "Y max", 1e12)
+        for i, control in enumerate((self.lower, self.upper, self.y_lower, self.y_upper)):
+            fields.addWidget(QLabel(control.accessibleName()), 0, i)
+            fields.addWidget(control, 1, i)
+            control.valueChanged.connect(self._bounds_changed)
+        self.view_toggle.toggled.connect(self.view_panel.setVisible)
+        canvas_layout.addWidget(self.view_panel)
+        canvas_layout.addWidget(self.canvas, 1)
+        self.message = QLabel("Drag to pan · Scroll to zoom · Click a curve to pin a point")
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
-        layout.addWidget(self.message)
+        canvas_layout.addWidget(self.message)
+        self.splitter.addWidget(right)
+        self.splitter.setSizes([300, 800])
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.panel_toggle.toggled.connect(self.controls.setVisible)
+        self._suppress = True
+        self.add_row("sin(x)")
+        self._suppress = False
+        self._buttons()
 
-        self.figure = Figure(figsize=(8, 3.0), facecolor=COLORS["panel"], layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setAccessibleName("Interactive graph")
-        self.canvas.setMinimumHeight(300)
-        self.axes = self.figure.add_subplot()
-        self.toolbar = GraphToolbar(self.canvas, self, coordinates=False)
-        tools = QHBoxLayout()
-        tools.addWidget(self.toolbar, 1)
-        self.resample_button = QPushButton("Resample view")
-        self.resample_button.clicked.connect(self.resample)
-        tools.addWidget(self.resample_button)
-        self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        self.cancel_button.hide()
-        tools.addWidget(self.cancel_button)
-        layout.addLayout(tools)
-        layout.addWidget(self.canvas, 1)
+    @property
+    def inputs(self):
+        return [row.expression for row in self.rows]
 
-        self.cursor = QLabel("Move the pointer over the graph to inspect coordinates.")
-        self.cursor.setObjectName("muted")
-        self.cursor.setWordWrap(True)
-        layout.addWidget(self.cursor)
-        self.canvas.mpl_connect("motion_notify_event", self._inspect)
-        self.inputs[0].setText("sin(x)")
-        self._invalidate()
+    @property
+    def colors(self):
+        return [row.color for row in self.rows]
+
+    @property
+    def job_colors(self):
+        return self._job.colors if self._job else ()
+
+    def set_active(self, active):
+        self._active = active
+        if not active:
+            self.timer.stop()
+        elif self._result is None:
+            self._schedule()
+
+    def add_row(self, text=""):
+        if len(self.rows) >= MAX_GRAPH_FUNCTIONS:
+            return None
+        row = GraphRow(next(self._keys), len(self.rows), text)
+        row.changed.connect(self._invalidate_row)
+        row.recolored.connect(self._recolor)
+        row.removed.connect(self.remove_row)
+        row.submitted.connect(self.plot)
+        self.rows.append(row)
+        self.row_layout.insertWidget(len(self.rows) - 1, row)
+        self._buttons()
+        if not self._suppress:
+            row.expression.setFocus()
+            self.rows_scroll.ensureWidgetVisible(row)
+            self._changed()
+        return row
+
+    def remove_row(self, key):
+        row = self._row(key)
+        if row is None:
+            return
+        self.canvas.remove_curve(key)
+        self.rows.remove(row)
+        self.row_layout.removeWidget(row)
+        row.deleteLater()
+        if not self.rows:
+            self._suppress = True
+            self.add_row()
+            self._suppress = False
+        self._buttons()
+        self._changed()
+
+    def _row(self, key):
+        return next((row for row in self.rows if row.key == key), None)
+
+    def _buttons(self):
+        self.add_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
+        for index, row in enumerate(self.rows, 1):
+            row.expression.setAccessibleName(f"Function {index}")
+        has_input = any(
+            row.visible_curve.isChecked() and row.expression.text().strip() for row in self.rows
+        )
+        self.plot_button.setEnabled(has_input)
+        self.save_button.setEnabled(has_input)
+        self.resample_button.setEnabled(has_input)
 
     @staticmethod
-    def _bound(value: float, name: str) -> QDoubleSpinBox:
-        widget = QDoubleSpinBox()
-        widget.setRange(-MAX_X, MAX_X)
-        widget.setDecimals(3)
-        widget.setValue(value)
-        widget.setAccessibleName(name)
-        return widget
+    def _bound(value, name, limit):
+        box = QDoubleSpinBox()
+        box.setRange(-limit, limit)
+        box.setDecimals(4)
+        box.setValue(value)
+        box.setAccessibleName(name)
+        box.setKeyboardTracking(False)
+        return box
 
-    def _invalidate(self, *_args) -> None:
-        if self._busy:
-            return
-        self._result = None
-        self._request = None
-        self._active_slots = ()
-        self._draw()
-        self.message.setStyleSheet("")
-        self.message.setText("Enter up to four real functions of x. Use explicit multiplication.")
-        self.plot_button.setEnabled(any(field.text().strip() for field in self.inputs))
-        self.save_button.setEnabled(self.plot_button.isEnabled())
-        self.resample_button.setEnabled(False)
-        self.toolbar.setEnabled(False)
+    def _expression(self, text):
+        try:
+            normalized = inspect_math_input(text, variables=frozenset("xabc")).normalized
+        except (CalculationLimit, InvalidExpression):
+            return text  # Worker supplies authoritative errors for invalid rows.
+        substituted = re.sub(
+            r"\b[abc]\b", lambda m: f"({self.parameters[m[0]].value() / 10:g})", normalized
+        )
+        return substituted if len(substituted) <= 512 else text
 
-    def _recolor(self, *_args) -> None:
-        if self._result is not None and not self._busy:
-            self._draw(view=(self.axes.get_xlim(), self.axes.get_ylim()))
-            self._view_changed(self.axes)
-
-    def capture(self) -> tuple[CalculationRequest, tuple[str, ...]]:
-        slots = tuple(i for i, field in enumerate(self.inputs) if field.text().strip())
+    def _capture(self):
+        active = [
+            row
+            for row in self.rows
+            if row.visible_curve.isChecked() and row.expression.text().strip()
+        ]
+        xl = self.canvas.axes.get_xlim()
         request = CalculationRequest(
             "",
             CalculationOperation.GRAPH,
-            graph_functions=tuple(self.inputs[i].text().strip() for i in slots),
-            graph_lower=self.lower.value(),
-            graph_upper=self.upper.value(),
+            graph_functions=tuple(
+                self._expression(row.expression.text().strip()) for row in active
+            ),
+            graph_lower=float(xl[0]),
+            graph_upper=float(xl[1]),
         )
-        return request, tuple(self.colors[i].currentData() for i in slots)
-
-    def restore(self, request: CalculationRequest, colors: tuple[str, ...]) -> None:
-        # Restore the draft only; the graph must be explicitly recalculated.
-        with ExitStack() as stack:
-            for widget in (*self.inputs, *self.colors, self.lower, self.upper):
-                stack.enter_context(QSignalBlocker(widget))
-            for i, field in enumerate(self.inputs):
-                field.setText(
-                    request.graph_functions[i] if i < len(request.graph_functions) else ""
-                )
-                index = self.colors[i].findData(colors[i]) if i < len(colors) else -1
-                self.colors[i].setCurrentIndex(index if index >= 0 else i)
-            self.lower.setValue(request.graph_lower)
-            self.upper.setValue(request.graph_upper)
-        self._invalidate()
-
-    def plot(self) -> None:
-        self._start(self.lower.value(), self.upper.value())
-
-    def resample(self) -> None:
-        if self._result is None or self._busy:
-            return
-        lower, upper = self.axes.get_xlim()
-        # Match the three-decimal controls and reject out-of-range instead of clamping silently.
-        lower, upper = round(float(lower), 3), round(float(upper), 3)
-        try:
-            validate_viewport(lower, upper)
-        except ValueError as error:
-            self.message.setText(str(error))
-            return
-        with QSignalBlocker(self.lower), QSignalBlocker(self.upper):
-            self.lower.setValue(lower)
-            self.upper.setValue(upper)
-        self._start(lower, upper, preserve_y=self.axes.get_ylim())
-
-    def _start(self, lower: float, upper: float, preserve_y=None) -> None:
-        if self._busy:
-            return
-        slots = tuple(index for index, field in enumerate(self.inputs) if field.text().strip())
-        if not slots:
-            return
-        try:
-            validate_viewport(lower, upper)
-        except ValueError as error:
-            self.message.setText(str(error))
-            return
-        self._active_slots = slots
-        self._request = CalculationRequest(
-            "",
-            CalculationOperation.GRAPH,
-            graph_functions=tuple(self.inputs[index].text().strip() for index in slots),
-            graph_lower=lower,
-            graph_upper=upper,
+        return (
+            tuple(row.key for row in active),
+            request,
+            tuple(row.color.currentData() for row in active),
         )
-        self._preserve_y = preserve_y
+
+    def capture(self):
+        _, request, colors = self._capture()
+        return request, colors
+
+    def restore(self, request, colors):
+        self._suppress = True
+        self.timer.stop()
+        try:
+            self.canvas.clear_curves()
+            for row in self.rows:
+                self.row_layout.removeWidget(row)
+                row.deleteLater()
+            self.rows.clear()
+            for expression, color in zip(request.graph_functions, colors, strict=True):
+                row = self.add_row(expression)
+                index = row.color.findData(color)
+                if index >= 0:
+                    row.color.setCurrentIndex(index)
+            if not self.rows:
+                self.add_row()
+            self.canvas.set_view(
+                (request.graph_lower, request.graph_upper), (-10, 10), notify=False
+            )
+            self._sync_bounds()
+            self._last_x = self.canvas.axes.get_xlim()
+            self._result = self._request = None
+            self.message.setText("Preset restored. Select Plot now to calculate.")
+        finally:
+            self._suppress = False
+            self._buttons()
+
+    def _recolor(self, key):
+        row = self._row(key)
+        if row:
+            self.canvas.recolor(key, row.color.currentData())
+
+    def _invalidate_row(self, key):
+        if self._suppress:
+            return
+        row = self._row(key)
+        if row:
+            row.set_note("")
+        self.canvas.remove_curve(key)
+        self._changed()
+
+    def _invalidate_all(self):
+        if not self._suppress:
+            self.canvas.clear_curves()
+            self._changed()
+
+    def _changed(self):
+        if self._suppress:
+            return
+        self._revision += 1
         self._result = None
-        self._busy = True
-        self.controls.setEnabled(False)
-        self.toolbar.setEnabled(False)
-        self.resample_button.setEnabled(False)
-        self.cancel_button.setVisible(True)
-        self.cancel_button.setEnabled(True)
-        self._draw()
+        self._cancelled = False
         self.message.setStyleSheet("")
-        self.message.setText("Sampling functions locally…")
-        self.requested.emit(self._request)
+        self.message.setText(
+            "Updating graph…" if self.live.isChecked() else "Inputs changed; plot when ready."
+        )
+        self._buttons()
+        if self._busy:
+            self.superseded.emit()
+        self._schedule()
 
-    def finish(self, result: CalculationResult) -> None:
+    def _schedule(self):
+        if self._active and self.live.isChecked() and not self._suppress and not self._busy:
+            self.timer.start()
+
+    def _live_toggled(self, checked):
+        self.timer.stop()
+        if checked:
+            self._schedule()
+
+    def _launch_live(self):
+        if self._active and self.live.isChecked():
+            self._start(False)
+
+    def _sync_bounds(self):
+        bounds = (*self.axes.get_xlim(), *self.axes.get_ylim())
+        for box, value in zip(
+            (self.lower, self.upper, self.y_lower, self.y_upper), bounds, strict=True
+        ):
+            with QSignalBlocker(box):
+                box.setValue(value)
+
+    def _bounds_changed(self):
+        if self._suppress:
+            return
+        try:
+            validate_viewport(self.lower.value(), self.upper.value())
+        except ValueError as error:
+            self.message.setText(str(error))
+            return
+        if self.y_lower.value() >= self.y_upper.value():
+            self.message.setText("Y bounds must be increasing.")
+            return
+        self.canvas.set_view(
+            (self.lower.value(), self.upper.value()), (self.y_lower.value(), self.y_upper.value())
+        )
+
+    def _view_changed(self):
+        self._sync_bounds()
+        new_x = self.axes.get_xlim()
+        if new_x != self._last_x:
+            self._last_x = new_x
+            self._changed()
+
+    def plot(self):
+        self.timer.stop()
+        self._start(True)
+
+    def resample(self):
+        self.timer.stop()
+        self._start(False)
+
+    def _start(self, record):
+        if not self._active:
+            return
+        if self._busy:
+            if record:
+                self._queued_manual = True
+            return
+        keys, request, colors = self._capture()
+        if not keys:
+            self.message.setText("Add or show a function to plot.")
+            return
+        self._result = None
+        self._job = GraphJob(self._revision, keys, request, colors, record)
+        self._request = request
+        self._busy = True
+        self._cancelled = False
+        self.cancel_button.show()
+        self.cancel_button.setEnabled(True)
+        self.message.setText("Sampling functions locally…")
+        self.requested.emit(request)
+
+    def mark_cancelled(self):
+        self.timer.stop()
+        self._queued_manual = False
+        self._cancelled = True
+        self.cancel_button.setEnabled(False)
+
+    def finish(self, result: CalculationResult) -> bool:
+        job, self._job = self._job, None
         self._busy = False
-        self.controls.setEnabled(True)
         self.cancel_button.hide()
-        self.plot_button.setEnabled(any(field.text().strip() for field in self.inputs))
-        self.save_button.setEnabled(self.plot_button.isEnabled())
-        expected = self._request.graph_functions if self._request else ()
+        self._buttons()
+        if job is None:
+            return False
+        stale = job.revision != self._revision
+        accepted = not stale and not self._cancelled
         if (
-            result.status is CalculationStatus.APPROXIMATE
-            and tuple(series.expression for series in result.graph_series) == expected
+            accepted
+            and result.status is CalculationStatus.APPROXIMATE
+            and tuple(series.expression for series in result.graph_series)
+            == job.request.graph_functions
         ):
             self._result = result
-            self._draw(preserve_y=self._preserve_y)
-            self.toolbar.setEnabled(True)
-            if any(series.underresolved for series in result.graph_series):
-                self.message.setStyleSheet(f"color: {COLORS['warning']};")
-            self.message.setText(self._result_message())
-        else:
-            self._result = None
-            self._draw()
-            self.message.setText(
-                "Unexpected graph response."
-                if result.status is CalculationStatus.APPROXIMATE
-                else result.text
+            for key, curve in zip(job.keys, result.graph_series, strict=True):
+                row = self._row(key)
+                if row is not None:
+                    self.canvas.set_curve(key, curve.segments, row.color.currentData())
+                    row.set_note(curve.error or curve.note, error=bool(curve.error))
+            self.message.setStyleSheet(
+                f"color: {COLORS['warning']};"
+                if any(s.underresolved or s.error for s in result.graph_series)
+                else ""
             )
-        self._preserve_y = None
-
-    def _result_message(self) -> str:
-        if self._result is None:
-            return ""
-        notes = [self._result.note, "Initial y fit may crop extreme values."]
-        for slot, series in zip(self._active_slots, self._result.graph_series, strict=True):
-            if series.note:
-                notes.append(f"f{slot + 1}: {series.note}")
-        return " ".join(notes)
-
-    def _draw(self, *, view=None, preserve_y=None) -> None:
-        self._rendering = True
-        try:
-            ax = self.axes
-            ax.clear()
-            ax.set_facecolor(COLORS["input"])
-            ax.tick_params(colors=COLORS["muted"], labelsize=9)
-            for spine in ax.spines.values():
-                spine.set_color(COLORS["border"])
-            ax.grid(color=COLORS["border"], linewidth=0.65)
-            ax.axhline(0, color=COLORS["muted"], linewidth=0.8, alpha=0.7)
-            ax.axvline(0, color=COLORS["muted"], linewidth=0.8, alpha=0.7)
-            ax.set_xlabel("x", color=COLORS["muted"])
-            ax.set_ylabel("y", color=COLORS["muted"])
-            xlim = (-10.0, 10.0)
-            ylim = (-10.0, 10.0)
-            if self._request:
-                xlim = (self._request.graph_lower, self._request.graph_upper)
-            values = []
-            if self._result:
-                for slot, series in zip(self._active_slots, self._result.graph_series, strict=True):
-                    for index, segment in enumerate(series.segments):
-                        xs, ys = zip(*segment, strict=True)
-                        values.extend(ys)
-                        ax.plot(
-                            xs,
-                            ys,
-                            color=self.colors[slot].currentData(),
-                            linewidth=1.8,
-                            marker="o" if len(segment) == 1 else None,
-                            label=f"f{slot + 1}" if index == 0 else "_nolegend_",
-                        )
-                if values:
-                    legend = ax.legend(
-                        loc="upper right",
-                        facecolor=COLORS["panel"],
-                        edgecolor=COLORS["border"],
-                        labelcolor=COLORS["text"],
-                    )
-                    legend.set_draggable(False)
-                    # Robust initial fit: a few near-pole samples should not flatten the graph.
-                    ordered = sorted(values)
-                    lo = ordered[int((len(ordered) - 1) * 0.02)]
-                    hi = ordered[int((len(ordered) - 1) * 0.98)]
-                    pad = max((hi - lo) * 0.1, 0.5)
-                    ylim = (lo - pad, hi + pad)
-            if view is not None:
-                xlim, ylim = view
-            elif preserve_y is not None:
-                ylim = preserve_y
-            ax.set_xlim(*xlim)
-            ax.set_ylim(*ylim)
-            ax.callbacks.connect("xlim_changed", self._view_changed)
-            self.toolbar.update()
-            self.canvas.draw_idle()
-        finally:
-            self._rendering = False
-
-    def _view_changed(self, _axes) -> None:
-        if self._rendering or self._result is None or self._request is None:
-            return
-        lower, upper = self.axes.get_xlim()
-        changed = (
-            abs(lower - self._request.graph_lower) >= MIN_WIDTH / 2
-            or abs(upper - self._request.graph_upper) >= MIN_WIDTH / 2
-        )
-        self.resample_button.setEnabled(changed and not self._busy)
-        self.message.setText(
-            "Viewport changed; resample view for fresh points. " + self._result_message()
-            if changed
-            else self._result_message()
-        )
-
-    def _inspect(self, event) -> None:
-        if event.inaxes is self.axes and event.xdata is not None and event.ydata is not None:
-            self.cursor.setText(f"Cursor: x = {event.xdata:.6g}    y = {event.ydata:.6g}")
-        else:
-            self.cursor.setText("Move the pointer over the graph to inspect coordinates.")
+            self.message.setText(
+                " ".join(
+                    filter(None, (result.note, *(s.error or s.note for s in result.graph_series)))
+                )
+            )
+        elif accepted:
+            self._result = None
+            self.message.setText(result.text)
+        if self._cancelled:
+            self.message.setText("Calculation cancelled.")
+        elif self._queued_manual:
+            self._queued_manual = False
+            QTimer.singleShot(0, self.plot)
+        elif stale:
+            self._schedule()
+        return accepted and job.record

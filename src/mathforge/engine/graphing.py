@@ -8,7 +8,7 @@ from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify
 from mathforge.engine.functions import parse_function, real_continuous_domain
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 
-MAX_GRAPH_FUNCTIONS = 4
+MAX_GRAPH_FUNCTIONS = 10
 MAX_GRAPH_POINTS = 4096  # total per curve across all segments
 MAX_EVALUATIONS = 8 * MAX_GRAPH_POINTS
 MAX_COMPONENTS = 48
@@ -30,6 +30,7 @@ class GraphSeries:
     segments: tuple[Segment, ...]
     note: str = ""
     underresolved: bool = False
+    error: str = ""
 
 
 def validate_viewport(lower: float, upper: float) -> None:
@@ -47,13 +48,18 @@ def sample_graph(
     if not expressions:
         raise InvalidExpression("Enter at least one function.")
     if len(expressions) > MAX_GRAPH_FUNCTIONS:
-        raise CalculationLimit("Plot at most four functions at once.")
+        raise CalculationLimit(f"Plot at most {MAX_GRAPH_FUNCTIONS} functions at once.")
     series = []
+    first_error = None
     for index, expression in enumerate(expressions, 1):
         try:
             series.append(_sample(expression, lower, upper))
         except (CalculationLimit, InvalidExpression, UndefinedExpression) as error:
-            raise type(error)(f"Function {index}: {error}") from error
+            if first_error is None:
+                first_error = type(error)(f"Function {index}: {error}")
+            series.append(GraphSeries(expression, (), error=str(error)[:1024]))
+    if all(curve.error for curve in series) and first_error is not None:
+        raise first_error
     return tuple(series)
 
 

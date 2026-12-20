@@ -155,19 +155,22 @@ Choose **Equations** and a real or complex domain.
 
 ### Interactive graphing
 
-Open **Graphing** and enter up to four real functions of `x`, each with its
-own color. For example, try `sin(x)`, `cos(x)`, `1/x` and `sqrt(x)`.
-Use the same explicit multiplication, functions, constants and power rules
-as the calculus workspace.
+Open **Graphing** for a dedicated canvas and a scrollable expression panel.
+Add up to ten real functions of x, each with its own color and visibility.
+Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
 
-- Choose x bounds between -10000 and 10000, at least 0.001 apart, and select
-  **Plot functions** (or Ctrl+Enter). Blank function fields are ignored.
-- Use the toolbar's pan and rectangle zoom modes, home/back/forward, and
-  move the pointer over the canvas to inspect cursor coordinates.
-  Navigation changes the view of existing samples; **Resample view**
-  explicitly recomputes the visible x range without resetting its y range.
-  Bounds are rounded to three decimals. Editing an expression or bound
-  clears old samples; color changes only redraw existing samples.
+- Live plotting coalesces edits and viewport changes; **Plot now** records a
+  history entry, while **Refresh** and live updates do not. Disable Live for
+  manual sampling. Invalid rows do not prevent valid rows from plotting.
+- Drag to pan, scroll to zoom around the cursor, and click near a curve to
+  pin an approximate coordinate on its sampled polyline. Click away to clear.
+- Use Reset, Fit Y (robust percentile fit), 1:1 (equal units), and Bounds
+  for explicit x/y limits. X bounds are limited to ±10000; minimum width
+  is 0.001. Collapse Expressions to maximize the canvas.
+- Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
+  Saved presets/history retain visible evaluated expressions, colors and
+  x limits, not hidden rows, parameter recipes, or y limits.
+
 - The original function's continuity/domain guards are checked in the
   worker. Known disconnected components are drawn separately: `1/x`,
   `tan(x)`, and `(x^2-1)/(x-1)` do not get lines across their known poles
@@ -181,10 +184,9 @@ as the calculus workspace.
   sampling budget are omitted with a visible underresolution warning.
   Narrow features and unknown oscillations may still be missed. A sampled
   plot is an approximation, not a proof of continuity or complete domain
-  analysis. The initial y range excludes extreme samples from its fit;
-  pan or zoom to inspect other ordinates.
+  analysis. Use Fit Y or adjust bounds to inspect other ordinates.
 - The existing Matplotlib dependency provides native Qt plotting. The
-  worker returns bounded numeric coordinates in protocol v5; the UI never
+  worker returns bounded numeric coordinates in protocol v6; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
@@ -284,10 +286,10 @@ server. The calculation worker does not open the database.
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 5) validates the exact request/result fields,
+- The versioned JSON protocol (version 6) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
-- Transport budgets: 16 KiB request, 1 MiB response, 32 KiB stderr.
+- Transport budgets: 16 KiB request, 3 MiB response, 32 KiB stderr.
   The parent drains output incrementally and stops the child if it exceeds a
   budget. Error output is discarded rather than displayed or retained.
 - The eight-second deadline (20 seconds for limits, Taylor polynomials, numerical

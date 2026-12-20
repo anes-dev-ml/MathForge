@@ -271,7 +271,7 @@ def test_graph_plot_resample_and_edit(window):
     graph = window.graph_workspace
     assert window.pages.currentWidget() is window.graph_scroll
     graph.inputs[0].setText("1/x")
-    graph.inputs[1].setText("sin(x)")
+    graph.add_row("sin(x)")
     graph.plot_button.click()
     assert not window.calculator_nav.isEnabled()
     _wait_until(lambda: graph._result is not None)
@@ -279,20 +279,20 @@ def test_graph_plot_resample_and_edit(window):
     assert len(graph._result.graph_series[0].segments) == 2
     assert len(graph._result.graph_series) == 2
     assert window.calculator_nav.isEnabled()
-    graph.axes.set_xlim(-2, 2)
+    graph.canvas.set_view((-2, 2), (-10, 10))
     assert graph.resample_button.isEnabled()
-    assert "Viewport changed" in graph.message.text()
+    assert "Updating graph" in graph.message.text()
     graph.resample_button.click()
     _wait_until(lambda: graph._result is not None)
     assert graph.lower.value() == -2
     assert graph.upper.value() == 2
-    assert not graph.resample_button.isEnabled()
+    assert graph.resample_button.isEnabled()
     graph.colors[0].setCurrentText("Sky")
     assert graph._result is not None
     assert any(line.get_color() == "#75C9F0" for line in graph.axes.lines)
     graph.inputs[0].setText("x")
     assert graph._result is None
-    assert not graph.resample_button.isEnabled()
+    assert graph.resample_button.isEnabled()
     window.calculator_nav.click()
     assert window.pages.currentWidget() is window.workspace_scroll
     assert window.expression_input.isVisible()
@@ -303,7 +303,7 @@ def test_graph_cancel_and_recover(window):
     graph = window.graph_workspace
     graph.plot_button.click()
     graph.cancel_button.click()
-    _wait_until(lambda: graph.plot_button.isEnabled())
+    _wait_until(lambda: not graph._busy)
     assert "cancelled" in graph.message.text().lower()
     assert graph._result is None
     graph.plot_button.click()
@@ -316,7 +316,7 @@ def test_graph_invalid_input_recovers(window):
     graph = window.graph_workspace
     graph.inputs[0].setText("y")
     graph.plot_button.click()
-    _wait_until(lambda: graph.plot_button.isEnabled())
+    _wait_until(lambda: not graph._busy)
     assert "Unknown name" in graph.message.text()
     assert graph._result is None
     graph.inputs[0].setText("x")
@@ -408,7 +408,8 @@ def test_graph_preset_restores_functions_view_and_colors(window, monkeypatch):
     window.graph_nav.click()
     graph = window.graph_workspace
     graph.inputs[0].setText("")
-    graph.inputs[2].setText("1/x")
+    graph.add_row()
+    graph.add_row("1/x")
     graph.colors[2].setCurrentText("Sky")
     graph.lower.setValue(-3)
     graph.upper.setValue(4)
@@ -721,3 +722,70 @@ def test_graph_resolution_warning_visible_and_no_false_curve(window):
     assert COLORS["warning"] in graph.message.styleSheet()
     graph.inputs[0].setText("sin(x)")
     assert not graph.message.styleSheet()
+
+
+def test_graph_dynamic_rows_live_and_parameters(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x+b")
+    graph.parameters["a"].setValue(20)
+    for expression in ("x^2", "sin(x)", "1/x", "x+2", "y", "cos(x)"):
+        graph.add_row(expression)
+    for _ in range(3):
+        graph.add_row("x")
+    assert not graph.add_button.isEnabled()
+    assert graph.add_row("x") is None
+    request, _ = graph.capture()
+    assert len(request.graph_functions) == 10
+    assert "a" not in request.graph_functions[0]
+    graph.rows[-1].visible_curve.setChecked(False)
+    graph.remove_row(graph.rows[-2].key)
+    assert graph.add_button.isEnabled()
+    before = len(window._store.entries("history"))
+    graph.live.setChecked(True)
+    graph.inputs[0].setText("x+3")
+    graph.inputs[0].setText("x+4")
+    _wait_until(lambda: graph._result is not None)
+    assert graph._result.graph_series[0].expression == "x+4"
+    assert len(graph._result.graph_series) == 8
+    assert graph.rows[5].note.text()
+    assert not graph.canvas._artists[graph.rows[5].key]
+    assert len(window._store.entries("history")) == before
+    stable = graph.canvas._artists[graph.rows[0].key][0]
+    graph.canvas.set_view((-2, 2), (-3, 3))
+    _wait_until(lambda: graph._result is not None)
+    assert graph.canvas._artists[graph.rows[0].key][0] is stable
+    graph.plot()
+    _wait_until(lambda: not graph._busy)
+    assert len(window._store.entries("history")) == before + 1
+
+
+def test_graph_canvas_pins_curve_and_direct_gestures(window):
+    from types import SimpleNamespace
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    canvas = graph.canvas
+    canvas.set_curve(100, (((-2, -2), (-1, -1)), ((1, 1), (2, 2))), "#A5A6FF")
+    canvas.draw()
+    px, py = canvas.axes.transData.transform((1.5, 1.5))
+    key, x, y = canvas.pin_nearest(px + 2, py)
+    assert key == 100 and x == pytest.approx(y)
+    assert canvas.annotation.get_visible()
+    px, py = canvas.axes.transData.transform((0, 0))
+    assert canvas.pin_nearest(px, py) is None
+    assert not canvas.annotation.get_visible()
+    canvas._scroll(SimpleNamespace(inaxes=canvas.axes, step=1, xdata=2, ydata=0))
+    assert canvas.axes.get_xlim() == pytest.approx((-7.6, 8.4))
+    canvas._press(SimpleNamespace(button=1, inaxes=canvas.axes, x=100, y=100))
+    canvas._move(SimpleNamespace(x=140, y=120))
+    canvas._release(SimpleNamespace(inaxes=canvas.axes, x=140, y=120))
+    assert canvas.axes.get_xlim()[0] < -7.6
+    canvas.reset()
+    assert canvas.axes.get_xlim() == (-10, 10)
+    canvas.square_units()
+    assert (canvas.axes.get_ylim()[1] - canvas.axes.get_ylim()[0]) / 20 == pytest.approx(
+        canvas.axes.bbox.height / canvas.axes.bbox.width
+    )
