@@ -671,7 +671,14 @@ class MainWindow(QMainWindow):
         if self._workspace == "graphing":
             self._set_navigation_busy(False)
             record = self.graph_workspace.finish(result)
-            self.statusBar().showMessage(result.status.value.capitalize())
+            analysis = (
+                self._pending_request is not None
+                and self._pending_request.operation is CalculationOperation.GRAPH_ANALYSIS
+                and result.status is CalculationStatus.APPROXIMATE
+            )
+            self.statusBar().showMessage(
+                "Graph analysis" if analysis else result.status.value.capitalize()
+            )
             if record:
                 self._record_result(result)
             else:

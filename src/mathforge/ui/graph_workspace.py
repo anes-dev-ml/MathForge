@@ -1,7 +1,7 @@
 """Canvas-first workspace, bounded dynamic rows and coalesced graph requests."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import count
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
@@ -155,6 +155,14 @@ class GraphWorkspace(QWidget):
         self.live.setChecked(True)
         self.live.toggled.connect(self._live_toggled)
         top.addWidget(self.live)
+        self.analyze_button = QPushButton("Analyze")
+        self.analyze_button.setToolTip("Find exact roots, intersections and interior extrema")
+        self.analyze_button.clicked.connect(self.analyze)
+        top.addWidget(self.analyze_button)
+        self.trace = QCheckBox("Trace")
+        self.trace.setToolTip("Drag along a curve to trace sampled coordinates")
+        self.trace.toggled.connect(self._trace_toggled)
+        top.addWidget(self.trace)
         top.addStretch()
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.hide()
@@ -267,6 +275,15 @@ class GraphWorkspace(QWidget):
         self.view_toggle.toggled.connect(self.view_panel.setVisible)
         canvas_layout.addWidget(self.view_panel)
         canvas_layout.addWidget(self.canvas, 1)
+        self.landmark_list = QComboBox()
+        self.landmark_list.setAccessibleName("Analyzed graph landmarks")
+        self.landmark_list.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.landmark_list.setMinimumContentsLength(16)
+        self.landmark_list.currentIndexChanged.connect(self._select_landmark)
+        self.landmark_list.hide()
+        canvas_layout.addWidget(self.landmark_list)
         self.message = QLabel("Drag to pan · Scroll to zoom · Click a curve to pin a point")
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
@@ -346,6 +363,7 @@ class GraphWorkspace(QWidget):
         self.plot_button.setEnabled(has_input)
         self.save_button.setEnabled(has_input)
         self.resample_button.setEnabled(has_input)
+        self.analyze_button.setEnabled(has_input and not self._busy and self._result is not None)
 
     @staticmethod
     def _bound(value, name, limit):
@@ -397,6 +415,7 @@ class GraphWorkspace(QWidget):
         self._suppress = True
         self.timer.stop()
         try:
+            self._clear_landmarks()
             self.canvas.clear_curves()
             for row in self.rows:
                 self.row_layout.removeWidget(row)
@@ -442,6 +461,7 @@ class GraphWorkspace(QWidget):
     def _changed(self):
         if self._suppress:
             return
+        self._clear_landmarks()
         self._revision += 1
         self._result = None
         self._cancelled = False
@@ -497,6 +517,71 @@ class GraphWorkspace(QWidget):
             self._last_x = new_x
             self._changed()
 
+    def _trace_toggled(self, checked):
+        self.canvas.trace_enabled = checked
+        self.message.setText(
+            "Drag along a curve to trace its sampled coordinates."
+            if checked
+            else "Drag to pan · Scroll to zoom · Click a curve to pin a point"
+        )
+
+    def _clear_landmarks(self):
+        self.canvas.set_landmarks(())
+        with QSignalBlocker(self.landmark_list):
+            self.landmark_list.clear()
+        self.landmark_list.setToolTip("")
+        self.landmark_list.hide()
+
+    def _select_landmark(self, index):
+        if index > 0:
+            self.landmark_list.setToolTip(self.landmark_list.itemText(index))
+            self.canvas.pin_landmark(index - 1, reveal=True)
+            self._sync_bounds()
+
+    def analyze(self):
+        if not self._active or self._busy or self._result is None:
+            return
+        self.timer.stop()
+        keys, request, colors = self._capture()
+        request = replace(request, operation=CalculationOperation.GRAPH_ANALYSIS)
+        self._job = GraphJob(self._revision, keys, request, colors, False)
+        self._busy = True
+        self._cancelled = False
+        self._buttons()
+        self.cancel_button.show()
+        self.cancel_button.setEnabled(True)
+        self.message.setText("Solving for graph landmarks locally…")
+        self.requested.emit(request)
+
+    def _finish_analysis(self, job, result):
+        self._clear_landmarks()
+        if result.status is not CalculationStatus.APPROXIMATE or result.graph_series:
+            self.message.setText(result.text)
+            return
+        if any(
+            row >= len(job.keys)
+            or not job.request.graph_lower <= point.x <= job.request.graph_upper
+            for point in result.graph_landmarks
+            for row in point.rows
+        ):
+            self.message.setText("Invalid graph analysis response.")
+            return
+        points = []
+        for point in result.graph_landmarks:
+            numbers = ", ".join(
+                str(self.rows.index(self._row(job.keys[i])) + 1) for i in point.rows
+            )
+            label = f"{point.kind.title()} · f{numbers}: ({point.exact_x}, {point.exact_y})"
+            points.append((point, label))
+        self.canvas.set_landmarks(points)
+        if points:
+            with QSignalBlocker(self.landmark_list):
+                self.landmark_list.addItem(f"{len(points)} landmarks · select to inspect")
+                for _, label in points:
+                    self.landmark_list.addItem(label)
+            self.landmark_list.show()
+        self.message.setText(f"{result.text}. {result.note}")
+
     def plot(self):
         self.timer.stop()
         self._start(True)
@@ -516,11 +601,13 @@ class GraphWorkspace(QWidget):
         if not keys:
             self.message.setText("Add or show a function to plot.")
             return
+        self._clear_landmarks()
         self._result = None
         self._job = GraphJob(self._revision, keys, request, colors, record)
         self._request = request
         self._busy = True
         self._cancelled = False
+        self._buttons()
         self.cancel_button.show()
         self.cancel_button.setEnabled(True)
         self.message.setText("Sampling functions locally…")
@@ -541,7 +628,9 @@ class GraphWorkspace(QWidget):
             return False
         stale = job.revision != self._revision
         accepted = not stale and not self._cancelled
-        if (
+        if accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
+            self._finish_analysis(job, result)
+        elif (
             accepted
             and result.status is CalculationStatus.APPROXIMATE
             and tuple(series.expression for series in result.graph_series)
@@ -573,4 +662,5 @@ class GraphWorkspace(QWidget):
             QTimer.singleShot(0, self.plot)
         elif stale:
             self._schedule()
+        self._buttons()
         return accepted and job.record

@@ -789,3 +789,38 @@ def test_graph_canvas_pins_curve_and_direct_gestures(window):
     assert (canvas.axes.get_ylim()[1] - canvas.axes.get_ylim()[0]) / 20 == pytest.approx(
         canvas.axes.bbox.height / canvas.axes.bbox.width
     )
+
+
+def test_graph_analysis_landmarks_and_trace(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x^2-2")
+    graph.add_row("x")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    count = len(window._store.entries("history"))
+    assert graph.analyze_button.isEnabled()
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    assert graph.landmark_list.count() == 7
+    assert graph._result is not None
+    assert len(window._store.entries("history")) == count
+    graph.landmark_list.setCurrentIndex(1)
+    assert "sqrt(2)" in graph.canvas.annotation.get_text()
+    assert "≈" not in graph.canvas.annotation.get_text()
+    point, _ = graph.canvas._landmarks[0]
+    graph.canvas.draw()
+    graph.canvas.pin_nearest(*graph.axes.transData.transform((point.x, point.y)))
+    assert "sqrt(2)" in graph.canvas.annotation.get_text()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760
+    graph.inputs[0].setText("1/x")
+    assert not graph.canvas._landmarks
+    assert graph.landmark_list.isHidden()
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    key = graph.rows[0].key
+    assert graph.canvas.trace_at(key, 2)[1] == pytest.approx(0.5, abs=0.02)
+    assert graph.canvas.trace_at(key, 0) is None

@@ -263,7 +263,9 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
         store.close()
 
 
-@pytest.mark.parametrize("operation", [op for op in Op if op is not Op.SCIENTIFIC])
+@pytest.mark.parametrize(
+    "operation", [op for op in Op if op not in (Op.SCIENTIFIC, Op.GRAPH_ANALYSIS)]
+)
 def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
     raw = protocol.encode_request(request)
@@ -317,3 +319,10 @@ def test_extended_graph_document_is_preview_only():
         decode_saved_request(raw, legacy=True)
     with pytest.raises(SavedRequestError):
         decode_saved_request(raw.replace(b'"document_version":3', b'"document_version":1'))
+
+
+def test_graph_analysis_is_transient_not_a_saved_operation():
+    request = CalculationRequest("", Op.GRAPH_ANALYSIS, graph_functions=("x",))
+    for legacy in (False, True):
+        with pytest.raises(SavedRequestError):
+            encode_saved_request(request, legacy=legacy)

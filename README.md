@@ -167,6 +167,19 @@ Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
 - Use Reset, Fit Y (robust percentile fit), 1:1 (equal units), and Bounds
   for explicit x/y limits. X bounds are limited to ±10000; minimum width
   is 0.001. Collapse Expressions to maximize the canvas.
+- **Analyze** runs a separate cancellable symbolic job on the current visible
+  expressions and x range. Gold landmarks and a keyboard-accessible selector
+  show exact roots, two-curve intersections and strict interior extrema.
+  Supported equations are bounded rational-polynomial equations (numerator
+  and denominator degree at most four) and single affine trigonometric terms.
+  The solver checks original domain guards before accepting a point; coincident
+  curves, unsupported equations, unproved candidates and over-budget sets are
+  omitted with a partial-analysis note. Endpoints and nonsmooth extrema are
+  not included. At most 24 solutions per equation and 128 landmarks overall.
+- Turn on **Trace** and drag along a curve to follow its approximate sampled
+  coordinates. Trace never bridges missing segments. Ordinary drag pans.
+  Analysis is transient, cleared by expression/viewport changes and never
+  written into history or presets.
 - Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
   Saved presets/history retain visible evaluated expressions, colors and
   x limits, not hidden rows, parameter recipes, or y limits.
@@ -186,7 +199,7 @@ Try `sin(x)`, `x^2`, `1/x`, or `a*sin(b*x)+c`.
   plot is an approximation, not a proof of continuity or complete domain
   analysis. Use Fit Y or adjust bounds to inspect other ordinates.
 - The existing Matplotlib dependency provides native Qt plotting. The
-  worker returns bounded numeric coordinates in protocol v6; the UI never
+  worker returns bounded numeric coordinates in protocol v7; the UI never
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
@@ -286,7 +299,7 @@ server. The calculation worker does not open the database.
 
 - Every symbolic calculation uses a fresh local process with one request and
   one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 6) validates the exact request/result fields,
+- The versioned JSON protocol (version 7) validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 3 MiB response, 32 KiB stderr.
