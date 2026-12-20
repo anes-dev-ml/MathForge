@@ -1,0 +1,88 @@
+"""Explicit deployment smoke mode: never uses the real user database."""
+
+import json
+import time
+import traceback
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from mathforge.storage.local_store import LocalStore
+from mathforge.ui.main_window import MainWindow
+
+
+def _wait(app: QApplication, predicate, seconds: float = 25) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise RuntimeError("Timed out waiting for the calculation workspace.")
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
+
+
+def run_smoke(app: QApplication, report: Path) -> int:
+    """Exercise the actual GUI, Qt rendering, worker pipes and local storage."""
+    window = None
+    checks = []
+    error = None
+    failure_traceback = None
+    try:
+        window = MainWindow(LocalStore(":memory:"))
+        window.show()
+        app.processEvents()
+        _require(not app.windowIcon().pixmap(32, 32).isNull(), "Application icon missing.")
+        _require(bool(app.applicationVersion()), "Application version missing.")
+        checks.append("startup and icon")
+        window.expression_input.setText("1/3+1/6")
+        window.calculate_button.click()
+        _require(window.result_output.toPlainText() == "1/2", "Fraction result incorrect.")
+        _require(window.result_stack.currentWidget() is window.math_view, "Math rendering failed.")
+        checks.append("exact fraction and MathText")
+
+        window.calculus_nav.click()
+        window.operation_choice.setCurrentText("Limit (L’Hôpital)")
+        window.expression_input.setText("(sin(x)-x)/x^3")
+        window.calculus_fields.point.setText("0")
+        window.calculate_button.click()
+        _wait(app, lambda: window.calculate_button.isEnabled())
+        _require(
+            window.result_output.toPlainText() == "-1/6",
+            f"Limit worker result incorrect: {window.result_output.toPlainText()!r}",
+        )
+        checks.append("symbolic worker and repeated L’Hôpital")
+
+        window.graph_nav.click()
+        graph = window.graph_workspace
+        graph.inputs[0].setText("1/x")
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        _require(len(graph._result.graph_series[0].segments) == 2, "Graph discontinuity lost.")
+        checks.append("graph worker and QtAgg")
+        _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
+        checks.append("local SQLite history")
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        failure_traceback = traceback.format_exc()
+    finally:
+        if window is not None:
+            window.close()
+    report.write_text(
+        json.dumps(
+            {
+                "ok": error is None,
+                "version": app.applicationVersion(),
+                "checks": checks,
+                "error": error,
+                "traceback": failure_traceback,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return int(error is not None)
