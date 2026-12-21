@@ -582,3 +582,47 @@ resolution tradeoff rather than a quality-equivalent speedup. The idealized
 coverage model gave 95 reused steps and five refills after the initial
 plot. All 812 tests passed (including optional PyQtGraph tests), as did
 Ruff lint and formatting.
+
+## 2D-07 — QA follow-up: calculus coverage and mixed intersections
+
+The Windows recording showed ordinary navigation improved but large jumps
+still exposed missing geometry, and the derivative overlay arrived after the
+source curves. Fast Live derivative/tangent jobs now use the same bounded x
+coverage rule as source curves, retaining valid prior geometry and accepting
+in-flight results that still cover the current view. Underresolved padded
+overlays retry once at exact bounds. Definite integral and between-curve area
+shading retain actual viewport bounds; analysis also stays exact-view.
+Derivative drawing uses a dashed mint line to distinguish it from solid
+source curves even if a source uses the same color.
+
+Polynomial equalities with a constant nonzero y coefficient (e.g. x-y=2)
+are normalized into explicit functions for rendering, analysis and calculus.
+No variable denominator or multivalued equation is silently inverted.
+For remaining bounded polynomial equalities, Analyze can find exact x-axis
+crossings where the solver supports them and intersections with explicit
+functions by substituting y=f(x) into the polynomial. Numerical crossings
+reuse bounded search and original domain guards. The original row identities
+are preserved. General implicit/implicit pairs, implicit extrema, inequalities,
+polar/parametric and piecewise analysis remain partial.
+
+The previous sampling benchmark excluded process startup and IPC. Measure those
+costs for the actual QA workload using:
+
+```powershell
+python benchmarks/graph_render.py --navigation-latency --frames 12
+```
+
+Linux source-mode diagnostic (3 measured iterations, not a Windows claim):
+
+| Operation | In-process p50 | Fresh worker + IPC p50 |
+|---|---:|---:|
+| Plot | 9.19 ms | 589.04 ms |
+| Derivative | 4.33 ms | 373.12 ms |
+| Analyze | 130.67 ms | 638.13 ms |
+
+This confirms that substantially reducing request latency requires reducing
+fresh-process/import overhead, not merely improving drawing or widening the
+buffer. The current isolated process, time/memory limits, and protocol remain
+unchanged. A bounded reusable graph worker needs its own design, lifecycle,
+fault isolation and cancellation tests. Large viewport jumps may still expose
+blank areas while fresh data is computed; no fabricated extrapolation is used.

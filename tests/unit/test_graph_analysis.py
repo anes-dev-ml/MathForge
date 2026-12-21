@@ -124,3 +124,28 @@ def test_analysis_handles_added_rows_with_implicit_multiplication():
     assert not partial
     assert any(p.kind == "intersection" and p.rows == (0, 1) and p.x == 2 for p in points)
     assert any(p.kind == "intersection" and p.rows == (1, 2) and p.x == 1 for p in points)
+
+
+def test_video_workload_analyzes_circle_line_and_explicit_functions():
+    import math
+
+    points, partial = analyze_graph(("sin(x)", "x^2+y^2=5", "x^2", "x-y=2"), -5, 5)
+    assert partial  # Implicit extrema and general implicit pairs remain unsupported.
+    assert {p.exact_x for p in points if p.kind == "root" and p.rows == (1,)} == {
+        "-sqrt(5)",
+        "sqrt(5)",
+    }
+    for pair in ((0, 1), (1, 2), (1, 3)):
+        hits = [p for p in points if p.kind == "intersection" and p.rows == pair]
+        assert len(hits) == 2
+        for p in hits:
+            assert p.x * p.x + p.y * p.y == pytest.approx(5)
+            assert p.y == pytest.approx(
+                {0: math.sin(p.x), 2: p.x**2, 3: p.x - 2}[pair[1] if pair[0] == 1 else pair[0]]
+            )
+            assert p.approximate == (pair == (0, 1))
+
+
+def test_implicit_intersections_preserve_holes_and_ignore_inequalities():
+    points, _ = analyze_graph(("x=1", "(x^2-1)/(x-1)", "x^2+y^2<=4"), -3, 3)
+    assert not any(p.kind == "intersection" for p in points)

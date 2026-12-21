@@ -28,7 +28,7 @@ from mathforge.engine.functions import (
     real_continuous_domain,
     real_continuous_on_interval,
 )
-from mathforge.engine.graph_relations import explicit_expression
+from mathforge.engine.graph_relations import equality_polynomial, explicit_expression
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_X,
@@ -211,6 +211,7 @@ def analyze_graph(expressions, lower, upper):
     x = Symbol("x", real=True)
     viewport = Interval(Rational(str(lower)), Rational(str(upper)))
     functions = {}
+    equalities = {}
     partial = False
     for i, expression in enumerate(expressions):
         try:
@@ -219,7 +220,11 @@ def analyze_graph(expressions, lower, upper):
                 continue
             explicit = explicit_expression(expression)
             if explicit is None:
-                partial = True
+                partial = True  # Implicit extrema and implicit/implicit pairs are not solved.
+                poly = equality_polynomial(expression)
+                if poly is not None:
+                    px, py = poly.gens
+                    equalities[i] = poly.as_expr().subs({px: x, py: Symbol("y", real=True)})
                 continue
             explicit = inspect_math_input(explicit, variables=frozenset("x")).normalized
             parsed = parse_function(explicit, x)
@@ -355,6 +360,20 @@ def analyze_graph(expressions, lower, upper):
         except (NotImplementedError, ValueError, TypeError, ArithmeticError):
             partial = True
 
+    # Axis crossings of implicit equalities: reduce P(x, 0)=0. An entire
+    # coincident axis is not an isolated root.
+    y = Symbol("y", real=True)
+    for i, relation in equalities.items():
+        axis = relation.subs(y, 0)
+        for point in _candidates(axis, x, viewport) or ():
+            if len(landmarks) >= MAX_LANDMARKS:
+                break
+            if axis.subs(x, point).is_zero is not True:
+                continue
+            xf, sx = float(point), str(point)
+            if abs(xf) <= MAX_X and len(sx) <= MAX_EXACT_LABEL:
+                landmarks.append(GraphLandmark("root", (i,), xf, 0.0, sx, "0"))
+
     individual = landmarks
     landmarks = []
     numeric_equations = 0
@@ -369,6 +388,51 @@ def analyze_graph(expressions, lower, upper):
         else:
             for point in roots:
                 add("intersection", (i, j), point)
+    # Intersect a true implicit equality with an explicit function by substituting
+    # y=f(x) into its equation. Reuse bounded root search, not screen polylines.
+    # Original function guards must hold, including holes removed by simplification.
+    for i, relation in equalities.items():
+        for j, parsed in functions.items():
+            if len(landmarks) >= MAX_LANDMARKS:
+                break
+            equation = relation.subs(y, parsed.expression)
+            rows = tuple(sorted((i, j)))
+            roots = _candidates(equation, x, viewport)
+            approximate = roots is None
+            if approximate:
+                if numeric_equations >= MAX_NUMERIC_EQUATIONS:
+                    continue
+                numeric_equations += 1
+                roots = tuple(
+                    Rational(str(at))
+                    for at, _ in _numeric_crossings(equation, x, viewport, (parsed,))
+                )
+            for point in roots:
+                if len(landmarks) >= MAX_LANDMARKS:
+                    break
+                if not real_continuous_on_interval(parsed, x, FiniteSet(point)):
+                    continue
+                ordinate = parsed.expression.subs(x, point)
+                try:
+                    xf, yf = float(point), float(ordinate)
+                    residual = equation.subs(x, point)
+                    valid = (
+                        abs(float(residual)) <= 1e-8 if approximate else residual.is_zero is True
+                    )
+                except (ValueError, TypeError, ArithmeticError):
+                    continue
+                if not valid or not (-MAX_X <= xf <= MAX_X and -MAX_Y <= yf <= MAX_Y):
+                    continue
+                sx, sy = (
+                    (format(xf, ".10g"), format(yf, ".10g"))
+                    if approximate
+                    else (str(point), str(ordinate))
+                )
+                if max(len(sx), len(sy)) <= MAX_EXACT_LABEL:
+                    landmarks.append(
+                        GraphLandmark("intersection", rows, xf, yf, sx, sy, approximate)
+                    )
+
     if len(individual) + len(landmarks) > MAX_LANDMARKS:
         partial = True
         # Preserve room for both per-curve and pairwise results under the cap.

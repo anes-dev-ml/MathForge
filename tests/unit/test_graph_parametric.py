@@ -104,7 +104,7 @@ def test_mixed_rows_roundtrip_and_analysis_exclusion():
     assert decode_result(encode_result(result)) == result
     landmarks, partial = analyze_graph(sources, -10, 10)
     assert partial
-    assert {landmark.rows for landmark in landmarks} == {(0,)}
+    assert {landmark.rows for landmark in landmarks} == {(0,), (2,), (0, 2)}
     assert len(result.graph_series[1].segments[0]) <= MAX_GRAPH_POINTS
 
 
