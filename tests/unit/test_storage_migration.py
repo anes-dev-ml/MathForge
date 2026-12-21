@@ -274,6 +274,8 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.SCIENTIFIC,
             Op.CANCEL_RATIONAL,
             Op.SUBSTITUTE,
+            Op.DERIVATIVE_AT,
+            Op.NUMERIC_DEFINITE_INTEGRAL,
             Op.GRAPH_ANALYSIS,
             Op.GRAPH_DERIVATIVE,
             Op.GRAPH_TANGENT,
@@ -481,4 +483,20 @@ def test_new_algebra_document_roundtrip_and_legacy_isolation(operation):
         with pytest.raises(SavedRequestError):
             decode_saved_request(
                 raw.replace(b'"document_version":8', f'"document_version":{version}'.encode())
+            )
+
+
+@pytest.mark.parametrize("operation", [Op.DERIVATIVE_AT, Op.NUMERIC_DEFINITE_INTEGRAL])
+def test_new_calculus_document_roundtrip_and_legacy_isolation(operation):
+    request = CalculationRequest("t^2", operation, variable="t", point="2", lower="0", upper="1")
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 9
+    assert decode_saved_request(raw) == request
+    assert protocol.decode_request(protocol.encode_request(request)) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    for version in range(1, 9):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":9', f'"document_version":{version}'.encode())
             )

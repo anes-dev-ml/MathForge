@@ -175,3 +175,35 @@ automatically calculating, test (x^2-1)/(x-1), x/x, 1/(1/x), 1/(x-x), and
 substitute x=1/2 into x^2+y. Verify the conditional result note, copy
 tooltips, exact-result reuse, presets and history restore, and compact
 window behavior.
+
+## Calculus dedicated workspace — UI milestone 4
+
+Calculus exposes seven operation buttons, contextual examples and controls,
+shared math input and a bounded workspace. The selected operation determines
+required inputs; changing inputs invalidates the previous result. Limits at
+infinity hide the direction control. The Add to graph action transfers the
+original expression (renaming the selected variable to x), preserves existing
+curves, and honors the graph's Live setting. It does not transfer derivative
+or integral results automatically.
+
+Derivative at a point checks the original function's real domain and finite
+value, both real approaches, and equality of finite difference-quotient
+limits. It supports first order only; cusps and excluded points cannot be
+reported as ordinary derivatives. Symbolic derivatives containing sign terms
+are conditional, since sign(0) need not be a valid classical derivative.
+
+Numerical definite integration uses shared strict SymPy quadrature, only on
+a verified continuous finite closed interval. It is explicitly approximate
+and the 20-digit working result is not a certified error bound. Improper
+integration and general step-by-step derivations remain outside this slice.
+No new dependencies or renderer changes.
+
+Worker protocol v17 and saved-request document v9 introduce the two new
+operation identifiers. Earlier readers and request versions are preserved;
+older builds cannot restore the new v9 requests.
+
+Manual QA: load each operation's example, differentiate x^3 at 2, test abs(x)
+and x/x at 0, evaluate the numerical integral exp(-x^2) on [0,1], reverse
+the bounds, and test 1/x on [-1,1]. Check history/preset restore, zoomed
+Windows display and narrow windows, and transfer sin(t)+t^2 into an existing
+graph without replacing other curves.

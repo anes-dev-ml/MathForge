@@ -1,5 +1,6 @@
 """Calculator workspace and presentation of application results."""
 
+import re
 from dataclasses import dataclass
 
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -29,6 +30,7 @@ from mathforge.application.calculator import (
     CalculationStatus,
     calculate,
 )
+from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.storage.local_store import (
@@ -44,6 +46,7 @@ from mathforge.ui.algebra_fields import OPERATIONS as ALGEBRA_OPERATIONS
 from mathforge.ui.algebra_fields import AlgebraFields
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculator_layout import CALCULATOR_MAX_WIDTH, CalculatorBody, CalculatorHistory
+from mathforge.ui.calculus_fields import OPERATIONS as CALCULUS_WORKSPACE_OPERATIONS
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS
@@ -204,6 +207,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.algebra_fields)
         self.calculus_fields = CalculusFields()
         self.calculus_fields.hide()
+        self.calculus_fields.operation_requested.connect(self._select_calculus_operation)
+        self.calculus_fields.example_requested.connect(self._load_calculus_example)
         layout.addWidget(self.calculus_fields)
         self.advanced_fields = AdvancedFields()
         self.advanced_fields.hide()
@@ -263,6 +268,13 @@ class MainWindow(QMainWindow):
         self.save_preset_button.setEnabled(False)
         self.save_preset_button.clicked.connect(self._save_preset)
         action_row.addWidget(self.save_preset_button)
+        self.graph_input_button = QPushButton("Add to graph")
+        self.graph_input_button.setToolTip(
+            "Add the original expression without replacing existing curves"
+        )
+        self.graph_input_button.clicked.connect(self._send_calculus_to_graph)
+        self.graph_input_button.hide()
+        action_row.addWidget(self.graph_input_button)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._cancel_calculation)
         self.cancel_button.hide()
@@ -402,7 +414,7 @@ class MainWindow(QMainWindow):
         self.page_title.setText(workspace.capitalize())
         calculator_mode = workspace == "calculator"
         self.workspace_content.setMaximumWidth(
-            CALCULATOR_MAX_WIDTH if workspace in ("calculator", "algebra") else 16777215
+            CALCULATOR_MAX_WIDTH if workspace in ("calculator", "algebra", "calculus") else 16777215
         )
         self.keypad_card.setVisible(calculator_mode)
         self.calculator_body.set_calculator_mode(calculator_mode)
@@ -411,7 +423,8 @@ class MainWindow(QMainWindow):
         self.reuse_button.setVisible(workspace in ("calculator", "algebra"))
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
-        self.operation_choice.setVisible(workspace not in ("calculator", "algebra"))
+        self.operation_choice.setVisible(workspace not in ("calculator", "algebra", "calculus"))
+        self.graph_input_button.setVisible(workspace == "calculus")
         self.algebra_fields.setVisible(workspace == "algebra")
         self.calculus_fields.setVisible(workspace == "calculus")
         self.advanced_fields.setVisible(workspace == "advanced")
@@ -421,13 +434,7 @@ class MainWindow(QMainWindow):
             if workspace == "algebra":
                 operations = tuple((label, op) for label, op, _, _ in ALGEBRA_OPERATIONS)
             elif workspace == "calculus":
-                operations = (
-                    ("Derivative", CalculationOperation.DERIVATIVE),
-                    ("Indefinite integral", CalculationOperation.ANTIDERIVATIVE),
-                    ("Definite integral", CalculationOperation.DEFINITE_INTEGRAL),
-                    ("Limit", CalculationOperation.LIMIT),
-                    ("Limit (L’Hôpital)", CalculationOperation.LIMIT_LHOPITAL),
-                )
+                operations = tuple((label, op) for label, op, _, _ in CALCULUS_WORKSPACE_OPERATIONS)
             elif workspace == "equations":
                 operations = (
                     ("Solve polynomial equation", CalculationOperation.SOLVE),
@@ -498,6 +505,49 @@ class MainWindow(QMainWindow):
             self.expression_input.setText(expression)
             self.expression_input.setFocus()
 
+    def _select_calculus_operation(self, operation: str) -> None:
+        if self._workspace == "calculus" and not self._worker.busy:
+            self.operation_choice.setCurrentIndex(self.operation_choice.findData(operation))
+
+    def _load_calculus_example(self, request: CalculationRequest) -> None:
+        if self._workspace == "calculus" and not self._worker.busy:
+            self.calculus_fields.restore(request)
+            self.expression_input.setText(request.expression)
+            self.expression_input.setFocus()
+
+    def _send_calculus_to_graph(self) -> None:
+        if self._workspace != "calculus" or self._worker.busy:
+            return
+        try:
+            normalized = self.math_input_tools.inspect(self.expression_input.text()).normalized
+        except (InvalidExpression, CalculationLimit) as error:
+            self.statusBar().showMessage(str(error))
+            return
+        variable = self.calculus_fields.variable.currentText()
+        # The syntax adapter already validated names. Rename just the declared
+        # variable token, never substrings in functions or constants.
+        expression = re.sub(r"[A-Za-z]+", lambda m: "x" if m[0] == variable else m[0], normalized)
+        graph = self.graph_workspace
+        existing = next((row for row in graph.rows if row.expression.text() == expression), None)
+        empty = next((row for row in graph.rows if not row.expression.text().strip()), None)
+        if existing is None and empty is None and len(graph.rows) >= MAX_GRAPH_FUNCTIONS:
+            self.statusBar().showMessage("Graph is full. Remove a curve before adding another.")
+            return
+        self._select_workspace("graphing")
+        row = existing or empty
+        if row is None:
+            row = graph.add_row(expression)
+        elif existing is None:
+            row.expression.setText(expression)
+        if row is not None:
+            row.expression.setFocus()
+            graph.rows_scroll.ensureWidgetVisible(row)
+        self.statusBar().showMessage(
+            "Original expression added to graph. Press Plot if live plotting is off."
+            if existing is None
+            else "Expression is already in the graph."
+        )
+
     def _operation_changed(self) -> None:
         if self._workspace == "calculus" and self.operation_choice.currentData():
             self.calculus_fields.configure(
@@ -557,6 +607,11 @@ class MainWindow(QMainWindow):
             and not self.algebra_fields.value.text().strip()
         ):
             return False
+        if self._workspace == "calculus" and self.operation_choice.currentData():
+            if not self.calculus_fields.has_required_inputs(
+                CalculationOperation(self.operation_choice.currentData())
+            ):
+                return False
         return bool(self.expression_input.text().strip())
 
     def _update_draft_state(self, text: str) -> None:
@@ -564,6 +619,7 @@ class MainWindow(QMainWindow):
         self.clear_button.setEnabled(bool(text))
         self.calculate_button.setEnabled(not self._worker.busy and self._has_input())
         self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
+        self.graph_input_button.setEnabled(not self._worker.busy and bool(text.strip()))
         # Edited input invalidates the previous output; never imply it still matches.
         self.result_output.clear()
         self.formula_label.clear()
@@ -680,13 +736,7 @@ class MainWindow(QMainWindow):
             if workspace == "algebra":
                 self.algebra_fields.restore(request)
             elif workspace == "calculus":
-                fields = self.calculus_fields
-                fields.variable.setCurrentText(request.variable)
-                fields.order.setValue(request.order)
-                fields.lower.setText(request.lower)
-                fields.upper.setText(request.upper)
-                fields.point.setText(request.point)
-                fields.direction.setCurrentIndex(fields.direction.findData(request.direction))
+                self.calculus_fields.restore(request)
             elif workspace == "advanced":
                 self.advanced_fields.restore(request)
             elif workspace == "equations":
@@ -760,6 +810,7 @@ class MainWindow(QMainWindow):
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))
         self.calculate_button.setEnabled(not busy and self._has_input())
         self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
+        self.graph_input_button.setEnabled(not busy and bool(self.expression_input.text().strip()))
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         if busy:
