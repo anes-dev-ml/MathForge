@@ -28,7 +28,7 @@ from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh
 
-PROTOCOL_VERSION = 14
+PROTOCOL_VERSION = 15
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -243,8 +243,9 @@ def _landmarks(raw):
     for item in raw:
         if (
             not isinstance(item, dict)
-            or set(item) != {"kind", "rows", "x", "y", "exact_x", "exact_y"}
+            or set(item) != {"kind", "rows", "x", "y", "exact_x", "exact_y", "approximate"}
             or item["kind"] not in KINDS
+            or type(item["approximate"]) is not bool
         ):
             raise ProtocolError("Invalid graph landmark.")
         rows = item["rows"]

@@ -154,9 +154,14 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             points, partial = analyze_graph(
                 request.graph_functions, request.graph_lower, request.graph_upper
             )
-            note = "Exact isolated roots, intersections and strict interior extrema in the x range."
+            note = "Isolated roots, intersections and strict interior extrema in the x range."
+            if any(point.approximate for point in points):
+                note += " Points marked ≈ are numerical estimates."
             if partial:
-                note += " Partial analysis: unsupported, non-isolated or over-budget cases omitted."
+                note += (
+                    " Partial analysis: numerical crossings may miss tangencies; "
+                    "unsupported, non-isolated or over-budget cases omitted."
+                )
             return CalculationResult(
                 CalculationStatus.APPROXIMATE,
                 f"{len(points)} graph landmarks",

@@ -1,5 +1,6 @@
-"""Bounded symbolic landmarks. Never infer a root from a plotted line segment."""
+"""Bounded exact landmarks and validated numerical crossings."""
 
+import math
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -13,6 +14,7 @@ from sympy import (
     Symbol,
     Union,
     cos,
+    lambdify,
     pi,
     sin,
     solveset,
@@ -21,6 +23,7 @@ from sympy import (
 from sympy.polys.polyerrors import CoercionFailed, PolynomialError
 
 from mathforge.engine.functions import (
+    ParsedFunction,
     parse_function,
     real_continuous_domain,
     real_continuous_on_interval,
@@ -31,6 +34,7 @@ from mathforge.engine.graphing import (
     MAX_X,
     MAX_Y,
     is_parameter_path,
+    sample_parsed_function,
     validate_viewport,
 )
 from mathforge.engine.math_input import inspect_math_input
@@ -40,6 +44,8 @@ from mathforge.engine.piecewise import is_piecewise
 MAX_LANDMARKS = 128
 MAX_SOLUTIONS = 24
 MAX_EXACT_LABEL = 160
+MAX_NUMERIC_EQUATIONS = 16
+NUMERIC_POINT_BUDGET = 1024
 KINDS = ("root", "intersection", "minimum", "maximum")
 
 
@@ -51,6 +57,7 @@ class GraphLandmark:
     y: float
     exact_x: str
     exact_y: str
+    approximate: bool = False
 
 
 def _candidates(expr, x, viewport):
@@ -105,8 +112,99 @@ def _candidates(expr, x, viewport):
     return None
 
 
+def _numeric_crossings(expr, x, viewport, functions):
+    """Locate sign-changing roots inside checked runs; evaluate the actual equation.
+
+    Never interpolate a displayed line or bridge a missing domain interval.
+    Tangencies not resolved symbolically are not guaranteed to be found.
+    """
+    if expr.is_zero is True or not expr.has(x) or expr.count_ops() > 40:
+        return ()
+    guarded = ParsedFunction(
+        expr,
+        tuple(g for f in functions for g in (*f.guards, f.expression)),
+        tuple(c for f in functions for c in f.conditions),
+    )
+    try:
+        series = sample_parsed_function(
+            guarded,
+            x,
+            float(viewport.start),
+            float(viewport.end),
+            "",
+            point_budget=NUMERIC_POINT_BUDGET,
+        )
+        evaluate = lambdify(x, expr, modules="math", docstring_limit=0)
+    except (
+        CalculationLimit,
+        InvalidExpression,
+        UndefinedExpression,
+        NotImplementedError,
+        ValueError,
+        TypeError,
+        ArithmeticError,
+    ):
+        return ()
+    found = []
+
+    def value(at):
+        try:
+            result = float(evaluate(at))
+            return result if math.isfinite(result) else None
+        except (ValueError, TypeError, ArithmeticError):
+            return None
+
+    def add(point, direction):
+        if not any(abs(point - previous) <= 1e-10 * max(1, abs(point)) for previous, _ in found):
+            found.append((point, direction))
+
+    for segment in series.segments:
+        for i, (a, fa) in enumerate(segment):
+            if len(found) >= MAX_SOLUTIONS:
+                return tuple(found)
+            if fa == 0:
+                # Do not treat runs of numerical zeros as isolated crossings.
+                left = segment[i - 1][1] if i else None
+                right = segment[i + 1][1] if i + 1 < len(segment) else None
+                if (
+                    (left or right)
+                    and left != 0
+                    and right != 0
+                    and (expr.subs(x, Rational(str(a))).is_zero is True)
+                ):
+                    left = left or 0
+                    right = right or 0
+                    direction = 1 if left < 0 < right else -1 if right < 0 < left else 0
+                    add(a, direction)
+            if i + 1 == len(segment):
+                continue
+            b, fb = segment[i + 1]
+            if not (fa < 0 < fb or fb < 0 < fa):
+                continue
+            # Verify original domain guards over the complete bracket.
+            bracket = Interval(Rational(str(a)), Rational(str(b)))
+            if not real_continuous_on_interval(guarded, x, bracket):
+                continue
+            direction = 1 if fa < 0 else -1
+            lo, hi, flo = a, b, fa
+            for _ in range(64):
+                mid = lo + (hi - lo) / 2
+                fm = value(mid)
+                if fm is None:
+                    break
+                if fm == 0 or mid in (lo, hi):
+                    break
+                if (flo < 0) == (fm < 0):
+                    lo, flo = mid, fm
+                else:
+                    hi = mid
+            if fm is not None and abs(fm) <= 1e-8:
+                add(mid, direction)
+    return tuple(found)
+
+
 def analyze_graph(expressions, lower, upper):
-    """Return exact isolated points within x bounds and a partial-analysis flag."""
+    """Return isolated exact or approximate points and a partial-analysis flag."""
     validate_viewport(lower, upper)
     if not 1 <= len(expressions) <= MAX_GRAPH_FUNCTIONS:
         raise InvalidExpression("Enter between one and ten visible functions.")
@@ -123,8 +221,7 @@ def analyze_graph(expressions, lower, upper):
             if explicit is None:
                 partial = True
                 continue
-            if explicit != expression:
-                explicit = inspect_math_input(explicit, variables=frozenset("x")).normalized
+            explicit = inspect_math_input(explicit, variables=frozenset("x")).normalized
             parsed = parse_function(explicit, x)
             functions[i] = parsed
         except (InvalidExpression, UndefinedExpression, CalculationLimit):
@@ -165,12 +262,61 @@ def analyze_graph(expressions, lower, upper):
             return
         landmarks.append(GraphLandmark(kind, rows, xf, yf, sx, sy))
 
+    numeric_equations = 0
+
+    def numeric(kind, rows, expr):
+        nonlocal numeric_equations, partial
+        partial = True
+        if numeric_equations >= MAX_NUMERIC_EQUATIONS or expr.is_zero is True:
+            return
+        numeric_equations += 1
+        originals = tuple(functions[i] for i in rows)
+        for xf, direction in _numeric_crossings(expr, x, viewport, originals):
+            if len(landmarks) >= MAX_LANDMARKS:
+                return
+            point = Rational(str(xf))
+            if not all(real_continuous_on_interval(f, x, FiniteSet(point)) for f in originals):
+                continue
+            if kind == "extremum" and (
+                direction == 0 or not float(viewport.start) < xf < float(viewport.end)
+            ):
+                continue
+            try:
+                ordinates = [float(f.expression.subs(x, point)) for f in originals]
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+            if not all(math.isfinite(y) and abs(y) <= MAX_Y for y in ordinates):
+                continue
+            yf = ordinates[0]
+            if kind == "root":
+                if abs(yf) > 1e-8:
+                    continue
+                yf = 0.0
+            elif kind == "intersection":
+                if abs(yf - ordinates[1]) > 1e-8:
+                    continue
+            actual_kind = (
+                ("minimum" if direction > 0 else "maximum") if kind == "extremum" else kind
+            )
+            landmarks.append(
+                GraphLandmark(
+                    actual_kind,
+                    rows,
+                    xf,
+                    yf,
+                    format(xf, ".10g"),
+                    format(yf, ".10g"),
+                    True,
+                )
+            )
+
     for i, parsed in functions.items():
         if len(landmarks) >= MAX_LANDMARKS:
-            return tuple(landmarks), True
+            partial = True
+            break
         roots = _candidates(parsed.expression, x, viewport)
         if roots is None:
-            partial = True
+            numeric("root", (i,), parsed.expression)
         else:
             for point in roots:
                 add("root", (i,), point)
@@ -179,7 +325,7 @@ def analyze_graph(expressions, lower, upper):
             continue
         critical = _candidates(derivative, x, viewport)
         if critical is None:
-            partial = True
+            numeric("extremum", (i,), derivative)
             continue
         try:
             domain = real_continuous_domain(parsed, x, viewport)
@@ -209,13 +355,24 @@ def analyze_graph(expressions, lower, upper):
         except (NotImplementedError, ValueError, TypeError, ArithmeticError):
             partial = True
 
+    individual = landmarks
+    landmarks = []
+    numeric_equations = 0
     for i, j in combinations(functions, 2):
         if len(landmarks) >= MAX_LANDMARKS:
-            return tuple(landmarks), True
-        roots = _candidates(functions[i].expression - functions[j].expression, x, viewport)
-        if roots is None:
             partial = True
+            break
+        difference = functions[i].expression - functions[j].expression
+        roots = _candidates(difference, x, viewport)
+        if roots is None:
+            numeric("intersection", (i, j), difference)
         else:
             for point in roots:
                 add("intersection", (i, j), point)
-    return tuple(landmarks), partial
+    if len(individual) + len(landmarks) > MAX_LANDMARKS:
+        partial = True
+        # Preserve room for both per-curve and pairwise results under the cap.
+        individual_limit = max(MAX_LANDMARKS // 2, MAX_LANDMARKS - len(landmarks))
+        individual = individual[:individual_limit]
+        landmarks = landmarks[: MAX_LANDMARKS - len(individual)]
+    return tuple(individual + landmarks), partial

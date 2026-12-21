@@ -67,3 +67,60 @@ def test_landmark_budget():
     points, partial = analyze_graph(tuple(f"sin(x)+{i}/100" for i in range(10)), -30, 30)
     assert len(points) <= MAX_LANDMARKS
     assert partial
+
+
+def test_mixed_functions_return_pairwise_estimates_and_exact_points():
+    import math
+
+    points, partial = analyze_graph(("sin(x)", "cos(x)", "x", "exp(x)", "2"), -2, 2)
+    assert partial
+    assert any(p.kind == "root" and p.rows == (0,) and not p.approximate for p in points)
+    pairs = {(p.rows, round(p.x, 7)) for p in points if p.kind == "intersection"}
+    assert ((0, 1), round(math.pi / 4, 7)) in pairs
+    assert ((1, 2), round(0.7390851332, 7)) in pairs
+    assert ((3, 4), round(math.log(2), 7)) in pairs
+    for p in points:
+        if p.kind == "intersection" and p.rows == (0, 1):
+            assert p.approximate
+            assert math.sin(p.x) == pytest.approx(math.cos(p.x), abs=1e-8)
+
+
+def test_numeric_roots_extrema_and_protocol():
+    request = CalculationRequest(
+        "",
+        CalculationOperation.GRAPH_ANALYSIS,
+        graph_functions=("log(x)", "x^2+sin(x)"),
+        graph_lower=-2,
+        graph_upper=2,
+    )
+    result = calculate(request)
+    assert result.status is Status.APPROXIMATE
+    assert "≈" in result.note
+    assert any(
+        p.rows == (0,) and p.kind == "root" and p.x == pytest.approx(1)
+        for p in result.graph_landmarks
+    )
+    assert any(
+        p.rows == (1,)
+        and p.kind == "minimum"
+        and p.approximate
+        and p.x == pytest.approx(-0.4501836, abs=1e-6)
+        for p in result.graph_landmarks
+    )
+    assert decode_result(encode_result(result)) == result
+
+
+def test_numeric_intersections_do_not_cross_poles_or_cancelled_holes():
+    points, _ = analyze_graph(("tan(x)", "x", "sin(x)/x", "1"), -2, 2)
+    assert any(p.kind == "intersection" and p.rows == (0, 1) and abs(p.x) < 1e-8 for p in points)
+    assert not any(p.kind == "intersection" and p.rows == (2, 3) for p in points)
+    assert not any(
+        p.kind == "intersection" and p.rows == (0, 1) and abs(p.x) > 1e-6 for p in points
+    )
+
+
+def test_analysis_handles_added_rows_with_implicit_multiplication():
+    points, partial = analyze_graph(("y=x^2", "2x", "x+1"), -3, 3)
+    assert not partial
+    assert any(p.kind == "intersection" and p.rows == (0, 1) and p.x == 2 for p in points)
+    assert any(p.kind == "intersection" and p.rows == (1, 2) and p.x == 1 for p in points)

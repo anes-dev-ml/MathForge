@@ -229,10 +229,19 @@ def test_invalid_graph_resolution_flag():
         ("y", True),
         ("exact_x", ""),
         ("exact_y", "x" * 161),
+        ("approximate", "true"),
     ],
 )
 def test_invalid_graph_landmark(field, value):
-    item = {"kind": "root", "rows": [0], "x": 0, "y": 0, "exact_x": "0", "exact_y": "0"}
+    item = {
+        "kind": "root",
+        "rows": [0],
+        "x": 0,
+        "y": 0,
+        "exact_x": "0",
+        "exact_y": "0",
+        "approximate": False,
+    }
     item[field] = value
     data = asdict(CalculationResult(Status.APPROXIMATE, "Graph landmarks"))
     data["graph_landmarks"] = [item]
