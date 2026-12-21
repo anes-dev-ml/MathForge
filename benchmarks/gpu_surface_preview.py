@@ -73,6 +73,12 @@ def main():
             start = perf_counter()
             timer.start(16)
 
+    def failed(reason):
+        print(f"GPU preview failed: {reason}", flush=True)
+        timer.stop()
+        app.exit(2)
+
+    view.rendering_failed.connect(failed, Qt.ConnectionType.QueuedConnection)
     view.frameSwapped.connect(count)
     timer.timeout.connect(tick)
     view.show()

@@ -98,3 +98,19 @@ def test_normalization_preserves_small_offsets_at_large_world_coordinates():
     assert display.dtype == np.float32
     np.testing.assert_allclose(display, [[-5, -5, 0], [5, 5, 0]])
     np.testing.assert_array_equal(vertices, original)
+
+
+def test_z_clipping_discards_both_triangles_of_partial_cells():
+    from mathforge.ui.surface_geometry import clip_surface_faces
+
+    mesh = SurfaceMesh(
+        expression="test",
+        bounds=(0, 2, 0, 1),
+        values=((0.0, 0.0, 2.0), (0.0, 0.0, 0.0)),
+        cells=((True, True),),
+    )
+    vertices, faces = triangulate_surface(mesh)
+    clipped = clip_surface_faces(vertices, faces, (0.0, 1.0))
+    np.testing.assert_array_equal(clipped, faces[:2])
+    assert clip_surface_faces(vertices, faces, (3.0, 4.0)).shape == (0, 3)
+    np.testing.assert_array_equal(clip_surface_faces(vertices, faces, (0.0, 2.0)), faces)

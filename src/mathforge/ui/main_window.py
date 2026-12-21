@@ -64,7 +64,13 @@ class WorkspaceDraft:
 class MainWindow(QMainWindow):
     """Own the main layout and coordinate the arithmetic use case."""
 
-    def __init__(self, store: LocalStore | None = None, storage_warning: str = "") -> None:
+    def __init__(
+        self,
+        store: LocalStore | None = None,
+        storage_warning: str = "",
+        *,
+        prefer_gpu: bool = False,
+    ) -> None:
         super().__init__()
         self._store = store if store is not None else PreviewStore(":memory:")
         self._preferences = self._store.load_preferences()
@@ -121,7 +127,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.workspace_scroll)
         self.pages.addWidget(self.graph_scroll)
-        self.surface_workspace = SurfaceWorkspace()
+        self.surface_workspace = SurfaceWorkspace(prefer_gpu=prefer_gpu)
         self.surface_workspace.requested.connect(self._start_surface)
         self.surface_workspace.cancel_requested.connect(self._cancel_calculation)
         self.pages.addWidget(self.surface_workspace)
