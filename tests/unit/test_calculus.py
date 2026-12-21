@@ -152,3 +152,34 @@ def test_unevaluated_antiderivative_is_not_called_exact():
 def test_invalid_parameters(operation, options):
     result = calculate(CalculationRequest("x", operation, **options))
     assert result.status in (CalculationStatus.INVALID, CalculationStatus.UNDEFINED)
+
+
+def test_higher_derivative_at_nonsmooth_point_is_not_reported_as_classical():
+    result = calculate(CalculationRequest("abs(x)", Op.DERIVATIVE, order=2))
+    assert result.status is CalculationStatus.UNEVALUATED
+    assert "distributional" in result.note
+    assert "DiracDelta" not in result.text
+    first = calculate(CalculationRequest("abs(x)", Op.DERIVATIVE))
+    assert first.status is CalculationStatus.EXACT
+    assert first.text == "sign(x)"
+
+
+def test_conditional_antiderivative_keeps_arbitrary_constant():
+    result = calculate(CalculationRequest("abs(x)", Op.ANTIDERIVATIVE))
+    assert result.status is CalculationStatus.CONDITIONAL
+    assert "Piecewise" in result.text and "C" in result.text
+    assert "arbitrary constant" in result.note
+
+
+@pytest.mark.parametrize(
+    ("expression", "restriction"),
+    [
+        ("x/x", "x != 0"),
+        ("sqrt(x)^2", "x >= 0"),
+        ("ln(x)", "x > 0"),
+    ],
+)
+def test_calculus_note_retains_original_domain_restrictions(expression, restriction):
+    for operation in (Op.DERIVATIVE, Op.ANTIDERIVATIVE):
+        result = calculate(CalculationRequest(expression, operation))
+        assert restriction in result.note

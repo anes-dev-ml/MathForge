@@ -6,7 +6,8 @@ from sympy import FiniteSet, Poly, S, Symbol, linsolve
 from sympy.core.basic import Basic
 
 from mathforge.engine.algebra import ALLOWED_SYMBOLS, MAX_VARIABLES, _bounded, parse_polynomial
-from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, InvalidExpression
 
 
 class EquationOperation(StrEnum):
@@ -27,8 +28,18 @@ def _equation(source: str, symbols: tuple[Symbol, ...]) -> Poly:
     parts = source.split("=")
     if len(parts) > 2 or any(not part.strip() for part in parts):
         raise InvalidExpression("Use one equals sign per equation, or an expression equal to zero.")
-    left = parse_polynomial(parts[0], symbols)
-    right = parse_polynomial(parts[1], symbols) if len(parts) == 2 else left * 0
+
+    def polynomial(side):
+        normalized = inspect_math_input(
+            side,
+            variables=frozenset(map(str, symbols)),
+            functions=frozenset(),
+            constants=frozenset(),
+        ).normalized
+        return parse_polynomial(normalized, symbols)
+
+    left = polynomial(parts[0])
+    right = polynomial(parts[1]) if len(parts) == 2 else left * 0
     return _bounded(left - right)
 
 
@@ -38,6 +49,8 @@ def solve_equations(
     """Return an exact solution set and an interpretation note."""
     if domain not in ("real", "complex"):
         raise InvalidExpression("Choose the real or complex domain.")
+    if len(expression) > MAX_INPUT_LENGTH:
+        raise CalculationLimit("Equation input exceeds 512 total characters.")
     symbols = _variables(variables)
     lines = [line.strip() for line in expression.splitlines() if line.strip()]
     if not lines:

@@ -152,3 +152,45 @@ def test_free_variable_note():
     assert result.free_symbols == {Symbol("y")}
     assert "complex" in note
     assert solve_equations("1=0", EquationOperation.SOLVE, "x", "real")[0] == S.EmptySet
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("2x=6", "{3}"),
+        ("2(x+1)=6", "{2}"),
+        ("(x-2)(x+1)=0", "{-1, 2}"),
+        ("2×x−4=0", "{2}"),
+    ],
+)
+def test_equation_uses_safe_implicit_multiplication(expression, expected):
+    result = calculate(CalculationRequest(expression, Op.SOLVE))
+    assert result.status is Status.EXACT
+    assert result.text == expected
+
+
+def test_linear_system_implicit_products_and_total_input_budget():
+    result = calculate(
+        CalculationRequest(
+            "x+y=5\n2x-y=1",
+            Op.LINEAR_SYSTEM,
+            variables="x,y",
+        )
+    )
+    assert result.status is Status.EXACT
+    assert result.text == "{(2, 3)}"
+    assert (
+        calculate(
+            CalculationRequest(
+                "x=1\n" + " " * 512,
+                Op.LINEAR_SYSTEM,
+            )
+        ).status
+        is Status.LIMIT
+    )
+
+
+@pytest.mark.parametrize("expression", ["sin(x)=0", "2xy=1", "2x/y=1", "x.__class__=1"])
+def test_equation_adapter_does_not_relax_polynomial_safety(expression):
+    result = calculate(CalculationRequest(expression, Op.SOLVE, variables="x"))
+    assert result.status is Status.INVALID

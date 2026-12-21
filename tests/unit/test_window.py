@@ -232,7 +232,7 @@ def test_equations_workspace_and_domain(window):
     assert not window.expression_input.isVisible()
     assert not window.calculate_button.isEnabled()
     window.equation_fields.variables.setText("x,y")
-    window.equation_fields.equations.setPlainText("x+y=5\n2*x-y=1")
+    window.equation_fields.equations.setPlainText("x+y=5\n2x-y=1")
     window.calculate_button.click()
     _wait_until(lambda: window.copy_button.isEnabled())
     assert window._result.text == "{(2, 3)}"
@@ -1519,3 +1519,21 @@ def test_analysis_filters_are_local_stable_and_distinguish_empty_results(window)
     assert panel.scope.findData(str(third.key)) >= 0
     graph.analyze_button.click()
     assert panel.isHidden()
+
+
+def test_calculus_conditional_primitive_and_nonsmooth_derivative_ui(window):
+    window.calculus_nav.click()
+    window.operation_choice.setCurrentText("Indefinite integral")
+    window.expression_input.setText("abs(x)")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_title.text() == "Conditional result"
+    assert "C" in window._result.text
+    assert "arbitrary constant" in window.result_note.text()
+    window.operation_choice.setCurrentText("Derivative")
+    window.calculus_fields.order.setValue(2)
+    assert not window.copy_button.isEnabled()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_title.text() == "Unevaluated result"
+    assert "distributional" in window.result_note.text()
