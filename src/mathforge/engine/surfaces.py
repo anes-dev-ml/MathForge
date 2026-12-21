@@ -1,0 +1,197 @@
+"""Bounded explicit real surfaces; omit cells with unresolved domain restrictions."""
+
+from __future__ import annotations
+
+import ast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
+
+from mathforge.engine.graph_relations import normalize_graph_side
+from mathforge.engine.graphing import MAX_Y, validate_viewport
+from mathforge.engine.parsing import (
+    CalculationLimit,
+    InvalidExpression,
+    parse_expression,
+    read_literal,
+)
+
+SURFACE_SIZE = 65
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceMesh:
+    expression: str
+    bounds: tuple[float, float, float, float]
+    values: tuple[tuple[float | None, ...], ...]
+    cells: tuple[tuple[bool, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Range:
+    lo: np.ndarray
+    hi: np.ndarray
+    valid: np.ndarray
+
+
+def _range(lo, hi, valid=True):
+    import numpy as np
+
+    lo, hi = np.broadcast_arrays(lo, hi)
+    return _Range(lo, hi, np.broadcast_to(valid, lo.shape) & np.isfinite(lo) & np.isfinite(hi))
+
+
+def _contains(lo, hi, offset, period):
+    import numpy as np
+
+    # Include near-boundary poles rather than draw through a floating-point approximation.
+    tolerance = 1e-12 * np.maximum(1, np.maximum(abs(lo), abs(hi)))
+    return np.ceil((lo - offset - tolerance) / period) <= np.floor(
+        (hi - offset + tolerance) / period
+    )
+
+
+def _power(base, exponent, valid):
+    import numpy as np
+
+    lo, hi = base.lo, base.hi
+    if not np.isfinite(exponent) or abs(exponent) > 128:
+        raise CalculationLimit("Surface powers must have constant exponents within ±128.")
+    integer = float(exponent).is_integer()
+    crosses_zero = (lo <= 0) & (hi >= 0)
+    if integer:
+        if exponent <= 0:
+            valid = valid & ~crosses_zero
+        a, b = np.power(lo, exponent), np.power(hi, exponent)
+        minimum, maximum = np.minimum(a, b), np.maximum(a, b)
+        if exponent > 0 and int(exponent) % 2 == 0:
+            minimum = np.where(crosses_zero, 0, minimum)
+    else:
+        valid = valid & (lo > 0 if exponent < 0 else lo >= 0)
+        a, b = np.power(lo, exponent), np.power(hi, exponent)
+        minimum, maximum = np.minimum(a, b), np.maximum(a, b)
+    return _range(minimum, maximum, valid)
+
+
+def _function(name, arg):
+    import numpy as np
+
+    lo, hi, valid = arg.lo, arg.hi, arg.valid
+    if name == "abs":
+        return _range(
+            np.where((lo <= 0) & (hi >= 0), 0, np.minimum(abs(lo), abs(hi))),
+            np.maximum(abs(lo), abs(hi)),
+            valid,
+        )
+    if name in ("sin", "cos"):
+        fn = np.sin if name == "sin" else np.cos
+        peak = np.pi / 2 if name == "sin" else 0
+        a, b = fn(lo), fn(hi)
+        return _range(
+            np.where(_contains(lo, hi, peak + np.pi, 2 * np.pi), -1, np.minimum(a, b)),
+            np.where(_contains(lo, hi, peak, 2 * np.pi), 1, np.maximum(a, b)),
+            valid,
+        )
+    if name == "tan":
+        return _range(np.tan(lo), np.tan(hi), valid & ~_contains(lo, hi, np.pi / 2, np.pi))
+    if name == "cosh":
+        absolute = _function("abs", arg)
+        return _range(np.cosh(absolute.lo), np.cosh(absolute.hi), valid)
+    if name in ("log", "ln"):
+        valid = valid & (lo > 0)
+        fn = np.log
+    elif name == "sqrt":
+        valid = valid & (lo >= 0)
+        fn = np.sqrt
+    elif name in ("asin", "acos"):
+        valid = valid & (lo >= -1) & (hi <= 1)
+        fn = np.arcsin if name == "asin" else np.arccos
+    else:
+        fn = {
+            "atan": np.arctan,
+            "exp": np.exp,
+            "sinh": np.sinh,
+            "tanh": np.tanh,
+        }[name]
+    return _range(fn(hi), fn(lo), valid) if name == "acos" else _range(fn(lo), fn(hi), valid)
+
+
+def _evaluate(node, source, x, y):
+    """Evaluate the already validated AST without simplification or executable user code."""
+    import numpy as np
+
+    if isinstance(node, ast.Constant):
+        value = float(read_literal(node, source))
+        return _range(value, value)
+    if isinstance(node, ast.Name):
+        if node.id in ("x", "y"):
+            return x if node.id == "x" else y
+        value = np.pi if node.id == "pi" else np.e
+        return _range(value, value)
+    if isinstance(node, ast.Call):
+        return _function(node.func.id, _evaluate(node.args[0], source, x, y))
+    if isinstance(node, ast.UnaryOp):
+        value = _evaluate(node.operand, source, x, y)
+        return value if isinstance(node.op, ast.UAdd) else _range(-value.hi, -value.lo, value.valid)
+    left = _evaluate(node.left, source, x, y)
+    right = _evaluate(node.right, source, x, y)
+    a, b, c, d = left.lo, left.hi, right.lo, right.hi
+    valid = left.valid & right.valid
+    if isinstance(node.op, ast.Add):
+        return _range(a + c, b + d, valid)
+    if isinstance(node.op, ast.Sub):
+        return _range(a - d, b - c, valid)
+    if isinstance(node.op, ast.Pow):
+        if np.ndim(c) or not bool(right.valid):
+            raise InvalidExpression("3D surface exponents must be finite constants.")
+        return _power(left, float(c), valid)
+    if isinstance(node.op, ast.Div):
+        valid = valid & ~((c <= 0) & (d >= 0))
+        c, d = 1 / d, 1 / c
+    products = np.broadcast_arrays(a * c, a * d, b * c, b * d)
+    return _range(np.minimum.reduce(products), np.maximum.reduce(products), valid)
+
+
+def sample_surface(expression, x_min, x_max, y_min, y_max):
+    import numpy as np
+
+    validate_viewport(x_min, x_max)
+    validate_viewport(y_min, y_max)
+    source = expression.strip()
+    if source.startswith("z=") or source.startswith("z ="):
+        source = source.split("=", 1)[1]
+    normalized = normalize_graph_side(source)
+    tree, canonical = parse_expression(normalized, symbolic=True)
+    xs = np.linspace(x_min, x_max, SURFACE_SIZE)
+    ys = np.linspace(y_min, y_max, SURFACE_SIZE)
+    x, y = np.meshgrid(xs, ys)
+    with np.errstate(all="ignore"):
+        points = _evaluate(tree, canonical, _range(x, x), _range(y, y))
+        shape = x.shape
+        z = np.broadcast_to(points.lo, shape)
+        valid = np.broadcast_to(points.valid, shape) & (abs(z) <= MAX_Y)
+        ranges = _evaluate(
+            tree, canonical, _range(x[:-1, :-1], x[:-1, 1:]), _range(y[:-1, :-1], y[1:, :-1])
+        )
+        cells = (
+            ranges.valid
+            & (ranges.lo >= -MAX_Y)
+            & (ranges.hi <= MAX_Y)
+            & valid[:-1, :-1]
+            & valid[1:, :-1]
+            & valid[:-1, 1:]
+            & valid[1:, 1:]
+        )
+    if not np.any(cells):
+        raise InvalidExpression("No resolved real surface cells in these bounds.")
+    return SurfaceMesh(
+        expression,
+        (x_min, x_max, y_min, y_max),
+        tuple(
+            tuple(float(v) if ok else None for v, ok in zip(row, mask, strict=True))
+            for row, mask in zip(z, valid, strict=True)
+        ),
+        tuple(tuple(bool(v) for v in row) for row in cells),
+    )

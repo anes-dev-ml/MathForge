@@ -13,6 +13,7 @@ WORKSPACE_LABELS = {
     "equations": ("Equations", "Eq"),
     "linear algebra": ("Linear algebra", "Mat"),
     "graphing": ("Graphing", "Plot"),
+    "surface": ("3D graphing", "3D"),
     "advanced": ("Advanced", "Adv"),
     "library": ("Library", "Lib"),
 }

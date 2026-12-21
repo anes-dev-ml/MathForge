@@ -14,6 +14,10 @@ def test_application_icon_has_windows_sizes():
     with Image.open(path) as icon:
         assert icon.format == "ICO"
         assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= icon.ico.sizes()
+        for size in ((16, 16), (32, 32), (256, 256)):
+            frame = icon.ico.getimage(size).convert("RGBA")
+            assert frame.getpixel((0, 0))[3] == 0
+            assert frame.getchannel("A").getextrema() == (0, 255)
 
 
 def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path):
@@ -28,7 +32,7 @@ def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path):
     assert process.returncode == 0, (data, process.stderr)
     assert data["ok"]
     assert data["version"] == version("mathforge")
-    assert len(data["checks"]) == 14
+    assert len(data["checks"]) == 15
     assert list(tmp_path.iterdir()) == [report]
 
 

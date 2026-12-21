@@ -652,7 +652,7 @@ def test_all_workspace_tabs_fit_compact_shell_without_duplicate_tabs(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.width() == 760
-    assert window.navigation.tabs.count() == 8
+    assert window.navigation.tabs.count() == 9
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
     assert window.expression_input.isVisible()
 
@@ -1105,3 +1105,47 @@ def test_parameter_animation_pauses_and_cancels(window):
     _wait_until(lambda: graph.animation_timer.isActive())
     window.calculator_nav.click()
     assert not graph._playing and not graph.animation_timer.isActive()
+
+
+def test_surface_worker_camera_styles_and_local_history(window):
+    window.surface_nav.click()
+    surface = window.surface_workspace
+    before = len(window._store.entries("history"))
+    surface.expression.setText("sqrt(9-x^2-y^2)")
+    surface.plot_button.click()
+    assert surface._busy
+    assert not surface.expression.isEnabled()
+    _wait_until(lambda: not surface._busy)
+    assert surface.canvas.mesh is not None
+    assert surface.canvas.artist is not None
+    assert len(window._store.entries("history")) == before
+    surface.style.setCurrentText("Wireframe")
+    assert surface.canvas.artist is not None
+    surface.canvas.zoom(1.2)
+    assert surface.canvas._zoom == 1.2
+    surface.canvas.reset_camera()
+    assert surface.canvas._zoom == 1
+    surface.z_min.setValue(0)
+    surface.z_max.setValue(2)
+    surface._apply_z()
+    assert surface.canvas.axes.get_zlim() == (0, 2)
+    surface.style.setCurrentText("Surface")
+    assert surface.canvas.axes.get_zlim() == (0, 2)
+    surface.expression.setText("x^y")
+    assert surface.canvas.mesh is None
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    assert "constant" in surface.message.text()
+    surface.expression.setText("x+y")
+    surface.plot()
+    surface.cancel_button.click()
+    _wait_until(lambda: not surface._busy)
+    assert "cancelled" in surface.message.text().lower()
+    assert surface.canvas.mesh is None
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760 and window.height() == 480
+    window.graph_nav.click()
+    assert window.graph_workspace.isVisible()
+    window.surface_nav.click()
+    assert surface.expression.text() == "x+y"

@@ -206,6 +206,22 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Parameter animation or history isolation failed.",
         )
         checks.append("parameter animation worker and history isolation")
+        window.surface_nav.click()
+        surface = window.surface_workspace
+        surface.expression.setText("sqrt(9-x^2-y^2)")
+        before = len(window._store.entries("history"))
+        surface.plot_button.click()
+        _wait(app, lambda: not surface._busy)
+        _require(
+            surface.canvas.mesh is not None
+            and surface.canvas.artist is not None
+            and 0 < sum(map(sum, surface.canvas.mesh.cells)) < 4096
+            and len(window._store.entries("history")) == before,
+            "3D surface worker, domain mask or history isolation failed.",
+        )
+        surface.style.setCurrentText("Wireframe")
+        app.processEvents()
+        checks.append("3D surface worker and wireframe canvas")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

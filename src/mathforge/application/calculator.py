@@ -17,6 +17,7 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
+from mathforge.engine.surfaces import SurfaceMesh, sample_surface
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ class CalculationOperation(StrEnum):
     EIGENVALUES = "eigenvalues"
     EIGENVECTORS = "eigenvectors"
     GRAPH = "graph"
+    SURFACE = "surface"
     GRAPH_ANALYSIS = "graph_analysis"
     GRAPH_DERIVATIVE = "graph_derivative"
     GRAPH_TANGENT = "graph_tangent"
@@ -113,6 +115,7 @@ class CalculationResult:
     note: str = ""
     graph_series: tuple[GraphSeries, ...] = ()
     graph_landmarks: tuple[GraphLandmark, ...] = ()
+    surface: SurfaceMesh | None = None
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -159,6 +162,21 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 f"{len(points)} graph landmarks",
                 note=note,
                 graph_landmarks=points,
+            )
+        if request.operation is CalculationOperation.SURFACE:
+            mesh = sample_surface(
+                request.expression,
+                request.graph_lower,
+                request.graph_upper,
+                request.graph_y_lower,
+                request.graph_y_upper,
+            )
+            count = sum(sum(row) for row in mesh.cells)
+            return CalculationResult(
+                CalculationStatus.APPROXIMATE,
+                "Sampled 3D surface",
+                note=f"{count} resolved cells. Numerical mesh; unresolved cells omitted.",
+                surface=mesh,
             )
         if request.operation is CalculationOperation.GRAPH:
             series = sample_graph(
