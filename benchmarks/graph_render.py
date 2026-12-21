@@ -91,16 +91,29 @@ def pyqtgraph_benchmark(pg, xs, ys, frames):
     return result
 
 
-def production_canvas_benchmark(frames):
+def production_canvas_benchmark(frames, *, factory=None, overlays=False):
     """Measure actual GraphCanvas pan, trace and viewport-independent draws."""
     from mathforge.ui.graph_canvas import GraphCanvas
 
-    canvas = GraphCanvas()
+    canvas = (factory or GraphCanvas)()
     canvas.resize(WIDTH, HEIGHT)
     xs = np.linspace(-12, 12, 2000)
     for index, color in enumerate(("#A5A6FF", "#6ED6A0", "#75C9F0", "#F5BE76")):
         points = tuple(zip(xs, np.sin((index + 1) * xs), strict=True))
         canvas.set_curve(index, (points,), color)
+    if overlays:
+        # Same sampled relation, discontinuous function and piecewise endpoints.
+        for key, series in enumerate(
+            sample_graph(("x^2+y^2<=4", "1/x", "piece(x^2,x<0;x-1,x>=0)"), -5, 5, -2, 2), 10
+        ):
+            canvas.set_curve(
+                key,
+                series.segments,
+                "#F19DBE",
+                relation=series.relation,
+                regions=series.regions,
+                endpoints=series.endpoints,
+            )
     canvas.set_view((-5, 5), (-2, 2), notify=False)
     canvas.show()
     QApplication.processEvents()
@@ -124,11 +137,12 @@ def production_canvas_benchmark(frames):
                 "numpy": np.__version__,
                 "qt_platform": QApplication.platformName(),
                 "canvas_logical_pixels": [canvas.width(), canvas.height()],
-                "device_pixel_ratio": canvas.device_pixel_ratio,
+                "device_pixel_ratio": canvas.devicePixelRatioF(),
                 "frames": frames,
             },
             "curves": 4,
             "points_per_curve": len(xs),
+            "overlays": overlays,
             "pan": timings(pan, frames),
             "trace": timings(trace, frames),
         }
@@ -196,6 +210,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--production-only", action="store_true")
     modes.add_argument("--sampling-only", action="store_true")
+    modes.add_argument("--compare-renderers", action="store_true")
+    modes.add_argument("--candidate-preview", action="store_true")
     args = parser.parse_args()
     if args.frames < 3:
         parser.error("At least three measured frames are required.")
@@ -205,6 +221,62 @@ def main():
     app = QApplication.instance() or QApplication([])
     if args.production_only:
         print(json.dumps(production_canvas_benchmark(args.frames), indent=2))
+        return
+    if args.compare_renderers or args.candidate_preview:
+        try:
+            from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
+        except ImportError:
+            parser.error('Install the optional GPU extra: python -m pip install -e ".[gpu]"')
+        if args.candidate_preview:
+            view = PyQtGraphPreview(fast=True)
+            view.resize(WIDTH, HEIGHT)
+            view.setWindowTitle("MathForge — experimental 2D renderer (fast raster)")
+            for key, series in enumerate(
+                sample_graph(
+                    ("sin(x)", "cos(x)", "1/x", "x^2+y^2<=4", "piece(x^2,x<0;x-1,x>=0)"),
+                    -10,
+                    10,
+                    -10,
+                    10,
+                )
+            ):
+                view.set_curve(
+                    key,
+                    series.segments,
+                    ("#A5A6FF", "#6ED6A0", "#75C9F0", "#F5BE76", "#F19DBE")[key],
+                    relation=series.relation,
+                    regions=series.regions,
+                    endpoints=series.endpoints,
+                )
+            view.set_view((-5, 5), (-5, 5))
+            view.show()
+            app.exec()
+            return
+        print(
+            json.dumps(
+                {
+                    "pyqtgraph": importlib.metadata.version("pyqtgraph"),
+                    "candidate_backend": "Qt raster (no OpenGL)",
+                    "workloads": [
+                        {
+                            "matplotlib_production": production_canvas_benchmark(
+                                args.frames, overlays=overlays
+                            ),
+                            "pyqtgraph_candidate": production_canvas_benchmark(
+                                args.frames, factory=PyQtGraphPreview, overlays=overlays
+                            ),
+                            "pyqtgraph_fast": production_canvas_benchmark(
+                                args.frames,
+                                factory=lambda: PyQtGraphPreview(fast=True),
+                                overlays=overlays,
+                            ),
+                        }
+                        for overlays in (False, True)
+                    ],
+                },
+                indent=2,
+            )
+        )
         return
     try:
         import pyqtgraph as pg

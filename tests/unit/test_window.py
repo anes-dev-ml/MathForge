@@ -1335,3 +1335,134 @@ def test_graph_burst_supersedes_worker_once_and_uses_latest_view(app):
     finally:
         graph.set_active(False)
         graph.close()
+
+
+def test_calculus_persists_through_pan_zoom_and_scoped_parameter_edit(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x")
+    second = graph.add_row("a*x^2")
+    graph.parameter_scope.setCurrentIndex(graph.parameter_scope.findData(second.key))
+    graph.parameter_independent.setChecked(True)
+    graph.parameters["a"].setValue(20)
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    panel.source.setCurrentIndex(panel.source.findData(second.key))
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert panel.output.text().endswith("4*x")
+    requests = []
+    graph.requested.connect(lambda req: requests.append(req.operation))
+    artist = graph.canvas._artists[-1][0]
+    graph.canvas.set_view((-4, 4), (-3, 3))
+    graph.canvas.set_view((-3, 3), (-3, 3))
+    assert panel.source.currentData() == second.key
+    assert panel.output.text().endswith("4*x")
+    assert graph.canvas._artists[-1][0] is artist
+    _wait_until(lambda: graph._calculus_coverage[:2] == (-3, 3) and not graph._busy)
+    assert requests == [Op.GRAPH_DERIVATIVE]
+    assert panel.source.currentData() == second.key
+    graph.parameters["a"].setValue(30)
+    assert not graph._calculus_keys and not panel.output.text()
+    assert graph._calculus_plan is not None
+    graph.plot()
+    _wait_until(lambda: panel.output.text().endswith("6*x") and not graph._busy)
+    assert requests == [Op.GRAPH_DERIVATIVE, Op.GRAPH, Op.GRAPH_DERIVATIVE]
+    graph.calculus_toggle.click()
+    assert graph._calculus_plan is None and not graph._calculus_keys
+
+
+def test_calculus_tangent_and_integral_persist_with_live_and_analyze(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x^2")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    panel.mode.setCurrentText("Tangent")
+    panel.point.setText("2")
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert "slope = 4" in panel.output.text()
+    graph.live.setChecked(True)
+    requests = []
+    graph.requested.connect(lambda req: requests.append(req.operation))
+    graph.canvas.set_view((-2, 1), (-4, 4))
+    _wait_until(lambda: graph._result is not None and not graph._busy)
+    # Cached straight tangent covers this subrange even though its anchor is offscreen.
+    assert requests == [Op.GRAPH]
+    assert "slope = 4" in panel.output.text()
+    assert graph._calculus_keys == [-1, -2]
+    graph.canvas.set_view((11, 15), (-4, 4))
+    _wait_until(lambda: graph._calculus_coverage[:2] == (11, 15) and not graph._busy)
+    assert graph.analyze_button.isChecked()
+    _wait_until(lambda: graph._analysis_cache[:2] == (11, 15) and not graph._busy)
+    assert "slope = 4" in panel.output.text()
+    assert requests[-3:] == [Op.GRAPH, Op.GRAPH_TANGENT, Op.GRAPH_ANALYSIS]
+    panel.mode.setCurrentText("Integral")
+    panel.lower.setText("0")
+    panel.upper.setText("2")
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert panel.output.text() == "Signed integral: 8/3"
+    assert not graph._calculus_keys
+    graph.canvas.set_view((-1, 3), (-1, 8))
+    _wait_until(lambda: graph._calculus_coverage[:2] == (-1, 3) and not graph._busy)
+    assert panel.output.text() == "Signed integral: 8/3"
+    assert graph.canvas._region_artists[-1]
+
+
+def test_calculus_control_change_discards_inflight_result(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("sin(x)")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    panel.run.click()
+    assert graph._busy
+    panel.mode.setCurrentText("Integral")
+    _wait_until(lambda: not graph._busy)
+    assert not graph._calculus_keys and not panel.output.text()
+    assert graph._calculus_plan is None
+
+
+def test_calculus_area_uses_independent_parameter_sets_and_retains_sources(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x")
+    second = graph.add_row("a*x")
+    graph.parameter_scope.setCurrentIndex(graph.parameter_scope.findData(second.key))
+    graph.parameter_independent.setChecked(True)
+    graph.parameters["a"].setValue(30)
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.calculus_toggle.click()
+    panel = graph.calculus_panel
+    panel.mode.setCurrentText("Area")
+    panel.second.setCurrentIndex(panel.second.findData(second.key))
+    panel.lower.setText("0")
+    panel.upper.setText("1")
+    panel.run.click()
+    _wait_until(lambda: not graph._busy)
+    assert panel.output.text() == "Area between curves: 1"
+    graph.canvas.set_view((0, 0.5), (-1, 3))
+    _wait_until(lambda: graph._calculus_coverage[:2] == (0, 0.5) and not graph._busy)
+    assert panel.output.text() == "Area between curves: 1"
+    assert panel.source.currentData() == graph.rows[0].key
+    assert panel.second.currentData() == second.key
+    assert graph.canvas._region_artists[-1]

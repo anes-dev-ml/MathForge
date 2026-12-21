@@ -401,3 +401,67 @@ gestures. No renderer, sampling budget, worker transport or dependency
 change. This removes redundant scheduling and normalization work, but
 does not establish native frame-rate improvement; a dedicated renderer
 comparison remains the next milestone.
+
+## 2D-04 — persistent visual calculus and renderer comparison
+
+An applied calculus operation now retains its source row selection and
+valid geometry while panning or zooming. The exact mathematical output
+is kept while curved samples or region shading refresh after viewport
+settling; a complete tangent reuses its covered x range. Tangent anchors
+may be outside the current viewport but must still pass the original
+real-domain, differentiability and numeric coordinate checks. The source
+list remains selectable for unchanged plotted expressions, even in
+manual mode. Empty but valid explicit curves remain eligible as sources.
+
+Edits to an applied operation's source expression or scoped parameters
+invalidate only its obsolete overlay and retain the operation to repeat
+after plotting. Changing calculus controls cancels an obsolete in-flight
+calculus job and clears the applied operation; the new settings require
+Apply. Closing the panel disables the operation. Analysis and calculus
+share the same single-worker scheduling, with plot refresh first,
+then calculus and then Analyze when both overlays need refresh. Valid
+calculus operations use independent coefficients on each source row,
+including the two-curve Area operation. One applied calculus operation
+is supported at a time; these overlays are still not stored in history.
+
+### Candidate benchmark
+
+```powershell
+python -m pip install -e ".[dev,gpu]"
+python benchmarks/graph_render.py --compare-renderers --frames 60
+python benchmarks/graph_render.py --candidate-preview
+```
+
+The candidate is a standalone Qt raster scene built with PyQtGraph
+0.14.0 (OpenGL explicitly disabled). It retains curve items, represents
+disconnected runs using nonfinite breaks, preserves isolated points
+and open/closed endpoint markers, renders region paths including holes,
+and traces explicit sampled functions without bridging gaps. It is
+not yet a GraphWorkspace backend. The standalone preview uses its
+fast one-pixel mode and standard PyQtGraph pan/zoom controls.
+
+The comparison uses the same four 2,000-point sine curves and pin
+motions in both renderers, plus a second workload with identical
+sampled inequality, reciprocal and piecewise geometry. Each measured
+operation includes synchronous widget grab; 30 measured frames after
+two warmups, 960 × 600 logical pixels, DPR 1.0, Linux Qt offscreen,
+Python 3.12.16, PySide6 6.8.3, Matplotlib 3.10.3, NumPy 2.2.6.
+
+| Workload | Renderer | Pan p50 / p95 (ms) | Trace p50 / p95 (ms) |
+|---|---|---:|---:|
+| Four curves | Production Matplotlib | 21.37 / 26.67 | 3.37 / 3.74 |
+| Four curves | PyQtGraph 1.9 px antialiased | 40.88 / 45.44 | 34.82 / 39.52 |
+| Four curves | PyQtGraph 1 px non-antialiased | 13.70 / 14.19 | 12.47 / 19.24 |
+| With overlays | Production Matplotlib | 23.42 / 25.54 | 2.90 / 3.32 |
+| With overlays | PyQtGraph 1.9 px antialiased | 35.56 / 37.61 | 39.39 / 43.53 |
+| With overlays | PyQtGraph 1 px non-antialiased | 18.81 / 21.09 | 16.54 / 20.74 |
+
+The thinner non-antialiased candidate improves pan time in this test,
+but sacrifices line appearance and loses the optimized Matplotlib trace
+blit advantage. The candidate does not match the production axes layout,
+all inspection interactions, landmarks or workspace integration, and
+the benchmark is not a native frame rate measurement. These differences
+are deliberately reported rather than presented as a like-for-like
+speedup. The production backend stays Matplotlib; repeat on Windows
+at actual DPI before choosing integration or further optimizing the
+candidate. No new dependency pins or frozen build changes.
