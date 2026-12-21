@@ -91,3 +91,48 @@ repeat on named Windows hardware at 100% and 150% DPI, then validate the frozen
 bundle. Include actual gesture frames, coalesced worker scheduling, per-row
 errors, marker updates, memory, cancellation and stale-response rejection.
 The 700 ms warm latest-result and 33 ms p95 gesture goals remain pending.
+
+## GPU-02 — optional 3D surface preview
+
+The separate Windows research prototype reported 59.86 frame swaps/s at
+65 × 65 on AMD Radeon Graphics; the production Matplotlib canvas delivered
+3.20 draws/s in a subsequent 15.3-second run. Those are different completion
+metrics and visual feature sets, not a strict renderer-to-renderer speedup.
+The research prototype also showed smooth movement at 513 × 513. These are
+user-reported measurements, not measurements of this new canvas.
+
+This slice adds a GPU canvas that consumes the existing domain-masked
+SurfaceMesh from the production sampler. The normal desktop still uses
+Matplotlib, including all existing z limits, style controls and release
+dependencies. The optional `gpu` extra is source-only for now; frozen GPU
+packaging and fallback are later integration gates.
+
+Install the development and preview dependencies in the existing venv:
+
+```powershell
+python -m pip install -e ".[dev,gpu]"
+python -m pytest tests/test_surface_geometry.py tests/unit/test_gpu_surface_canvas.py
+python benchmarks/gpu_surface_preview.py
+python benchmarks/gpu_surface_preview.py --expression "sqrt(9-x^2-y^2)" --interactive
+python benchmarks/gpu_surface_preview.py --expression "1/(x^2+y^2-1)" --wireframe --interactive
+```
+
+The first preview automatically rotates for 15 seconds after a 1.5-second
+warmup and reports completed frame swaps. The interactive preview stays
+open for manual orbit and zoom. It checks for a valid OpenGL context and
+reports the active OpenGL renderer. Test with hardware acceleration, check
+the hemisphere boundary and reciprocal surface gaps, and confirm motion
+is smooth. The benchmark still uses the production 65 × 65 sample budget.
+
+Display coordinates are normalized into a 10 × 10 × 8 box before conversion
+to float32; mathematical vertices retain float64 values. No triangles are
+generated for invalid cells. The GPU preview has a reference grid and axes,
+height-based colors, and triangle wireframe (including diagonals). Scientific
+tick labels, world-coordinate z clipping, production controls and renderer
+selection/fallback are deliberately not implemented in this slice. Do not
+interpret the preview reference grid as labeled mathematical units.
+
+Headless tests check geometry and item lifecycle without a real GL context.
+A Windows hardware run is required to validate rendering and performance
+of the new canvas. No Windows CI or frozen package rebuild is required for
+this source-only preview.
