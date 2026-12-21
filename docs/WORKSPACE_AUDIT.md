@@ -245,3 +245,40 @@ Manual Windows QA: select modes and examples, solve x^2+1=0 in both domains,
 test 1/x=2, x/x=1, (x^2-1)/(x-1)=2, an inconsistent system and one with a
 free variable. Verify syntax preview, saved history and presets, domain edits,
 narrow window layout, and graph transfer without replacing existing curves.
+
+## Linear algebra workbench — UI milestone 6
+
+Operations are grouped into Arithmetic, Properties, Spaces / spectrum and
+Solve / factor. Visible contextual controls, examples and live dimension
+checks prevent incompatible operations before launching a worker. Matrix
+editors retain overlapping cells when resized, expose dimensions, support
+exact TSV/CSV/whitespace clipboard import (atomic validation), clipboard
+export, zero and identity fills, input transpose and A/B swap. Editors stack
+at narrow widths. The existing 6 × 6 input and 4 × 4 eigen operation limits
+remain in place.
+
+New exact operations: trace, positive integer matrix powers 1–10,
+characteristic polynomial, null/column/row-space bases, rectangular AX=B
+with multiple right-hand sides, and pivoted square LU decomposition. Basis
+vectors are columns for null/column space and rows for row space; an empty
+basis represents dimension zero. AX=B distinguishes unique, inconsistent
+and parametric families, with exact residual verification for consistent
+results. LU verifies PA=LU, and inverse verifies A times its inverse equals
+identity. Matrix powers use true matrix multiplication, not entrywise powers.
+
+An explicit, bounded rational-cell payload in worker protocol v19 provides
+a read-only matrix grid, TSV copy and exact input reuse without parsing
+SymPy's rendered text. Only nonempty rational matrices can transfer; cells
+must also meet the original literal, per-cell and rational bit budgets.
+Oversized, symbolic, scalar and multi-matrix outputs remain readable and
+copyable as text/LaTeX but cannot silently replace input cells. Result
+selection is cleared when any relevant input changes. History and presets
+continue to store inputs and results as before; only new matrix operations
+use document v11, and earlier request versions remain frozen. No new
+dependencies or graph renderer changes.
+
+Windows QA: test rectangular multiplication and invalid dimensions, import
+a tab-separated fractional matrix, copy and reuse an inverse then multiply
+to recover identity, solve AX=B for unique/parametric/inconsistent systems,
+verify trace/power/RREF/subspace bases, use LU with a zero leading pivot,
+restore power history/presets, and resize with 6 × 6 editors.

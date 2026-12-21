@@ -24,11 +24,11 @@ from mathforge.engine.graphing import (
     validate_viewport,
     validate_y_viewport,
 )
-from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
+from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh
 
-PROTOCOL_VERSION = 18
+PROTOCOL_VERSION = 19
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -218,6 +218,15 @@ def _result(data: dict) -> CalculationResult:
     surface = _surface(data["surface"])
     if surface is not None and (series or landmarks or status is not CalculationStatus.APPROXIMATE):
         raise ProtocolError("Surface payload does not match its result status.")
+    matrix_values = _matrix_result(data["matrix_values"])
+    if matrix_values and (status is not CalculationStatus.EXACT or series or landmarks or surface):
+        raise ProtocolError("Matrix payload does not match its result status.")
+    if matrix_values:
+        expected = (
+            "Matrix([" + ", ".join("[" + ", ".join(row) + "]" for row in matrix_values) + "])"
+        )
+        if data["text"] != expected:
+            raise ProtocolError("Matrix result cells do not match result text.")
     return CalculationResult(
         **{
             **data,
@@ -225,8 +234,31 @@ def _result(data: dict) -> CalculationResult:
             "graph_series": series,
             "graph_landmarks": landmarks,
             "surface": surface,
+            "matrix_values": matrix_values,
         }
     )
+
+
+def _matrix_result(raw):
+    if not isinstance(raw, tuple | list) or len(raw) > MAX_MATRIX_SIZE:
+        raise ProtocolError("Invalid result matrix.")
+    if not raw:
+        return ()
+    width = len(raw[0]) if isinstance(raw[0], tuple | list) else 0
+    if not 1 <= width <= MAX_MATRIX_SIZE:
+        raise ProtocolError("Invalid result matrix width.")
+    total = 0
+    for row in raw:
+        if not isinstance(row, tuple | list) or len(row) != width:
+            raise ProtocolError("Invalid result matrix row.")
+        for cell in row:
+            _check_text(cell, MAX_RESULT_TEXT, "Result matrix cell")
+            if RATIONAL_CELL.fullmatch(cell) is None:
+                raise ProtocolError("Result matrix cells must be canonical rational strings.")
+            total += len(cell)
+    if total > MAX_RESULT_TEXT:
+        raise ProtocolLimit("Result matrix exceeds its text budget.")
+    return tuple(tuple(row) for row in raw)
 
 
 def _surface(raw):

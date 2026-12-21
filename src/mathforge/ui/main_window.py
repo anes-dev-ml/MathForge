@@ -33,6 +33,7 @@ from mathforge.application.calculator import (
 from mathforge.engine.equations import normalize_equation
 from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
 from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.matrices import reusable_matrix
 from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, InvalidExpression
 from mathforge.storage.local_store import (
     Entry,
@@ -56,7 +57,15 @@ from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
 from mathforge.ui.math_input_tools import MathInputTools
 from mathforge.ui.math_renderer import decimal_preview, render_math
-from mathforge.ui.matrix_fields import MatrixFields
+from mathforge.ui.matrix_fields import (
+    OPERATION_CHOICES as MATRIX_OPERATIONS,
+)
+from mathforge.ui.matrix_fields import (
+    MatrixFields,
+    MatrixOperationPicker,
+    MatrixResultTable,
+    matrix_tsv,
+)
 from mathforge.ui.navigation import WorkspaceNavigation
 from mathforge.ui.surface_workspace import SurfaceWorkspace
 
@@ -215,6 +224,11 @@ class MainWindow(QMainWindow):
         self.advanced_fields = AdvancedFields()
         self.advanced_fields.hide()
         layout.addWidget(self.advanced_fields)
+        self.matrix_picker = MatrixOperationPicker()
+        self.matrix_picker.hide()
+        self.matrix_picker.operation_requested.connect(self._select_matrix_operation)
+        self.matrix_picker.example_requested.connect(self._load_matrix_example)
+        layout.addWidget(self.matrix_picker)
         self.equation_fields = EquationFields()
         self.equation_fields.hide()
         self.equation_fields.operation_requested.connect(self._select_equation_operation)
@@ -345,7 +359,27 @@ class MainWindow(QMainWindow):
         self.formula_label.setContentsMargins(12, 10, 12, 10)
         self.math_view.setWidget(self.formula_label)
         self.result_stack.addWidget(self.math_view)
+        self.matrix_result_table = MatrixResultTable()
+        self.result_stack.addWidget(self.matrix_result_table)
         result_layout.addWidget(self.result_stack)
+        self.matrix_result_actions = QWidget()
+        matrix_actions = QHBoxLayout(self.matrix_result_actions)
+        matrix_actions.setContentsMargins(0, 0, 0, 0)
+        self.matrix_result_shape = QLabel()
+        self.matrix_result_shape.setObjectName("muted")
+        matrix_actions.addWidget(self.matrix_result_shape)
+        matrix_actions.addStretch()
+        self.matrix_copy_cells = QPushButton("Copy cells")
+        self.matrix_copy_cells.clicked.connect(self._copy_matrix_cells)
+        matrix_actions.addWidget(self.matrix_copy_cells)
+        self.matrix_use_a = QPushButton("Use as A")
+        self.matrix_use_a.clicked.connect(lambda: self._reuse_matrix("a"))
+        matrix_actions.addWidget(self.matrix_use_a)
+        self.matrix_use_b = QPushButton("Use as B")
+        self.matrix_use_b.clicked.connect(lambda: self._reuse_matrix("b"))
+        matrix_actions.addWidget(self.matrix_use_b)
+        self.matrix_result_actions.hide()
+        result_layout.addWidget(self.matrix_result_actions)
         self.decimal_label = QLabel()
         self.decimal_label.setObjectName("decimalPreview")
         self.decimal_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -377,6 +411,7 @@ class MainWindow(QMainWindow):
         self.advanced_fields.changed.connect(self._operation_changed)
         self.equation_fields.changed.connect(self._operation_changed)
         self.matrix_fields.changed.connect(self._operation_changed)
+        self.matrix_picker.changed.connect(self._operation_changed)
 
         layout.addStretch()
         return workspace
@@ -421,7 +456,7 @@ class MainWindow(QMainWindow):
         calculator_mode = workspace == "calculator"
         self.workspace_content.setMaximumWidth(
             CALCULATOR_MAX_WIDTH
-            if workspace in ("calculator", "algebra", "calculus", "equations")
+            if workspace in ("calculator", "algebra", "calculus", "equations", "linear algebra")
             else 16777215
         )
         self.keypad_card.setVisible(calculator_mode)
@@ -431,8 +466,9 @@ class MainWindow(QMainWindow):
         self.reuse_button.setVisible(workspace in ("calculator", "algebra"))
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
+        self.matrix_picker.setVisible(workspace == "linear algebra")
         self.operation_choice.setVisible(
-            workspace not in ("calculator", "algebra", "calculus", "equations")
+            workspace not in ("calculator", "algebra", "calculus", "equations", "linear algebra")
         )
         self.graph_input_button.setVisible(workspace in ("calculus", "equations"))
         self.graph_input_button.setToolTip(
@@ -454,18 +490,7 @@ class MainWindow(QMainWindow):
             elif workspace == "equations":
                 operations = tuple((label, op) for label, _, op, *_ in EQUATION_OPERATIONS)
             elif workspace == "linear algebra":
-                operations = (
-                    ("A + B", CalculationOperation.MATRIX_ADD),
-                    ("A − B", CalculationOperation.MATRIX_SUBTRACT),
-                    ("A × B", CalculationOperation.MATRIX_MULTIPLY),
-                    ("Transpose", CalculationOperation.TRANSPOSE),
-                    ("Determinant", CalculationOperation.DETERMINANT),
-                    ("Inverse", CalculationOperation.INVERSE),
-                    ("Rank", CalculationOperation.RANK),
-                    ("Reduced row echelon form", CalculationOperation.RREF),
-                    ("Eigenvalues", CalculationOperation.EIGENVALUES),
-                    ("Eigenvectors", CalculationOperation.EIGENVECTORS),
-                )
+                operations = MATRIX_OPERATIONS
             elif workspace == "advanced":
                 operations = tuple((label, op) for label, op, _ in OPERATIONS)
             else:
@@ -526,6 +551,18 @@ class MainWindow(QMainWindow):
             self.calculus_fields.restore(request)
             self.expression_input.setText(request.expression)
             self.expression_input.setFocus()
+
+    def _select_matrix_operation(self, operation: str) -> None:
+        if self._workspace == "linear algebra" and not self._worker.busy:
+            self.operation_choice.setCurrentIndex(self.operation_choice.findData(operation))
+
+    def _load_matrix_example(self) -> None:
+        if self._workspace == "linear algebra" and not self._worker.busy:
+            operation = CalculationOperation(self.operation_choice.currentData())
+            self.matrix_fields.load_example(operation)
+            if operation is CalculationOperation.MATRIX_POWER:
+                self.matrix_picker.power.setValue(2)
+            self._focus_input()
 
     def _select_equation_operation(self, operation: str) -> None:
         if self._workspace == "equations" and not self._worker.busy:
@@ -636,6 +673,7 @@ class MainWindow(QMainWindow):
         if self._workspace == "equations" and operation:
             self.equation_fields.configure(CalculationOperation(operation))
         if self._workspace == "linear algebra" and operation:
+            self.matrix_picker.configure(CalculationOperation(operation))
             self.matrix_fields.configure(CalculationOperation(operation))
         self.equation_fields.system_editor.setVisible(self._is_system())
         expression_visible = self._workspace != "linear algebra" and not self._is_system()
@@ -678,7 +716,7 @@ class MainWindow(QMainWindow):
 
     def _has_input(self) -> bool:
         if self._workspace == "linear algebra":
-            return True
+            return self.matrix_fields.dimension_state()[0]
         if self._workspace == "equations" and not self.equation_fields.has_required_inputs():
             return False
         if self._is_system():
@@ -698,6 +736,7 @@ class MainWindow(QMainWindow):
 
     def _update_draft_state(self, text: str) -> None:
         self._result = None
+        self.matrix_result_actions.hide()
         self.clear_button.setEnabled(bool(text))
         self.calculate_button.setEnabled(not self._worker.busy and self._has_input())
         self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
@@ -762,7 +801,12 @@ class MainWindow(QMainWindow):
         if self._workspace == "linear algebra":
             # Commit the active cell editor before taking the request snapshot.
             self.calculate_button.setFocus()
-            return self.matrix_fields.request(operation)
+            return self.matrix_fields.request(
+                operation,
+                self.matrix_picker.power.value()
+                if operation is CalculationOperation.MATRIX_POWER
+                else 1,
+            )
         return CalculationRequest(expression, operation)
 
     def _calculate(self) -> None:
@@ -827,6 +871,8 @@ class MainWindow(QMainWindow):
             elif workspace == "equations":
                 self.equation_fields.restore(request)
             elif workspace == "linear algebra":
+                if request.operation is CalculationOperation.MATRIX_POWER:
+                    self.matrix_picker.power.setValue(request.order)
                 self.matrix_fields.a.restore(request.matrix_a)
                 if request.matrix_b:
                     self.matrix_fields.b.restore(request.matrix_b)
@@ -878,6 +924,7 @@ class MainWindow(QMainWindow):
             self.equation_fields,
             self.equation_fields.system_editor,
             self.matrix_fields,
+            self.matrix_picker,
             self.operation_choice,
             self.expression_input,
             self.math_input_tools,
@@ -981,6 +1028,7 @@ class MainWindow(QMainWindow):
         self.result_stack.setFixedHeight(self._result_base_height)
         self.formula_label.clear()
         self.result_presentation.hide()
+        self._matrix_formula_available = False
         if has_math:
             pixmap = render_math(result.latex)
             if pixmap is not None:
@@ -992,7 +1040,24 @@ class MainWindow(QMainWindow):
                     min(240, int(pixmap.deviceIndependentSize().height()) + 38),
                 )
                 self.result_presentation.show()
+                self._matrix_formula_available = True
                 self._apply_result_presentation()
+        matrix_cells = self._workspace == "linear algebra" and bool(result.matrix_values)
+        self.matrix_result_actions.setVisible(matrix_cells)
+        if matrix_cells:
+            self.matrix_result_table.set_values(result.matrix_values)
+            self.matrix_result_shape.setText(
+                f"{len(result.matrix_values)} × {len(result.matrix_values[0])}"
+            )
+            can_reuse = reusable_matrix(result.matrix_values)
+            for button in (self.matrix_use_a, self.matrix_use_b):
+                button.setEnabled(can_reuse)
+                button.setToolTip(
+                    "Load exact cells into the selected input matrix"
+                    if can_reuse
+                    else "Result exceeds the exact input budget; copy cells instead."
+                )
+            self._show_matrix_grid()
         self.latex_button.setEnabled(has_math and bool(result.latex))
         self.copy_button.setEnabled(has_math)
         self.copy_button.setToolTip(
@@ -1042,6 +1107,14 @@ class MainWindow(QMainWindow):
                 elif result.note.startswith("Identity"):
                     title = "Identity"
                 self.result_title.setText(title)
+            elif self._workspace == "linear algebra" and result.text == "EmptySet":
+                self.result_title.setText("No solution")
+            elif self._workspace == "linear algebra" and result.note.startswith("Infinitely many"):
+                self.result_title.setText("Infinitely many solutions")
+            elif self._workspace == "linear algebra" and result.note.startswith("Unique solution"):
+                self.result_title.setText("Unique solution")
+            elif matrix_cells:
+                self.result_title.setText("Exact matrix")
             else:
                 self.result_title.setText("Exact result")
             self.statusBar().showMessage("Calculated exactly")
@@ -1069,9 +1142,47 @@ class MainWindow(QMainWindow):
             "linear algebra",
             "advanced",
         ) or (self._workspace == "calculator" and self.height() < 700):
-            self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
+            target = self.matrix_result_actions if matrix_cells else self.result_stack
+            self.workspace_scroll.ensureWidgetVisible(target, 8, 8)
+
+    def _show_matrix_grid(self):
+        self.result_stack.setCurrentWidget(self.matrix_result_table)
+        self.result_stack.setFixedHeight(min(260, 45 + 34 * self.matrix_result_table.rowCount()))
+        self.result_presentation.setText("Text")
+        self.result_presentation.show()
+
+    def _copy_matrix_cells(self):
+        if self._result and self._result.matrix_values:
+            QApplication.clipboard().setText(matrix_tsv(self._result.matrix_values))
+            self.statusBar().showMessage("Exact matrix cells copied")
+
+    def _reuse_matrix(self, target: str):
+        if self._workspace != "linear algebra" or self._worker.busy or not self._result:
+            return
+        values = self._result.matrix_values
+        if reusable_matrix(values):
+            editor = self.matrix_fields.a if target == "a" else self.matrix_fields.b
+            editor.restore(values)
+            if editor.isVisible():
+                editor.table.setFocus()
+            self.statusBar().showMessage(f"Result loaded into matrix {target.upper()}.")
 
     def _toggle_result_presentation(self) -> None:
+        if self._workspace == "linear algebra" and self._result and self._result.matrix_values:
+            current = self.result_stack.currentWidget()
+            if current is self.matrix_result_table:
+                self.result_stack.setCurrentWidget(self.result_output)
+                self.result_stack.setFixedHeight(self._result_base_height)
+                self.result_presentation.setText(
+                    "Formula" if self._matrix_formula_available else "Grid"
+                )
+            elif current is self.result_output and self._matrix_formula_available:
+                self.result_stack.setCurrentWidget(self.math_view)
+                self.result_stack.setFixedHeight(self._formula_height)
+                self.result_presentation.setText("Grid")
+            else:
+                self._show_matrix_grid()
+            return
         self._prefer_formula = not self._prefer_formula
         self._apply_result_presentation()
 

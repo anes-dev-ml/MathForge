@@ -297,3 +297,27 @@ def test_graph_session_rejects_invalid_sequence_and_oversized_frame():
         )
         assert process.returncode == 2
         assert not process.stdout
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        [["1", "2"], ["3"]],
+        [["1/0"]],
+        [["__import__('os')"]],
+        [["tau0"]],
+        [["1"]] * 7,
+        [["2"]],  # last has valid shape but contradicts text
+    ],
+)
+def test_invalid_exact_matrix_result_cells(cells):
+    data = asdict(CalculationResult(Status.EXACT, "Matrix([[1]])"))
+    data["matrix_values"] = cells
+    with pytest.raises(ProtocolError):
+        decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+def test_matrix_result_requires_exact_status():
+    result = CalculationResult(Status.APPROXIMATE, "Matrix([[1]])", matrix_values=(("1",),))
+    with pytest.raises(ProtocolError):
+        encode_result(result)
