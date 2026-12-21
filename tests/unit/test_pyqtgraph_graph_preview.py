@@ -536,3 +536,48 @@ def test_fast_navigation_does_not_cancel_valid_inflight_analysis(app):
     finally:
         graph.set_active(False)
         graph.close()
+
+
+def test_fast_fit_y_clips_crossing_runs_in_both_directions(app):
+    pytest.importorskip("pyqtgraph")
+    from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
+
+    canvas = PyQtGraphPreview(fast=True)
+    try:
+        canvas.set_curve(1, (((10, 10), (-10, -10)),), "#A5A6FF")
+        canvas.set_view((-1, 1), (20, 30))
+        canvas.fit_y()
+        assert canvas.get_view()[1][0] < -0.9
+        assert canvas.get_view()[1][1] > 0.9
+        canvas.set_curve(1, (((-10, -10), (-5, -5)), ((5, 5), (10, 10))), "#A5A6FF")
+        canvas.set_view((-1, 1), (20, 30))
+        canvas.fit_y()
+        assert canvas.get_view()[1] == (20, 30)
+    finally:
+        canvas.close()
+
+
+def test_fast_implicit_pair_inspects_both_ordinates(app):
+    pytest.importorskip("pyqtgraph")
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.live.setChecked(False)
+        graph.inputs[0].setText("x^2+y^2=4")
+        other = graph.add_row("x=0")
+        graph.requested.connect(lambda req: graph.finish(calculate(req)))
+        graph.plot()
+        graph.analyze_button.click()
+        panel = graph.analysis_panel
+        panel.scope.setCurrentIndex(panel.scope.findData(f"{graph.rows[0].key},{other.key}"))
+        assert {(p.x, p.y) for p, _ in graph.canvas._landmarks} == {(0, -2), (0, 2)}
+        for i, (point, label) in enumerate(graph.canvas._landmarks):
+            graph.canvas.pin_nearest(*graph.canvas._display(np.array([(point.x, point.y)]))[0])
+            assert panel.landmarks.currentIndex() == i + 1
+            assert panel.detail.text() == label
+    finally:
+        graph.set_active(False)
+        graph.close()

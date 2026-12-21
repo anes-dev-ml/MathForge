@@ -28,6 +28,22 @@ def nearest_on_run(xy, display, target):
     return float(distances[i]), xy[i] + (xy[i + 1] - xy[i]) * t[i]
 
 
+def visible_y_samples(run, x_bounds):
+    """Return vertices and clipped boundary crossings from one connected run."""
+    left, right = x_bounds
+    xs, ys = run[:, 0], run[:, 1]
+    values = [ys[(xs >= left) & (xs <= right)]]
+    x0, x1 = xs[:-1], xs[1:]
+    y0, y1 = ys[:-1], ys[1:]
+    # A segment can span the entire visible interval without an interior vertex.
+    # Strict inequalities avoid duplicating vertices exactly on a viewport edge.
+    for edge in (left, right):
+        crosses = ((x0 < edge) & (edge < x1)) | ((x1 < edge) & (edge < x0))
+        t = (edge - x0[crosses]) / (x1[crosses] - x0[crosses])
+        values.append(y0[crosses] + t * (y1[crosses] - y0[crosses]))
+    return np.concatenate(values)
+
+
 # Coverage margin is deliberately modest: the worker retains its original budgets.
 VIEW_MARGIN = 0.25
 MIN_BUFFER_HEADROOM = 0.05

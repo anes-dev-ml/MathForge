@@ -718,3 +718,69 @@ protocol change, or dependency is introduced by this slice.
 Regression coverage exercises local filters, stable source identities,
 marker selection and moving the viewport while analysis is active. Native
 Windows interaction QA remains required.
+
+### 2D-10 / 2D-11 — Exact landmark coverage and viewport fitting
+
+The solver now recognizes selected repeated factors, positive bounded powers,
+absolute-value zero sets and single affine exponential/logarithmic equations.
+This recovers some tangencies without searching for small floating-point
+residuals. A constant multiple of an absolute value plus a constant also
+provides strict extrema at isolated zeros in the interior of its domain.
+The original function guards and full-equation checks remain active.
+
+For small rational implicit equations, the engine can solve line/conic
+systems, conic pairs whose quadratic terms eliminate to a line, and pairs
+with only x², y² and constant terms. It verifies both original equations,
+preserves distinct ordinates at the same x, and rejects coincident/shared
+components. Regular conic horizontal tangents are classified from
+y'' = -P_xx/P_y only when that derivative has a definite nonzero sign.
+The implicit system budget is 16 per analysis phase, degree at most two,
+with bounded rational coefficients. General conic pairs, higher-degree
+systems, singularities and unresolved numerical tangencies are not guaranteed;
+the analysis remains explicitly partial. No new library or wire format.
+
+Both renderers now use the same visible-segment clipping for Fit Y. Previously
+the percentile fit could ignore a segment traversing the entire visible x
+range without a sampled vertex inside it. The revised fit includes actual
+boundary intersections and never connects independent runs.
+
+Linux engine diagnostic, 8 warm repetitions, x range [-5, 5] (not UI FPS or
+Windows worker latency; run during regression testing):
+
+| Workload | Prior median | Updated median | Prior / updated landmarks |
+|---|---:|---:|---:|
+| sin, circle, parabola, line | 126.95 ms | 141.92 ms | 21 / 23 |
+| two circles and vertical line | 14.03 ms | 38.53 ms | 5 / 14 |
+| squared exponential, zero, absolute value | 49.64 ms | 50.29 ms | 7 / 10 |
+
+The extra analysis work is intentional; plotting/trace do not call the new
+solver. Keep the existing worker and renderer benchmarks as separate
+regression gates. The fast renderer remains opt-in pending native Windows
+validation and packaging qualification.
+
+Final Linux offscreen diagnostic (Qt 6.8.3, Python 3.12.16, NumPy 2.3.5,
+Matplotlib 3.10.8; these differ from the pinned Windows numerical versions):
+6 navigation iterations, 20 render iterations.
+
+| Workload | Warm worker p50 / p95 |
+|---|---:|
+| Plot | 8.85 / 9.35 ms |
+| Derivative | 6.39 / 22.75 ms |
+| Analyze | 106.21 / 118.69 ms |
+| Moving plot | 9.36 / 10.52 ms |
+
+One retained PID and no retirements per workload.
+
+| Rendering | Matplotlib p50 / p95 | Fast Qt p50 / p95 |
+|---|---:|---:|
+| Pan, no overlays | 26.14 / 28.37 ms | 18.19 / 21.34 ms |
+| Pan, overlays | 28.97 / 35.10 ms | 16.07 / 18.34 ms |
+| Trace, no overlays | 3.04 / 4.73 ms | 14.75 / 16.15 ms |
+| Trace, overlays | 2.66 / 5.02 ms | 14.60 / 15.79 ms |
+
+The fast canvas still has a trace disadvantage versus Matplotlib's blitted
+pin, and the offscreen timings do not establish native Windows frame rates.
+841 non-release tests passed, then the extra implicit-pair UI regression
+and 3 separate release checks passed (845 distinct tests). The binary icon
+and icon-dependent smoke checks were unavailable in the text-only checkout;
+native Windows and frozen-build qualification are still required.
