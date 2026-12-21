@@ -1620,3 +1620,117 @@ def test_calculator_recent_history_read_failure_is_nonfatal(window, monkeypatch)
     assert window.calculator_history.message.text() == (
         "Recent calculations unavailable. Check the Library."
     )
+
+
+def test_shared_templates_context_and_placeholder_navigation(window):
+    tools = window.math_input_tools
+    window.expression_input.setFocus()
+    tools.quick_buttons["fraction"].click()
+    assert window.expression_input.text() == "()/()"
+    assert window.expression_input.cursorPosition() == 1
+    QTest.keyClicks(window.expression_input, "2")
+    QTest.keyClick(window.expression_input, Qt.Key.Key_Space, Qt.KeyboardModifier.ControlModifier)
+    assert window.expression_input.cursorPosition() == 5
+    QTest.keyClicks(window.expression_input, "3")
+    assert window.expression_input.text() == "(2)/(3)"
+    window.calculate_button.click()
+    assert window._result.text == "2/3"
+    window.algebra_nav.click()
+    assert tools.quick_tools.isVisible()
+    assert not tools.quick_buttons["sqrt"].isVisible()
+    assert not tools.functions_button.isVisible()
+    next(action for action in tools.variable_menu.actions() if action.text() == "y").trigger()
+    assert window.expression_input.text() == "y"
+    window.expression_input.selectAll()
+    tools.quick_buttons["square"].click()
+    assert window.expression_input.text() == "(y)^2"
+    window.expression_input.undo()
+    assert window.expression_input.text() == "y"
+    window.calculus_nav.click()
+    window.calculus_fields.variable.setCurrentText("t")
+    assert [action.text() for action in tools.variable_menu.actions()] == ["t"]
+    tools.variable_menu.actions()[0].trigger()
+    window.expression_input.selectAll()
+    next(
+        action for action in tools.functions_button.menu().actions() if action.text() == "exp"
+    ).trigger()
+    assert window.expression_input.text() == "exp(t)"
+
+
+def test_visual_shorthand_calculator_and_algebra(window):
+    window.expression_input.setText("2³·3")
+    window.calculate_button.click()
+    assert window._result.text == "24"
+    assert window._result.status.value == "exact"
+    window.expression_input.setText("√(9)+2²")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "7"
+    window.algebra_nav.click()
+    window.expression_input.setText("x²+x²")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "2*x**2"
+
+
+def test_result_presentation_switch_does_not_recalculate(window):
+    window.expression_input.setText("1/3")
+    window.calculate_button.click()
+    assert window.result_stack.currentWidget() is window.math_view
+    assert window.result_presentation.isVisible()
+    window.result_presentation.click()
+    assert window.result_stack.currentWidget() is window.result_output
+    assert window.result_output.toPlainText() == "1/3"
+    assert window.result_presentation.text() == "Formula"
+    assert len(window._store.entries("history")) == 1
+    window.result_presentation.click()
+    assert window.result_stack.currentWidget() is window.math_view
+    window.expression_input.setText("1/0")
+    window.calculate_button.click()
+    assert not window.result_presentation.isVisible()
+    assert window.result_stack.currentWidget() is window.result_output
+    assert not window.copy_button.isEnabled()
+
+
+def test_preview_refresh_clears_stale_formula_and_resizes(window):
+    tools = window.math_input_tools
+    window.expression_input.setText("(1/2)/(3/4)")
+    _wait_until(lambda: tools.preview_scroll.isVisible())
+    height = tools.preview_scroll.height()
+    assert height > 58
+    assert tools.preview.pixmap() is not None and not tools.preview.pixmap().isNull()
+    window.expression_input.setText("√2")
+    assert not tools.preview_scroll.isVisible()
+    _wait_until(lambda: tools.message.text().startswith("Syntax:"))
+    assert not tools.preview_scroll.isVisible()
+    window.expression_input.clear()
+    assert not tools.preview_slot.isVisible()
+
+
+def test_direct_math_raster_has_visible_glyphs_and_transparent_background(app):
+    from mathforge.ui.math_renderer import render_math
+
+    pixmap = render_math(r"\frac{1}{2}")
+    assert pixmap is not None and not pixmap.isNull()
+    image = pixmap.toImage()
+    alphas = [
+        image.pixelColor(x, y).alpha() for x in range(image.width()) for y in range(image.height())
+    ]
+    assert min(alphas) == 0
+    assert max(alphas) > 200
+    assert render_math(r"\notSupportedMathCommand") is None
+    assert render_math("x" * 257) is None
+
+
+def test_tall_result_expands_then_returns_to_base_height(window):
+    from mathforge.application.calculator import CalculationResult, CalculationStatus
+
+    base_height = window.result_stack.height()
+    formula = r"\frac{\frac{1}{2}}{\frac{3}{4}}"
+    window._render_math_result(CalculationResult(CalculationStatus.EXACT, "2/3", latex=formula))
+    assert window.result_stack.currentWidget() is window.math_view
+    assert window.result_stack.height() > base_height
+    assert window.result_stack.height() <= 240
+    window.expression_input.setText("2+2")
+    assert window.result_stack.height() == base_height
+    assert not window.result_presentation.isVisible()

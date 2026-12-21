@@ -134,3 +134,43 @@ def test_scientific_transport_and_disk_version_are_separate(tmp_path):
         assert reopened.entries("preset")[0].request == request
     finally:
         reopened.close()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("2+3*4", r"2 + 3 \cdot 4"),
+        ("(2+3)*4", r"\left(2 + 3\right) \cdot 4"),
+        ("2-(3-4)", r"2 - \left(3 - 4\right)"),
+        ("-2^2", r"-{2}^{2}"),
+        ("(-2)^2", r"{\left(-2\right)}^{2}"),
+        ("(2^3)^2", r"{\left({2}^{3}\right)}^{2}"),
+        ("2^3^2", r"{2}^{{3}^{2}}"),
+        ("(1/2)^2", r"{\left(\frac{1}{2}\right)}^{2}"),
+        ("sqrt(2)+1/2", r"\sqrt{2} + \frac{1}{2}"),
+        ("-(2+3)", r"-\left(2 + 3\right)"),
+    ],
+)
+def test_preview_preserves_precedence_without_redundant_grouping(source, expected):
+    assert inspect_math_input(source).latex == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "normalized", "result"),
+    [
+        ("√(9)+2²", "sqrt(9)+2^2", "7"),
+        ("2³·3", "2^3*3", "24"),
+        ("(1+2)²", "(1+2)^2", "9"),
+        ("-2²", "-2^2", "-4"),
+        ("2²π", "2^2*pi", "4*pi"),
+    ],
+)
+def test_editor_visual_shorthand_preserves_calculation(source, normalized, result):
+    assert inspect_math_input(source).normalized == normalized
+    assert calculate(CalculationRequest(source, Op.SCIENTIFIC)).text == result
+
+
+@pytest.mark.parametrize("source", ["²2", "2²³", "2²3", "2² ^3", "2^3²", "√2", "sin²"])
+def test_ambiguous_visual_shorthand_is_rejected(source):
+    with pytest.raises(InvalidExpression):
+        inspect_math_input(source)

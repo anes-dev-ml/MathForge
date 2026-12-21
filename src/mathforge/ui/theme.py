@@ -128,6 +128,11 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["accent"]};
     }}
+    QPushButton#mathQuickKey, QPushButton#resultPresentation {{
+        padding: 5px 9px;
+        min-height: 20px;
+        font-size: 13px;
+    }}
     QPushButton#keypadToggle {{
         padding: 4px 8px;
         color: {COLORS["muted"]};

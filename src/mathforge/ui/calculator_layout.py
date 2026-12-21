@@ -132,6 +132,12 @@ class CalculatorBody(QWidget):
         split = self.calculator_mode and self.width() >= CALCULATOR_SPLIT_WIDTH
         direction = QBoxLayout.Direction.LeftToRight if split else QBoxLayout.Direction.TopToBottom
         if self.columns.direction() != direction:
+            # While split, the combined minimum hints must not prevent the
+            # body itself from shrinking far enough to enter stacked mode.
+            self.workbench.setSizePolicy(
+                QSizePolicy.Policy.Ignored if split else QSizePolicy.Policy.Preferred,
+                QSizePolicy.Policy.Preferred,
+            )
             self.columns.setDirection(direction)
         if split:
             self.history.setMaximumWidth(280)
