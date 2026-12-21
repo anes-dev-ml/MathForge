@@ -979,3 +979,33 @@ def test_parametric_template_mixed_rows_trace_and_viewport_independence(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.size().width() == 760
+
+
+def test_polar_template_and_viewport_trace_and_parameters(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].clear()
+    graph.polar_button.click()
+    row = graph.rows[-1]
+    assert row.expression.text().startswith("polar(")
+    row.expression.setText("polar(a,0,2*pi)")
+    graph.parameters["a"].setValue(-20)
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    curve = graph._result.graph_series[0]
+    assert curve.relation == "polar"
+    assert curve.segments[0][0] == (-2, 0)
+    result = graph._result
+    graph.canvas.set_view((-3, 3), (-3, 3))
+    assert graph._result is result
+    graph.canvas.draw()
+    px, py = graph.canvas.axes.transData.transform((-2, 0))
+    pinned = graph.canvas.pin_nearest(px, py)
+    assert pinned[0] == row.key
+    assert "Boundary" not in graph.canvas.annotation.get_text()
+    graph.calculus_toggle.click()
+    assert graph.calculus_panel.source.count() == 0
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.size().width() == 760

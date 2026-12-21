@@ -30,7 +30,7 @@ from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_X,
     MAX_Y,
-    is_parametric,
+    is_parameter_path,
     validate_viewport,
 )
 from mathforge.engine.math_input import inspect_math_input
@@ -115,7 +115,7 @@ def analyze_graph(expressions, lower, upper):
     partial = False
     for i, expression in enumerate(expressions):
         try:
-            if is_parametric(expression):
+            if is_parameter_path(expression):
                 partial = True
                 continue
             explicit = explicit_expression(expression)

@@ -166,6 +166,18 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Parametric worker or closed curve failed.",
         )
         checks.append("parametric curve worker and canvas")
+        graph.inputs[0].setText("polar(-2,0,pi)")
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        curve = graph._result.graph_series[0]
+        _require(
+            curve.relation == "polar"
+            and curve.segments[0][0] == (-2, 0)
+            and abs(curve.segments[0][-1][0] - 2) < 1e-9
+            and graph.canvas._artists[graph.rows[0].key],
+            "Polar worker or negative-radius canvas failed.",
+        )
+        checks.append("polar curve worker and canvas")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

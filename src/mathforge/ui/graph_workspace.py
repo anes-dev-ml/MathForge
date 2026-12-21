@@ -32,8 +32,11 @@ from mathforge.engine.graph_relations import is_relation, normalize_graph_side, 
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_X,
+    is_parameter_path,
     is_parametric,
+    is_polar,
     normalize_parametric,
+    normalize_polar,
     validate_viewport,
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
@@ -89,7 +92,10 @@ class GraphRow(QFrame):
         self.expression = QLineEdit(text)
         self.expression.setObjectName("graphFunctionInput")
         self.expression.setPlaceholderText("e.g. x^2, x^2+y^2=25")
-        self.expression.setToolTip("Function, relation or param(x(t), y(t), t_min, t_max)")
+        self.expression.setToolTip(
+            "Function, relation, param(x(t), y(t), t_min, t_max) "
+            "or polar(r(theta), theta_min, theta_max)"
+        )
         self.expression.setMaxLength(512)
         layout.addWidget(self.expression)
         self.note = QLabel()
@@ -211,7 +217,15 @@ class GraphWorkspace(QWidget):
         self.parametric_button.clicked.connect(
             lambda: self.add_row("param(cos(t), sin(t), 0, 2*pi)")
         )
-        left.addWidget(self.parametric_button)
+        self.polar_button = QPushButton("+ Polar")
+        self.polar_button.setToolTip(
+            "Insert a polar curve: polar(r(theta), theta_min, theta_max), in radians"
+        )
+        self.polar_button.clicked.connect(lambda: self.add_row("polar(3*cos(5*theta), 0, 2*pi)"))
+        path_actions = QHBoxLayout()
+        path_actions.addWidget(self.parametric_button, 1)
+        path_actions.addWidget(self.polar_button, 1)
+        left.addLayout(path_actions)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
         self.rows_scroll.setObjectName("workspaceScroll")
@@ -387,6 +401,7 @@ class GraphWorkspace(QWidget):
     def _buttons(self):
         self.add_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         self.parametric_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
+        self.polar_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         for index, row in enumerate(self.rows, 1):
             row.expression.setAccessibleName(f"Expression {index}")
         has_input = any(
@@ -423,7 +438,9 @@ class GraphWorkspace(QWidget):
 
     def _expression(self, text):
         try:
-            if is_parametric(text):
+            if is_polar(text):
+                normalized = normalize_polar(text, parameters=True)
+            elif is_parametric(text):
                 normalized = normalize_parametric(text, parameters=True)
             else:
                 relation = split_relation(text)
@@ -587,7 +604,7 @@ class GraphWorkspace(QWidget):
         viewport_dependent = any(
             row.visible_curve.isChecked()
             and row.expression.text().strip()
-            and not is_parametric(row.expression.text())
+            and not is_parameter_path(row.expression.text())
             for row in self.rows
         )
         changed = (viewport_dependent and new_x != self._last_x) or (

@@ -398,3 +398,29 @@ def test_parametric_document_v5_roundtrip_and_legacy_isolation(tmp_path):
         assert store.entries("preset")[0].request == request
     finally:
         store.close()
+
+
+def test_polar_document_v6_roundtrip_and_older_readers_reject(tmp_path):
+    request = CalculationRequest(
+        "",
+        Op.GRAPH,
+        graph_functions=("polar(3*cos(5*t),0,2*pi)", "param(t,t,0,1)", "x"),
+        graph_y_lower=-4,
+        graph_y_upper=4,
+    )
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 6
+    assert decode_saved_request(raw) == request
+    for version in (4, 5):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":6', f'"document_version":{version}'.encode())
+            )
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    store = PreviewStore(tmp_path / "polar.sqlite3")
+    try:
+        store.save_preset("Rose", request, ("#A5A6FF", "#6ED6A0", "#F5BE76"))
+        assert store.entries("preset")[0].request == request
+    finally:
+        store.close()
