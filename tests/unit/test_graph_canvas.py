@@ -108,3 +108,19 @@ def test_pan_changes_spine_position_only_when_zero_leaves_view(app, monkeypatch)
         assert calls[1:] == [("left", ("data", 0)), ("bottom", ("outward", 0))]
     finally:
         canvas.close()
+
+
+def test_fit_y_uses_clipped_visible_segments_without_joining_gaps(app):
+    canvas = GraphCanvas()
+    try:
+        canvas.set_curve(1, (((-10, -10), (10, 10)),), "#A5A6FF")
+        canvas.set_view((-1, 1), (20, 30))
+        canvas.fit_y()
+        assert canvas.get_view()[1][0] < -0.9
+        assert canvas.get_view()[1][1] > 0.9
+        canvas.set_curve(1, (((-10, -10), (-5, -5)), ((5, 5), (10, 10))), "#A5A6FF")
+        canvas.set_view((-1, 1), (20, 30))
+        canvas.fit_y()
+        assert canvas.get_view()[1] == (20, 30)
+    finally:
+        canvas.close()

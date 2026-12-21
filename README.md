@@ -168,8 +168,8 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   changes trigger live relation resampling. Contours are approximate and small
   features, tangencies or isolated points may be missed. Non-polynomial implicit
   relations and chained inequalities are not supported; explicit `y=f(x)`
-  still uses the original adaptive sampler. Analyze skips implicit relations
-  and reports partial results.
+  still uses the original adaptive sampler. Analyze supports selected exact
+  implicit landmarks and reports partial results for general implicit relations.
 
 - Live plotting coalesces edits and viewport changes; **Plot now** records a
   history entry, while **Refresh** and live updates do not. Disable Live for
@@ -177,10 +177,11 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 - Drag to pan, scroll to zoom around the cursor, and click near a curve to
   pin an approximate coordinate on its sampled polyline. Click away to clear.
 - Use Reset, Fit Y (robust percentile fit), 1:1 (equal units), and Bounds
-  for explicit x/y limits. X bounds are limited to ±10000; minimum width
+  for explicit x/y limits. Fit Y clips connected segments at the visible x
+  boundaries, including segments with no visible sampled vertex. X bounds are limited to ±10000; minimum width
   is 0.001. Collapse Expressions to maximize the canvas.
 - **Analyze** toggles persistent analysis of all current visible plotted
-  explicit functions and the x range. Zooming or panning keeps known valid
+  expressions and the x range. Zooming or panning keeps known valid
   landmarks; completed exact results are reused inside their analyzed range.
   Expanding the range or moving a partial numerical analysis schedules a
   cancellable refresh after the gesture settles. This also works with Live off
@@ -188,14 +189,19 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   analysis resumes after the next successful plot. Click **Analyze on** to
   switch it off. Gold landmarks and a keyboard-accessible
   selector show roots, pairwise intersections and strict interior extrema.
-  Bounded rational-polynomial and single affine trigonometric equations retain
-  exact solutions. Other supported real functions can use a bounded numerical
+  Filter the existing results by expression or pair, landmark type, and
+  exact/estimated precision. Bounded rational-polynomial and single affine
+  trigonometric, exponential and logarithmic equations retain exact solutions
+  where supported. Exact zero-set reductions can also recover repeated roots
+  and simple absolute-value cusps. Other supported real functions can use a bounded numerical
   crossing search with domain checks and direct equation evaluation; estimates
   are marked ≈. Numerical search may miss tangencies or unresolved intervals.
   Coincident curves, unsupported equations, unproved candidates and budget
-  omissions produce a partial-analysis note. Nonsmooth extrema and general
-  implicit, piecewise and parameter-path analysis are not covered. At most 24
-  solutions per equation and 128 landmarks overall.
+  omissions produce a partial-analysis note. Selected conic/line and conic
+  pairs have exact intersections; regular horizontal tangents of conics can
+  yield branch extrema. General implicit pairs, singularities, other nonsmooth
+  extrema, inequalities, piecewise and parameter-path analysis remain partial
+  or unsupported. At most 24 solutions per equation and 128 landmarks overall.
 - Select **+ Parametric** to insert an editable curve
   `param(cos(t), sin(t), 0, 2*pi)`. The four arguments are x(t), y(t),
   lower t and upper t. Both coordinates accept the real function grammar

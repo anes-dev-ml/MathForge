@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QPainterPath
 from PySide6.QtWidgets import QGraphicsPathItem
 
 from mathforge.engine.graphing import MAX_X, MIN_WIDTH
-from mathforge.ui.graph_geometry import bounded_view, nearest_on_run
+from mathforge.ui.graph_geometry import bounded_view, nearest_on_run, visible_y_samples
 from mathforge.ui.theme import COLORS
 
 
@@ -104,9 +104,7 @@ class PyQtGraphPreview(pg.PlotWidget):
     def fit_y(self):
         xl, _ = self.get_view()
         values = [
-            run[(run[:, 0] >= xl[0]) & (run[:, 0] <= xl[1]), 1]
-            for runs, _, _ in self._curves.values()
-            for run in runs
+            visible_y_samples(run, xl) for runs, _, _ in self._curves.values() for run in runs
         ]
         if values:
             values = np.concatenate(values)

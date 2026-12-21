@@ -149,3 +149,71 @@ def test_video_workload_analyzes_circle_line_and_explicit_functions():
 def test_implicit_intersections_preserve_holes_and_ignore_inequalities():
     points, _ = analyze_graph(("x=1", "(x^2-1)/(x-1)", "x^2+y^2<=4"), -3, 3)
     assert not any(p.kind == "intersection" for p in points)
+
+
+def test_exact_implicit_circle_intersections_and_branch_extrema():
+    points, partial = analyze_graph(("x^2+y^2=4", "(x-2)^2+y^2=4"), -3, 5)
+    assert partial  # General implicit singularities and pairs remain partial.
+    hits = [p for p in points if p.kind == "intersection"]
+    assert {(p.exact_x, p.exact_y) for p in hits} == {("1", "-sqrt(3)"), ("1", "sqrt(3)")}
+    assert all(not p.approximate and p.rows == (0, 1) for p in hits)
+    assert {(p.kind, p.x, p.y) for p in points if p.rows == (0,) and p.kind != "root"} == {
+        ("minimum", 0, -2),
+        ("maximum", 0, 2),
+    }
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ("x=2", {(2, 0)}),
+        ("x=0", {(0, -2), (0, 2)}),
+        ("(x-4)^2+y^2=4", {(2, 0)}),
+        ("x^2+y^2=9", set()),
+        ("2x^2+2y^2=8", set()),
+    ],
+)
+def test_implicit_tangent_vertical_disjoint_and_coincident(other, expected):
+    points, _ = analyze_graph(("x^2+y^2=4", other), -5, 5)
+    assert {(p.x, p.y) for p in points if p.kind == "intersection"} == expected
+
+
+def test_axis_aligned_conics_and_viewport_clipping():
+    points, _ = analyze_graph(("x^2+y^2=5", "x^2+2y^2=6"), 0, 3)
+    assert {(p.x, p.y) for p in points if p.kind == "intersection"} == {(2, -1), (2, 1)}
+
+
+def test_exact_factor_tangencies_no_near_miss_or_cancelled_hole():
+    points, _ = analyze_graph(("(exp(x)-2)^2", "0", "(exp(x)-2)^2+1/1000000"), -2, 2)
+    hits = [p for p in points if p.kind == "intersection"]
+    assert [(p.rows, p.exact_x, p.exact_y, p.approximate) for p in hits] == [
+        ((0, 1), "log(2)", "0", False)
+    ]
+    points, _ = analyze_graph(("(sin(x)^2)/x", "0"), -2, 2)
+    assert not any(p.kind in ("root", "intersection") for p in points)
+
+
+def test_absolute_value_cusp_is_a_strict_extremum():
+    points, _ = analyze_graph(("2-abs(x-1)", "abs(x^2-1)"), -3, 3)
+    assert any(
+        p.kind == "maximum" and p.rows == (0,) and p.x == 1 and p.y == 2 and not p.approximate
+        for p in points
+    )
+    assert {(p.x, p.y) for p in points if p.rows == (1,) and p.kind == "minimum"} == {
+        (-1, 0),
+        (1, 0),
+    }
+
+
+def test_implicit_landmarks_roundtrip_with_shared_abscissa():
+    result = calculate(
+        CalculationRequest(
+            "",
+            CalculationOperation.GRAPH_ANALYSIS,
+            graph_functions=("x^2+y^2=4", "x=0"),
+            graph_lower=-3,
+            graph_upper=3,
+        )
+    )
+    assert decode_result(encode_result(result)) == result
+    assert len([p for p in result.graph_landmarks if p.kind == "intersection"]) == 2

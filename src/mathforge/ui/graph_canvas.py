@@ -9,7 +9,7 @@ from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 from PySide6.QtCore import Signal
 
 from mathforge.engine.graphing import MAX_X, MIN_WIDTH
-from mathforge.ui.graph_geometry import bounded_view, nearest_on_run
+from mathforge.ui.graph_geometry import bounded_view, nearest_on_run, visible_y_samples
 from mathforge.ui.theme import COLORS
 
 
@@ -139,7 +139,7 @@ class GraphCanvas(FigureCanvasQTAgg):
         for lines in self._artists.values():
             for line in lines:
                 xs, ys = np.asarray(line.get_xdata()), np.asarray(line.get_ydata())
-                segments.append(ys[(xs >= lo_x) & (xs <= hi_x)])
+                segments.append(visible_y_samples(np.column_stack((xs, ys)), (lo_x, hi_x)))
         if not segments:
             return
         values = np.concatenate(segments)
