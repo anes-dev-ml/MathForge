@@ -20,7 +20,7 @@ from mathforge.ui.math_renderer import render_math
 class MathInputTools(QWidget):
     """A lightweight companion to QLineEdit; does not run mathematical evaluation."""
 
-    def __init__(self, editor: QLineEdit) -> None:
+    def __init__(self, editor: QLineEdit, *, separate_keypad: bool = False) -> None:
         super().__init__()
         self.editor = editor
         self.workspace = "calculator"
@@ -48,7 +48,12 @@ class MathInputTools(QWidget):
         self.keypad_toggle = QPushButton("Hide keypad")
         self.keypad_toggle.setObjectName("keypadToggle")
         self.keypad_toggle.clicked.connect(self._toggle_keypad)
-        layout.addWidget(self.keypad_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.keypad_panel = QWidget()
+        self.keypad_panel.setObjectName("calculatorKeypad")
+        keypad_layout = QVBoxLayout(self.keypad_panel)
+        keypad_layout.setContentsMargins(0, 0, 0, 0)
+        keypad_layout.setSpacing(8)
+        keypad_layout.addWidget(self.keypad_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
         self._compact = False
         self._keypad_open = True
         self.keypad = QWidget()
@@ -89,12 +94,20 @@ class MathInputTools(QWidget):
             button.setAccessibleName(f"Insert {label}")
             button.setToolTip(f"Insert {label}")
             button.setObjectName("mathKey")
+            role = (
+                "number"
+                if template.isdigit() or template == "."
+                else ("operator" if template in ("/", "*", "-", "+", "^") else "function")
+            )
+            button.setProperty("keyRole", role)
             button.clicked.connect(lambda _checked=False, value=template: self.insert(value))
             row, col = divmod(i, 5)
             keys.addWidget(button, row, col)
             keys.setColumnStretch(col, 1)
             self.buttons[template] = button
-        layout.addWidget(self.keypad)
+        keypad_layout.addWidget(self.keypad)
+        if not separate_keypad:
+            layout.addWidget(self.keypad_panel)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(180)
@@ -106,7 +119,7 @@ class MathInputTools(QWidget):
         self.variable = variable
         supported = workspace in ("calculator", "algebra", "calculus")
         self.setVisible(supported)
-        self.keypad_toggle.setVisible(workspace == "calculator")
+        self.keypad_panel.setVisible(workspace == "calculator")
         self._update_keypad()
         self.schedule_preview()
 

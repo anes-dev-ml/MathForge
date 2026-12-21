@@ -226,3 +226,21 @@ def test_summaries_include_critical_inputs():
     assert "0 to 2" in request_summary(request)
     request = CalculationRequest("", Op.MATRIX_MULTIPLY, matrix_a=(("1",),), matrix_b=(("2",),))
     assert "B =" in request_summary(request)
+
+
+def test_filtered_recent_entries_do_not_change_full_library(store):
+    for expression, operation in (
+        ("1+1", Op.ARITHMETIC),
+        ("x+1", Op.SIMPLIFY),
+        ("2+2", Op.ARITHMETIC),
+        ("x+2", Op.SIMPLIFY),
+        ("3+3", Op.ARITHMETIC),
+    ):
+        store.record(
+            CalculationRequest(expression, operation), CalculationResult(Status.EXACT, "2")
+        )
+    recent = store.entries("history", operations=frozenset((Op.ARITHMETIC,)), max_entries=2)
+    assert [entry.request.expression for entry in recent] == ["3+3", "2+2"]
+    assert len(store.entries("history")) == 5
+    with pytest.raises(StorageError):
+        store.entries("history", max_entries=0)

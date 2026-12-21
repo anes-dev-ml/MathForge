@@ -41,6 +41,7 @@ from mathforge.storage.local_store import (
 )
 from mathforge.ui.advanced_fields import OPERATIONS, PLACEHOLDERS, AdvancedFields
 from mathforge.ui.calculation_worker import CalculationWorker
+from mathforge.ui.calculator_layout import CALCULATOR_MAX_WIDTH, CalculatorBody, CalculatorHistory
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import EquationFields
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS
@@ -175,8 +176,12 @@ class MainWindow(QMainWindow):
     def _build_workspace(self) -> QWidget:
         workspace = QWidget()
         workspace.setObjectName("workspace")
-        layout = QVBoxLayout(workspace)
-        layout.setContentsMargins(24, 20, 24, 20)
+        outer = QVBoxLayout(workspace)
+        outer.setContentsMargins(24, 20, 24, 20)
+        self.workspace_content = QWidget()
+        outer.addWidget(self.workspace_content, alignment=Qt.AlignmentFlag.AlignTop)
+        layout = QVBoxLayout(self.workspace_content)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
 
         self.page_title = QLabel("Calculator")
@@ -230,7 +235,7 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self._clear_expression)
         input_row.addWidget(self.clear_button)
         card_layout.addLayout(input_row)
-        self.math_input_tools = MathInputTools(self.expression_input)
+        self.math_input_tools = MathInputTools(self.expression_input, separate_keypad=True)
         card_layout.addWidget(self.math_input_tools)
         self.matrix_fields = MatrixFields()
         self.matrix_fields.hide()
@@ -253,7 +258,10 @@ class MainWindow(QMainWindow):
         self.cancel_button.hide()
         action_row.addWidget(self.cancel_button)
         card_layout.addLayout(action_row)
-        layout.addWidget(card)
+        self.calculator_history = CalculatorHistory()
+        self.calculator_history.restore_requested.connect(self._restore_entry)
+        self.calculator_body = CalculatorBody(self.calculator_history)
+        self.calculator_body.workbench_layout.addWidget(card)
 
         result_card = QFrame()
         result_card.setObjectName("card")
@@ -317,7 +325,15 @@ class MainWindow(QMainWindow):
         self.result_note.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.result_note.hide()
         result_layout.addWidget(self.result_note)
-        layout.addWidget(result_card)
+        self.calculator_body.workbench_layout.addWidget(result_card)
+        self.keypad_card = QFrame()
+        self.keypad_card.setObjectName("card")
+        keypad_layout = QVBoxLayout(self.keypad_card)
+        keypad_layout.setContentsMargins(16, 12, 16, 16)
+        keypad_layout.addWidget(self.math_input_tools.keypad_panel)
+        self.calculator_body.workbench_layout.addWidget(self.keypad_card)
+        self.calculator_body.workbench_layout.addStretch()
+        layout.addWidget(self.calculator_body)
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
         self.calculus_fields.changed.connect(self._operation_changed)
@@ -365,6 +381,14 @@ class MainWindow(QMainWindow):
             return
         self.pages.setCurrentWidget(self.workspace_scroll)
         self.page_title.setText(workspace.capitalize())
+        calculator_mode = workspace == "calculator"
+        self.workspace_content.setMaximumWidth(
+            CALCULATOR_MAX_WIDTH if calculator_mode else 16777215
+        )
+        self.keypad_card.setVisible(calculator_mode)
+        self.calculator_body.set_calculator_mode(calculator_mode)
+        if calculator_mode:
+            self._refresh_calculator_history()
         self.reuse_button.setVisible(workspace == "calculator")
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
@@ -638,6 +662,9 @@ class MainWindow(QMainWindow):
             self._update_draft_state(self.expression_input.text())
         self.statusBar().showMessage("Inputs restored; calculate when ready")
 
+    def _refresh_calculator_history(self) -> None:
+        self.calculator_history.refresh(self._store, self._preferences.record_history)
+
     def _preferences_changed(self, preferences: Preferences) -> None:
         self._preferences = preferences
 
@@ -647,6 +674,8 @@ class MainWindow(QMainWindow):
         if request is not None and self._preferences.record_history:
             try:
                 self._store.record(request, result, colors)
+                if self._workspace == "calculator":
+                    self._refresh_calculator_history()
             except StorageError as error:
                 # Storage problems must never erase a valid mathematical result.
                 self.storage_indicator.setText("History not saved")
@@ -679,6 +708,8 @@ class MainWindow(QMainWindow):
             self.operation_choice,
             self.expression_input,
             self.math_input_tools,
+            self.keypad_card,
+            self.calculator_history,
         ):
             widget.setEnabled(not busy)
         self.clear_button.setEnabled(not busy and bool(self.expression_input.text()))

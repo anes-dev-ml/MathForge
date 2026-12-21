@@ -322,13 +322,23 @@ class LocalStore:
                 raise StorageError("Preset limit reached. Delete a preset first.")
             return self._insert(db, "preset", title, request, colors)
 
-    def entries(self, kind: str, *, favorites_only: bool = False) -> list[Entry]:
+    def entries(
+        self,
+        kind: str,
+        *,
+        favorites_only: bool = False,
+        operations: frozenset[CalculationOperation] | None = None,
+        max_entries: int | None = None,
+    ) -> list[Entry]:
+        """Read newest first, optionally stopping after a bounded matching subset."""
         if kind not in ("history", "preset"):
             raise StorageError("Unknown entry category.")
         query = "SELECT * FROM entries WHERE kind=?"
         if favorites_only:
             query += " AND favorite=1"
         limit = MAX_PRESETS if kind == "preset" else MAX_HISTORY + MAX_FAVORITES
+        if max_entries is not None and not 1 <= max_entries <= limit:
+            raise StorageError("Invalid entry limit.")
         rows = self._read(query + " ORDER BY id DESC LIMIT ?", (kind, limit + 1))
         if len(rows) > limit:
             raise StorageError("Local data exceeds its entry limit.")
@@ -336,6 +346,8 @@ class LocalStore:
             entries = []
             for row in rows:
                 request = decode_saved_request(row["request"], legacy=self._legacy)
+                if operations is not None and request.operation not in operations:
+                    continue
                 if not isinstance(row["colors"], str) or len(row["colors"]) > 128:
                     raise ValueError("Invalid saved colors.")
                 colors_raw = json.loads(row["colors"])
@@ -368,6 +380,8 @@ class LocalStore:
                         bool(row["favorite"]),
                     )
                 )
+                if max_entries is not None and len(entries) >= max_entries:
+                    break
             return entries
         except (ValueError, TypeError, StorageError) as error:
             raise StorageError("A saved item is invalid or uses an unsupported version.") from error

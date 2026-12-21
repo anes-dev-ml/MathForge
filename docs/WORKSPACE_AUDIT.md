@@ -67,3 +67,30 @@ representative workloads. Expensive symbolic operations still need isolation,
 timeouts and memory caps. Do not move them to the GUI thread or extend the
 graph worker protocol indiscriminately. Measure on native Windows before
 deciding whether to generalize the retained worker to other operations.
+
+## Calculator reference workspace — UI milestone 1
+
+The Calculator is the reference for subsequent workspace refinements. Preserve
+the existing dark/gold palette, native Qt controls, navigation and exact result
+semantics. Do not replace the graph renderers or the Library.
+
+- Place the expression and primary action first, then the result, then the
+  optional keypad. Keep the keypad's existing syntax insertion and compact
+  height behavior.
+- Bound the Calculator content width to 1120 logical pixels. At a body width
+  of 820 logical pixels or more, show recent calculations on the right; below
+  that width, stack them underneath. Use the actual available workspace width,
+  not the monitor resolution.
+- Use the existing local history store, filtered to arithmetic and scientific
+  calculations. Show at most six records, newest first. Selecting a record and
+  choosing Use expression restores inputs without calculating or recording.
+  The Library remains the full history manager.
+- Keep the rest of the workspaces on their current layout. Their operation
+  controls and mathematical behavior will be reviewed in separate slices.
+
+Manual acceptance on Windows: check wide and compact sizes (including 760 ×
+480), sidebar collapse, keyboard focus, keypad insertion, exact/decimal results,
+copy and reuse, history restore, disabled recording, and switching to and back
+from other workspaces. Check long expressions and high-DPI displays. This is
+a layout/reference milestone, not a natural-math editor or a symbolic engine
+expansion. Those changes need separate correctness and performance reviews.
