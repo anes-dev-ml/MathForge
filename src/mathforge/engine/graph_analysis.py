@@ -35,6 +35,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
+from mathforge.engine.piecewise import is_piecewise
 
 MAX_LANDMARKS = 128
 MAX_SOLUTIONS = 24
@@ -115,7 +116,7 @@ def analyze_graph(expressions, lower, upper):
     partial = False
     for i, expression in enumerate(expressions):
         try:
-            if is_parameter_path(expression):
+            if is_parameter_path(expression) or is_piecewise(expression):
                 partial = True
                 continue
             explicit = explicit_expression(expression)

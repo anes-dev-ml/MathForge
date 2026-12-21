@@ -42,6 +42,7 @@ class GraphCanvas(FigureCanvasQTAgg):
         ax.set_ylim(-10, 10)
         self._artists = {}
         self._region_artists = {}
+        self._endpoint_artists = {}
         self._relation_keys = set()
         self._parameter_path_keys = set()
         self._drag = None
@@ -155,9 +156,9 @@ class GraphCanvas(FigureCanvasQTAgg):
         center = sum(yl) / 2
         self.set_view(xl, (center - half, center + half))
 
-    def set_curve(self, key, segments, color, *, relation="function", regions=()):
+    def set_curve(self, key, segments, color, *, relation="function", regions=(), endpoints=()):
         self.clear_pin()
-        if relation == "function":
+        if relation in ("function", "piecewise"):
             self._relation_keys.discard(key)
         else:
             self._relation_keys.add(key)
@@ -175,6 +176,24 @@ class GraphCanvas(FigureCanvasQTAgg):
             self.axes.add_patch(patch)
             patches.append(patch)
         self._region_artists[key] = patches
+        for marker in self._endpoint_artists.pop(key, []):
+            marker.remove()
+        markers = []
+        # Open markers paint over the line with the canvas background.
+        for x, y, closed in sorted(endpoints, key=lambda point: point[2]):
+            (marker,) = self.axes.plot(
+                [x],
+                [y],
+                marker="o",
+                linestyle="none",
+                markersize=6,
+                markeredgewidth=1.6,
+                markeredgecolor=color,
+                markerfacecolor=color if closed else COLORS["background"],
+                zorder=6,
+            )
+            markers.append(marker)
+        self._endpoint_artists[key] = markers
         lines = self._artists.setdefault(key, [])
         while len(lines) > len(segments):
             lines.pop().remove()
@@ -195,6 +214,8 @@ class GraphCanvas(FigureCanvasQTAgg):
         self._parameter_path_keys.discard(key)
         for patch in self._region_artists.pop(key, []):
             patch.remove()
+        for marker in self._endpoint_artists.pop(key, []):
+            marker.remove()
         for line in self._artists.pop(key, []):
             line.remove()
         self.clear_pin()
@@ -203,6 +224,11 @@ class GraphCanvas(FigureCanvasQTAgg):
     def recolor(self, key, color):
         for patch in self._region_artists.get(key, []):
             patch.set_facecolor(color)
+        for marker in self._endpoint_artists.get(key, []):
+            closed = marker.get_markerfacecolor() != COLORS["background"]
+            marker.set_markeredgecolor(color)
+            if closed:
+                marker.set_markerfacecolor(color)
         for line in self._artists.get(key, []):
             line.set_color(color)
         self.clear_pin()
