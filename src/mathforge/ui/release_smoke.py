@@ -189,6 +189,23 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Piecewise branch or endpoint rendering failed.",
         )
         checks.append("piecewise graph worker and endpoints")
+        from mathforge.ui.parameter_animation import AnimationSettings
+
+        graph.calculus_toggle.setChecked(False)
+        graph.inputs[0].setText("a*x")
+        graph._apply_animation_settings("a", AnimationSettings(0, 10, 10, 50, "Once"))
+        graph.parameters["a"].setValue(0)
+        history_count = len(window._store.entries("history"))
+        graph.animation_play.click()
+        _wait(app, lambda: not graph._playing and not graph._busy)
+        _require(
+            graph.parameters["a"].value() == 10
+            and graph._result is not None
+            and graph.canvas._artists[graph.rows[0].key]
+            and len(window._store.entries("history")) == history_count,
+            "Parameter animation or history isolation failed.",
+        )
+        checks.append("parameter animation worker and history isolation")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:
