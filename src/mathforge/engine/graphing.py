@@ -21,6 +21,7 @@ MAX_GRAPH_POINTS = 4096  # total per curve across all segments
 MAX_EVALUATIONS = 8 * MAX_GRAPH_POINTS
 MAX_COMPONENTS = 48
 BASE_STEPS = 128
+POLAR_BASE_STEPS = 384
 SAMPLES_PER_PERIOD = 16
 MAX_REFINEMENT_DEPTH = 12
 PROBE_FRACTIONS = (0.3819660112501051, 0.5, 0.7236067977499789)
@@ -76,6 +77,9 @@ def sample_graph(
     first_error = None
     for index, expression in enumerate(expressions, 1):
         try:
+            if is_polar(expression):
+                series.append(sample_polar(expression))
+                continue
             if is_parametric(expression):
                 series.append(sample_parametric(expression))
                 continue
@@ -105,6 +109,7 @@ def sample_graph(
 
 
 _PARAMETRIC = re.compile(r"^param\s*\(")
+_POLAR = re.compile(r"^polar\s*\(")
 
 
 def is_parametric(source: str) -> bool:
@@ -112,28 +117,64 @@ def is_parametric(source: str) -> bool:
     return bool(_PARAMETRIC.match(source.strip()))
 
 
-def normalize_parametric(source: str, *, parameters=False) -> str:
-    """Validate four restricted scalar expressions without executing code."""
+def is_polar(source: str) -> bool:
+    return bool(_POLAR.match(source.strip()))
+
+
+def is_parameter_path(source: str) -> bool:
+    return is_parametric(source) or is_polar(source)
+
+
+def _normalize_path(source, *, prefix, pattern, coordinates, parameters, angular=False):
+    """Validate bounded scalar arguments shared by parametric and polar syntax."""
+    label = "Polar" if angular else "Parametric"
     if len(source) > MAX_INPUT_LENGTH:
-        raise CalculationLimit("Parametric expression exceeds 512 characters.")
+        raise CalculationLimit(f"{label} expression exceeds 512 characters.")
     source = source.strip()
-    match = _PARAMETRIC.match(source)
+    match = pattern.match(source)
     if not match or not source.endswith(")"):
-        raise InvalidExpression("Use param(x(t), y(t), t_min, t_max).")
+        raise InvalidExpression(
+            "Use polar(r(theta), theta_min, theta_max)."
+            if angular
+            else "Use param(x(t), y(t), t_min, t_max)."
+        )
     parts = source[match.end() : -1].split(",")
-    if len(parts) != 4 or not all(part.strip() for part in parts):
-        raise InvalidExpression("Parametric curves need x(t), y(t), t_min and t_max.")
+    if len(parts) != coordinates + 2 or not all(part.strip() for part in parts):
+        raise InvalidExpression(
+            "Polar curves need a radius and two angular bounds."
+            if angular
+            else "Parametric curves need x(t), y(t), t_min and t_max."
+        )
+    if angular:
+        # Normalize only the dedicated angle alias, never arbitrary identifiers.
+        parts = [
+            re.sub(r"(?<![A-Za-z])theta(?![A-Za-z])", "t", part.replace("θ", "t")) for part in parts
+        ]
     normalized = [
         inspect_math_input(
             part,
-            variables=frozenset(("t" if index < 2 else "") + ("abc" if parameters else "")),
+            variables=frozenset(
+                ("t" if index < coordinates else "") + ("abc" if parameters else "")
+            ),
         ).normalized
         for index, part in enumerate(parts)
     ]
-    result = "param(" + ",".join(normalized) + ")"
+    result = prefix + "(" + ",".join(normalized) + ")"
     if len(result) > MAX_INPUT_LENGTH:
-        raise CalculationLimit("Normalized parametric expression exceeds 512 characters.")
+        raise CalculationLimit(f"Normalized {label.lower()} expression exceeds 512 characters.")
     return result
+
+
+def normalize_parametric(source: str, *, parameters=False) -> str:
+    return _normalize_path(
+        source, prefix="param", pattern=_PARAMETRIC, coordinates=2, parameters=parameters
+    )
+
+
+def normalize_polar(source: str, *, parameters=False) -> str:
+    return _normalize_path(
+        source, prefix="polar", pattern=_POLAR, coordinates=1, parameters=parameters, angular=True
+    )
 
 
 def _parameter_range(lower, upper):
@@ -200,7 +241,28 @@ def sample_parametric(source: str) -> GraphSeries:
     lo, hi = _parameter_range(lower, upper)
     t = Symbol("t", real=True)
     first, second = (parse_function(part, t) for part in (x_source, y_source))
-    samples = [sample_parsed_function(item, t, lo, hi, source) for item in (first, second)]
+    return _sample_parameter_path(source, first, second, t, lo, hi, "parametric")
+
+
+def sample_polar(source: str) -> GraphSeries:
+    normalized = normalize_polar(source)
+    radius_source, lower, upper = normalized[6:-1].split(",")
+    lo, hi = _parameter_range(lower, upper)
+    t = Symbol("t", real=True)
+    radius = parse_function(radius_source, t)
+    # Keep the original radial domain even if multiplication cancels a pole.
+    guards = (*radius.guards, radius.expression)
+    first = ParsedFunction(radius.expression * cos(t), guards, radius.conditions)
+    second = ParsedFunction(radius.expression * sin(t), guards, radius.conditions)
+    return _sample_parameter_path(source, first, second, t, lo, hi, "polar")
+
+
+def _sample_parameter_path(source, first, second, t, lo, hi, relation):
+    base_steps = POLAR_BASE_STEPS if relation == "polar" else BASE_STEPS
+    samples = [
+        sample_parsed_function(item, t, lo, hi, source, base_steps=base_steps)
+        for item in (first, second)
+    ]
     evaluators = [
         tuple(
             lambdify(t, expr, modules="math", docstring_limit=0)
@@ -214,12 +276,12 @@ def sample_parametric(source: str) -> GraphSeries:
     unresolved = exhausted or any(sample.underresolved for sample in samples)
     notes = []
     if not segments:
-        notes.append("No resolved parametric path in the chosen t interval.")
+        notes.append(f"No resolved {relation} path in the chosen parameter interval.")
     if omitted or any("omitted" in sample.note and not sample.underresolved for sample in samples):
-        notes.append("Non-finite or out-of-range parametric coordinates were omitted.")
+        notes.append(f"Non-finite or out-of-range {relation} coordinates were omitted.")
     if unresolved:
-        notes.append("Underresolved parametric intervals omitted; narrow the t range.")
-    return GraphSeries(source, segments, " ".join(notes), unresolved, relation="parametric")
+        notes.append(f"Underresolved {relation} intervals omitted; narrow the parameter range.")
+    return GraphSeries(source, segments, " ".join(notes), unresolved, relation=relation)
 
 
 def _components(domain):
@@ -248,6 +310,7 @@ def sample_parsed_function(
     expression: str,
     *,
     interior_only: bool = False,
+    base_steps: int = BASE_STEPS,
 ) -> GraphSeries:
     """Sample trusted symbolic expressions while retaining their original domain guards."""
     viewport = Interval(Rational(str(lower)), Rational(str(upper)))
@@ -293,7 +356,7 @@ def sample_parsed_function(
             continue
         share = (hi - lo) / total_width
         budget = 2 + int(available * share)
-        steps = max(1, math.ceil(BASE_STEPS * (hi - lo) / (upper - lower)))
+        steps = max(1, math.ceil(base_steps * (hi - lo) / (upper - lower)))
         # A known affine phase is a firm lower bound on sampling demand.
         cycles = sum(rate for rate, _ in phases if rate is not None) * (hi - lo)
         if not math.isfinite(cycles) or cycles * SAMPLES_PER_PERIOD > budget - 1:

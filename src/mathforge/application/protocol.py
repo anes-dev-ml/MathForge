@@ -26,7 +26,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 
-PROTOCOL_VERSION = 11
+PROTOCOL_VERSION = 12
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -232,11 +232,11 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         if type(series["underresolved"]) is not bool:
             raise ProtocolError("Graph resolution flag must be boolean.")
         relation = series["relation"]
-        if relation not in ("function", "parametric", "integral", *RELATIONS):
+        if relation not in ("function", "parametric", "polar", "integral", *RELATIONS):
             raise ProtocolError("Invalid graph relation kind.")
         regions = series["regions"]
         if not isinstance(regions, tuple | list) or (
-            regions and relation in ("function", "parametric", "=")
+            regions and relation in ("function", "parametric", "polar", "=")
         ):
             raise ProtocolError("Invalid graph regions.")
         if series["error"] and regions:

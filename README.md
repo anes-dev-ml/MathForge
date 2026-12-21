@@ -199,6 +199,15 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   not the parameter t. Exact landmark and visual calculus tools skip these
   curves for now. Parametric presets/history use preview document v5; V1
   remains isolated.
+- Select **+ Polar** to insert `polar(3*cos(5*theta), 0, 2*pi)`.
+  Enter one radial expression and two increasing angular bounds in radians;
+  `theta`, `θ` and `t` are supported angle names. The worker converts
+  to Cartesian coordinates using x = r cos(theta), y = r sin(theta), retaining
+  radial domain restrictions and negative radii. Polar paths share the
+  Cartesian canvas, trace, parameter sliders, and independent angular
+  interval; they do not yet provide a polar grid or polar calculus.
+  Preview document v6 stores polar paths alongside earlier graph types
+  without changing V1 storage.
 - Turn on **Trace** and drag along a curve to follow its approximate sampled
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
   Analysis is transient, cleared by expression/viewport changes and never
