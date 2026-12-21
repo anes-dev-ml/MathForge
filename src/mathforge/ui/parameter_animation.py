@@ -1,6 +1,6 @@
 """Bounded parameter playback configuration; values use integer tenths."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -40,6 +40,19 @@ class AnimationSettings:
         elif direction < 0 and value <= self.minimum:
             direction = 1
         return max(self.minimum, min(self.maximum, value + direction * self.step)), direction
+
+
+@dataclass(slots=True)
+class ParameterState:
+    """One independent set of coefficient values and animation settings."""
+
+    values: dict[str, int] = field(default_factory=lambda: {"a": 10, "b": 10, "c": 0})
+    settings: dict[str, AnimationSettings] = field(
+        default_factory=lambda: {name: AnimationSettings() for name in "abc"}
+    )
+
+    def copy(self):
+        return ParameterState(self.values.copy(), self.settings.copy())
 
 
 class AnimationDialog(QDialog):

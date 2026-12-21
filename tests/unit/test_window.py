@@ -1175,3 +1175,163 @@ def test_graph_analysis_multiple_visible_rows_and_numeric_intersections(window):
     index = next(i for i, label in enumerate(entries) if "Intersection · f1, 3:" in label)
     graph.landmark_list.setCurrentIndex(index)
     assert "≈" in graph.canvas.annotation.get_text()
+
+
+def test_analyze_stays_active_and_reuses_or_refreshes_viewport(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("x^2-4")
+    graph.add_row("x")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    requests = []
+    graph.requested.connect(lambda req: requests.append(req.operation))
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    assert graph.analyze_button.isChecked()
+    cache = graph._analysis_cache
+    assert graph.canvas._landmarks
+    graph.canvas.set_view((-3, 3), (-4, 4))
+    QTest.qWait(400)
+    assert graph._analysis_cache is cache
+    assert graph.analyze_button.isChecked()
+    assert graph.canvas._landmarks
+    assert requests == [Op.GRAPH_ANALYSIS]
+    graph.canvas.set_view((-12, 12), (-4, 4))
+    graph.canvas.set_view((-13, 13), (-4, 4))
+    assert graph.canvas._landmarks  # known, still-valid points remain visible
+    _wait_until(lambda: graph._analysis_cache is not cache and not graph._busy)
+    assert graph._analysis_cache[:2] == (-13, 13)
+    assert requests == [Op.GRAPH_ANALYSIS, Op.GRAPH_ANALYSIS]
+    graph.inputs[0].setText("x^2-9")
+    assert not graph.canvas._landmarks and graph.analyze_button.isChecked()
+    graph.canvas.zoom(0.8)
+    QTest.qWait(400)
+    assert requests == [Op.GRAPH_ANALYSIS, Op.GRAPH_ANALYSIS]  # unplotted edit
+    graph.plot()
+    _wait_until(lambda: graph._analysis_cache is not None and not graph._busy)
+    assert any(p.kind == "root" and p.rows == (0,) and p.x == 3 for p, _ in graph.canvas._landmarks)
+    graph.analyze_button.click()
+    assert not graph.analyze_button.isChecked()
+    assert not graph.canvas._landmarks
+
+
+def test_partial_analysis_refreshes_on_zoom_with_live_graph(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("sin(x)")
+    graph.add_row("cos(x)")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    assert graph._analysis_cache[3]
+    graph.live.setChecked(True)
+    requests = []
+    graph.requested.connect(lambda req: requests.append(req.operation))
+    graph.canvas.set_view((-5, 5), (-3, 3))
+    graph.canvas.set_view((-2, 2), (-3, 3))
+    assert graph.canvas._landmarks
+    _wait_until(lambda: graph._analysis_cache[:2] == (-2, 2) and not graph._busy)
+    assert requests == [Op.GRAPH, Op.GRAPH_ANALYSIS]
+    assert graph.analyze_button.isChecked()
+
+
+def test_shared_and_independent_parameters_are_scoped(window):
+    from mathforge.ui.parameter_animation import AnimationSettings
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x+b+c")
+    second = graph.add_row("a*x+b+c")
+    third = graph.add_row("x^2")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    unrelated = graph.canvas._artists[third.key][0]
+    assert [graph.parameters[name].value() for name in "abc"] == [10, 10, 0]
+    graph.parameter_toggle.click()
+    graph.parameter_values["a"].setValue(2.5)
+    request, _ = graph.capture()
+    assert request.graph_functions[:2] == ("(2.5)*x+(1)+(0)",) * 2
+    assert graph.canvas._artists[third.key][0] is unrelated
+    graph.parameter_scope.setCurrentIndex(graph.parameter_scope.findData(second.key))
+    assert not graph.parameters["a"].isEnabled()
+    graph.parameter_independent.setChecked(True)
+    assert graph.parameters["a"].isEnabled()
+    assert graph.parameter_values["a"].value() == 2.5
+    graph._apply_animation_settings("a", AnimationSettings(-200, 200, 5, 50, "Once"))
+    graph.parameter_values["a"].setValue(-3.5)
+    request, _ = graph.capture()
+    assert request.graph_functions[:2] == ("(2.5)*x+(1)+(0)", "(-3.5)*x+(1)+(0)")
+    graph.parameter_scope.setCurrentIndex(0)
+    graph.parameters["a"].setValue(40)
+    assert graph.capture()[0].graph_functions[:2] == ("(4)*x+(1)+(0)", "(-3.5)*x+(1)+(0)")
+    graph.parameter_scope.setCurrentIndex(graph.parameter_scope.findData(second.key))
+    assert graph.parameters["a"].minimum() == -200
+    graph.parameter_reset.click()
+    assert graph.capture()[0].graph_functions[:2] == ("(4)*x+(1)+(0)", "(1)*x+(1)+(0)")
+    assert graph.parameters["a"].minimum() == -100
+    graph.parameter_independent.setChecked(False)
+    assert graph.capture()[0].graph_functions[:2] == ("(4)*x+(1)+(0)",) * 2
+    graph.remove_row(second.key)
+    assert graph.parameter_scope.currentIndex() == 0
+    assert graph.parameter_values["a"].value() == 4.0
+
+
+def test_local_parameter_animation_does_not_change_shared_curve(window):
+    from mathforge.ui.parameter_animation import AnimationSettings
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x")
+    second = graph.add_row("a*x")
+    graph.parameter_scope.setCurrentIndex(graph.parameter_scope.findData(second.key))
+    graph.parameter_independent.setChecked(True)
+    graph._apply_animation_settings("a", AnimationSettings(0, 10, 5, 50, "Once"))
+    graph.parameters["a"].setValue(0)
+    frames = []
+    graph.requested.connect(lambda req: frames.append(req.graph_functions))
+    graph.animation_play.click()
+    _wait_until(lambda: not graph._playing and not graph._busy, 20000)
+    assert frames == [
+        ("(1)*x", "(0)*x"),
+        ("(1)*x", "(0.5)*x"),
+        ("(1)*x", "(1)*x"),
+    ]
+    assert graph._shared_parameters.values["a"] == 10
+    assert second.parameter_state.values["a"] == 10
+
+
+def test_graph_burst_supersedes_worker_once_and_uses_latest_view(app):
+    from mathforge.application.calculator import CalculationResult, CalculationStatus
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace()
+    try:
+        requests = []
+        cancellations = []
+        graph.requested.connect(requests.append)
+        graph.superseded.connect(lambda: cancellations.append(True))
+        graph.set_active(True)
+        graph.timer.stop()
+        graph.plot()
+        assert len(requests) == 1
+        for limit in (9, 8, 7, 6, 5):
+            graph.canvas.set_view((-limit, limit), (-5, 5))
+        assert len(cancellations) == 1
+        assert len(requests) == 1
+        graph.finish(CalculationResult(CalculationStatus.CANCELLED, "Superseded"))
+        _wait_until(lambda: len(requests) == 2)
+        assert (requests[1].graph_lower, requests[1].graph_upper) == (-5, 5)
+        assert graph._busy
+    finally:
+        graph.set_active(False)
+        graph.close()
