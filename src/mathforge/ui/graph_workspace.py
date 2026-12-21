@@ -38,6 +38,7 @@ from mathforge.engine.graph_relations import (
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_X,
+    MAX_Y,
     is_parameter_path,
     is_parametric,
     is_polar,
@@ -49,6 +50,7 @@ from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.engine.piecewise import is_piecewise, normalize_piecewise
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
+from mathforge.ui.graph_geometry import covers_view, padded_bounds
 from mathforge.ui.parameter_animation import AnimationDialog, ParameterState
 from mathforge.ui.theme import COLORS
 
@@ -141,6 +143,8 @@ class GraphJob:
     colors: tuple[str, ...]
     record: bool
     animation: bool = False
+    visible_request: CalculationRequest | None = None
+    needs_y: bool = False
 
 
 class GraphWorkspace(QWidget):
@@ -159,6 +163,8 @@ class GraphWorkspace(QWidget):
         self._job: GraphJob | None = None
         self._request: CalculationRequest | None = None
         self._result: CalculationResult | None = None
+        self._coverage: GraphJob | None = None
+        self._buffer_navigation = False
         self._queued_manual = False
         self._superseding = False
         self._analysis_cache = None
@@ -356,6 +362,7 @@ class GraphWorkspace(QWidget):
                 from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
 
                 self.canvas = PyQtGraphPreview(fast=True)
+                self._buffer_navigation = True
                 renderer_message = "Experimental fast 2D renderer · Qt raster"
             except (ImportError, RuntimeError) as error:
                 self.canvas = GraphCanvas()
@@ -455,6 +462,12 @@ class GraphWorkspace(QWidget):
     @property
     def job_colors(self):
         return self._job.colors if self._job else ()
+
+    @property
+    def job_history_request(self):
+        if self._job:
+            return self._job.visible_request or self._job.request
+        return None
 
     def set_active(self, active):
         self._active = active
@@ -638,6 +651,7 @@ class GraphWorkspace(QWidget):
             self._last_x = self.canvas.get_view()[0]
             self._last_y = self.canvas.get_view()[1]
             self._result = self._request = None
+            self._coverage = None
             self._analysis_inputs_valid = False
             self.message.setText("Preset restored. Select Plot now to calculate.")
         finally:
@@ -854,6 +868,7 @@ class GraphWorkspace(QWidget):
         if viewport:
             self._update_analysis_view()
         else:
+            self._coverage = None
             self._analysis_cache = None
             self._analysis_pending = self.analyze_button.isChecked()
             self._analysis_view_only = False
@@ -880,7 +895,7 @@ class GraphWorkspace(QWidget):
             self.superseded.emit()
         self._schedule()
 
-    def _schedule(self):
+    def _schedule(self, *, navigation=False):
         if (
             self._active
             and (
@@ -892,7 +907,12 @@ class GraphWorkspace(QWidget):
             and not self._busy
             and not self._playing
         ):
-            self.timer.start()
+            if navigation:
+                # Do not postpone an already scheduled refill on every mouse event.
+                if not self.timer.isActive() or self.timer.remainingTime() > 90:
+                    self.timer.start(90)
+            else:
+                self.timer.start(280)
 
     def _live_toggled(self, checked):
         self._stop_animation()
@@ -968,9 +988,44 @@ class GraphWorkspace(QWidget):
         )
         self._last_x, self._last_y = new_x, new_y
         if changed:
+            if self._buffer_navigation and self.live.isChecked() and not self._playing:
+                self._buffered_view_changed()
+                return
+            self._coverage = None
             for row in relations:
                 self.canvas.remove_curve(row.key)
             self._changed(viewport=True)
+
+    def _covers(self, job, *, headroom=False):
+        xl, yl = self.canvas.get_view()
+        request = job.request
+        return covers_view(
+            (request.graph_lower, request.graph_upper), xl, MAX_X, headroom=headroom
+        ) and (
+            not job.needs_y
+            or covers_view(
+                (request.graph_y_lower, request.graph_y_upper), yl, MAX_Y, headroom=headroom
+            )
+        )
+
+    def _buffered_view_changed(self):
+        self._update_analysis_view()
+        self._update_calculus_view()
+        covered = self._coverage is not None and self._covers(self._coverage, headroom=True)
+        if not covered:
+            self._result = None
+            self.message.setText("Updating graph… showing available samples.")
+        self._cancelled = False
+        # Existing graph jobs may finish during a gesture. Their input revision
+        # remains valid; finish() checks coverage against the latest viewport.
+        # Analysis/calculus still use exact viewport revisions.
+        if self._job and self._job.visible_request is None:
+            self._revision += 1
+            if not self._superseding:
+                self._superseding = True
+                self.superseded.emit()
+        self._buttons()
+        self._schedule(navigation=self._result is None)
 
     def _trace_toggled(self, checked):
         self.canvas.trace_enabled = checked
@@ -1321,7 +1376,7 @@ class GraphWorkspace(QWidget):
         self.timer.stop()
         self._start(False)
 
-    def _start(self, record):
+    def _start(self, record, *, exact_view=False):
         if not self._active:
             return
         if self._busy:
@@ -1333,8 +1388,30 @@ class GraphWorkspace(QWidget):
             self.message.setText("Add or show a function to plot.")
             return
         self._result = None
-        self._job = GraphJob(self._revision, keys, request, colors, record, self._playing)
-        self._request = request
+        visible_request = None
+        needs_y = False
+        if self._buffer_navigation and self.live.isChecked() and not self._playing:
+            visible_request = request
+            for expression in request.graph_functions:
+                try:
+                    if not is_piecewise(expression) and not is_parameter_path(expression):
+                        needs_y |= explicit_expression(expression) is None
+                except InvalidExpression:
+                    pass
+            if not exact_view:
+                xl = padded_bounds((request.graph_lower, request.graph_upper), MAX_X)
+                yl = padded_bounds((request.graph_y_lower, request.graph_y_upper), MAX_Y)
+                request = replace(
+                    request,
+                    graph_lower=xl[0],
+                    graph_upper=xl[1],
+                    graph_y_lower=yl[0] if needs_y else request.graph_y_lower,
+                    graph_y_upper=yl[1] if needs_y else request.graph_y_upper,
+                )
+        self._job = GraphJob(
+            self._revision, keys, request, colors, record, self._playing, visible_request, needs_y
+        )
+        self._request = visible_request or request
         self._busy = True
         self._cancelled = False
         self._buttons()
@@ -1367,7 +1444,36 @@ class GraphWorkspace(QWidget):
         if job is None:
             return False
         stale = job.revision != self._revision
+        if job.visible_request is not None:
+            stale |= not self._covers(job)
         accepted = not stale and not self._cancelled
+        if (
+            accepted
+            and job.visible_request is not None
+            and job.request != job.visible_request
+            and result.status is not CalculationStatus.CANCELLED
+            and (
+                result.status is not CalculationStatus.APPROXIMATE
+                or tuple(curve.expression for curve in result.graph_series)
+                != job.request.graph_functions
+                or any(curve.error or curve.underresolved for curve in result.graph_series)
+            )
+        ):
+            # A wider domain can exhaust the existing mathematical budgets.
+            # Retry only once with the latest exact viewport, retaining old geometry.
+            revision = self._revision
+
+            def retry():
+                if (
+                    self._active
+                    and not self._busy
+                    and revision == self._revision
+                    and not self._cancelled
+                ):
+                    self._start(job.record, exact_view=True)
+
+            QTimer.singleShot(0, retry)
+            return False
         if accepted and job.request.operation in CALCULUS_OPERATIONS:
             self._finish_calculus(job, result)
         elif accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
@@ -1379,6 +1485,12 @@ class GraphWorkspace(QWidget):
             == job.request.graph_functions
         ):
             self._result = result
+            self._coverage = (
+                job
+                if job.visible_request is not None
+                and not any(curve.error or curve.underresolved for curve in result.graph_series)
+                else None
+            )
             self._analysis_inputs_valid = True
             self._calculus_sources = tuple(
                 key
@@ -1423,6 +1535,7 @@ class GraphWorkspace(QWidget):
                 # A failed/stale frame must not leave the previous curve presented
                 # as the current parameter value.
                 self.canvas.clear_curves()
+                self._coverage = None
                 self._stop_animation()
             elif any(series.error for series in result.graph_series):
                 self._stop_animation()
@@ -1436,6 +1549,6 @@ class GraphWorkspace(QWidget):
             self._queued_manual = False
             QTimer.singleShot(0, self.plot)
         elif stale or (accepted and (self._can_refresh_analysis() or self._can_refresh_calculus())):
-            self._schedule()
+            self._schedule(navigation=self._buffer_navigation and stale)
         self._buttons()
         return accepted and job.record

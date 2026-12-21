@@ -661,7 +661,7 @@ class MainWindow(QMainWindow):
         self._worker.start(request)
 
     def _start_graph(self, request: CalculationRequest) -> None:
-        self._pending_request = request
+        self._pending_request = self.graph_workspace.job_history_request or request
         self._pending_colors = self.graph_workspace.job_colors
         self._set_navigation_busy(True)
         self.statusBar().showMessage("Sampling…")

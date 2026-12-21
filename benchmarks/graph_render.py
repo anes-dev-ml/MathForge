@@ -168,6 +168,65 @@ def engine_sampling_benchmark(frames):
     }
 
 
+def navigation_buffer_benchmark(frames):
+    """Compare sampling cost for exact and padded views, excluding worker startup."""
+    from mathforge.engine.graphing import MAX_X, MAX_Y
+    from mathforge.ui.graph_geometry import covers_view, padded_bounds
+
+    view = (-10, 10)
+    padded = padded_bounds(view, MAX_X)
+    workloads = []
+    for expressions, relation in (
+        (("sin(x)", "cos(x)", "1/x", "x^2"), False),
+        (("sin(x)", "1/x", "x^2+y^2<=4"), True),
+    ):
+        row = {"expressions": expressions}
+        for name, x, y in (
+            ("visible", view, view),
+            ("buffered", padded, padded_bounds(view, MAX_Y) if relation else view),
+        ):
+            series = sample_graph(expressions, *x, *y)
+            row[name] = {
+                "x_range": x,
+                "y_range": y,
+                "sample_points": sum(len(run) for curve in series for run in curve.segments),
+                "region_vertices": sum(
+                    len(ring) for curve in series for polygon in curve.regions for ring in polygon
+                ),
+                "underresolved": [curve.underresolved for curve in series],
+                "errors": [curve.error for curve in series],
+                "sampling": timings(
+                    lambda _, expressions=expressions, x=x, y=y: sample_graph(expressions, *x, *y),
+                    frames,
+                ),
+            }
+        workloads.append(row)
+    # Deterministic coverage model: assumes each requested refill completes immediately.
+    # This counts potential reuse, not wall-clock behavior or actual FPS.
+    coverage = padded
+    refills = 0
+    for step in range(1, 101):
+        xl = (-10 + step * 0.25, 10 + step * 0.25)
+        if not covers_view(coverage, xl, MAX_X, headroom=True):
+            coverage = padded_bounds(xl, MAX_X)
+            refills += 1
+    return {
+        "environment": {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "frames": frames,
+        },
+        "workloads": workloads,
+        "idealized_pan_coverage": {
+            "pan_steps": 100,
+            "refills_after_initial_plot": refills,
+            "covered_steps": 100 - refills,
+            "assumption": "Immediate refill completion; excludes worker and renderer latency.",
+        },
+    }
+
+
 def sample_benchmark(expressions, lower, upper):
     request = CalculationRequest(
         "",
@@ -210,6 +269,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--production-only", action="store_true")
     modes.add_argument("--sampling-only", action="store_true")
+    modes.add_argument("--navigation-buffer", action="store_true")
     modes.add_argument("--compare-renderers", action="store_true")
     modes.add_argument("--candidate-preview", action="store_true")
     args = parser.parse_args()
@@ -217,6 +277,9 @@ def main():
         parser.error("At least three measured frames are required.")
     if args.sampling_only:
         print(json.dumps(engine_sampling_benchmark(args.frames), indent=2))
+        return
+    if args.navigation_buffer:
+        print(json.dumps(navigation_buffer_benchmark(args.frames), indent=2))
         return
     app = QApplication.instance() or QApplication([])
     if args.production_only:
