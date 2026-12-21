@@ -1466,3 +1466,56 @@ def test_calculus_area_uses_independent_parameter_sets_and_retains_sources(windo
     assert panel.source.currentData() == graph.rows[0].key
     assert panel.second.currentData() == second.key
     assert graph.canvas._region_artists[-1]
+
+
+def test_analysis_filters_are_local_stable_and_distinguish_empty_results(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("sin(x)")
+    first = graph.rows[0]
+    hidden = graph.add_row("x^2")
+    hidden.visible_curve.setChecked(False)
+    second = graph.add_row("cos(x)")
+    third = graph.add_row("x")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    requests = []
+    graph.requested.connect(lambda request: requests.append(request.operation))
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    panel = graph.analysis_panel
+    assert not panel.isHidden()
+    assert panel.scope.findData(str(hidden.key)) == -1
+    assert "partial analysis" in panel.status.text()
+    cache = graph._analysis_cache
+    panel.scope.setCurrentIndex(panel.scope.findData(f"{first.key},{second.key}"))
+    assert graph.canvas._landmarks
+    assert all(p.rows == (0, 1) and p.kind == "intersection" for p, _ in graph.canvas._landmarks)
+    panel.precision.setCurrentIndex(panel.precision.findData("approximate"))
+    assert all(p.approximate for p, _ in graph.canvas._landmarks)
+    graph.landmark_list.setCurrentIndex(1)
+    assert "≈" in panel.detail.text()
+    assert "f1, 3" in panel.detail.text()
+    panel.kind.setCurrentIndex(panel.kind.findData("root"))
+    assert not graph.canvas._landmarks
+    assert "no matching results" in panel.status.text()
+    assert graph.landmark_list.isHidden()
+    assert graph._analysis_cache is cache
+    assert requests == [Op.GRAPH_ANALYSIS]
+
+    # Removing a hidden row renumbers the labels but not the chosen pair.
+    graph.remove_row(hidden.key)
+    assert panel.scope.currentData() == f"{first.key},{second.key}"
+    panel.kind.setCurrentIndex(0)
+    graph.plot()
+    _wait_until(lambda: graph._analysis_cache is not None and not graph._busy)
+    assert panel.scope.currentData() == f"{first.key},{second.key}"
+    assert all("f1, 2" in label for _, label in graph.canvas._landmarks)
+    graph.remove_row(second.key)
+    assert panel.scope.currentData() == ""
+    assert panel.scope.findData(str(third.key)) >= 0
+    graph.analyze_button.click()
+    assert panel.isHidden()

@@ -16,6 +16,7 @@ from mathforge.ui.theme import COLORS
 class GraphCanvas(FigureCanvasQTAgg):
     viewport_changed = Signal()
     point_pinned = Signal(object, float, float)
+    landmark_pinned = Signal(int)
 
     def __init__(self):
         self.figure = Figure(facecolor=COLORS["background"])
@@ -319,7 +320,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             index = int(np.argmin(distances))
             if distances[index] <= min(radius, 10):
                 self.pin_landmark(index)
+                self.landmark_pinned.emit(index)
                 return None
+        self.landmark_pinned.emit(-1)
         best = None
         for key, lines in self._artists.items():
             if selected_key is not None and key != selected_key:

@@ -460,3 +460,79 @@ def test_fast_calculus_padded_underresolution_retries_exact(app):
     finally:
         graph.set_active(False)
         graph.close()
+
+
+def test_fast_analysis_filters_and_click_sync_without_requests(app):
+    pytest.importorskip("pyqtgraph")
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.live.setChecked(False)
+        graph.inputs[0].setText("x^2-2")
+        row = graph.add_row("x")
+        requests = []
+        graph.requested.connect(lambda req: (requests.append(req), graph.finish(calculate(req))))
+        graph.plot()
+        graph.analyze_button.click()
+        panel = graph.analysis_panel
+        panel.scope.setCurrentIndex(panel.scope.findData(str(row.key)))
+        panel.kind.setCurrentIndex(panel.kind.findData("intersection"))
+        assert len(graph.canvas._landmarks) == 2
+        assert len(requests) == 2
+        points = np.array([(p.x, p.y) for p, _ in graph.canvas._landmarks])
+        graph.canvas.pin_nearest(*graph.canvas._display(points)[1])
+        assert graph.landmark_list.currentIndex() == 2
+        assert panel.detail.text() == graph.canvas._landmarks[1][1]
+        graph.canvas.set_view((-3, 3), (-3, 3))
+        assert panel.detail.text()
+        assert graph.canvas._annotation.isVisible()
+    finally:
+        graph.set_active(False)
+        graph.close()
+
+
+def test_fast_navigation_does_not_cancel_valid_inflight_analysis(app):
+    pytest.importorskip("pyqtgraph")
+    from mathforge.application.calculator import CalculationOperation as Op
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.inputs[0].setText("x^2-4")
+        graph.canvas.set_view((-5, 5), (-5, 5))
+        requests, cancellations = [], []
+        graph.requested.connect(requests.append)
+        graph.superseded.connect(lambda: cancellations.append(True))
+        graph.plot()
+        graph.finish(calculate(requests[-1]))
+        graph.analyze_button.click()
+        analysis = requests[-1]
+        assert analysis.operation == Op.GRAPH_ANALYSIS
+        graph.canvas.set_view((-4, 4), (-5, 5))
+        assert not cancellations
+        graph.finish(calculate(analysis))
+        assert graph.canvas._landmarks
+        assert not graph._analysis_pending
+        # Start another analysis, move entirely outside its coverage.
+        graph._start_analysis()
+        graph.canvas.set_view((20, 30), (-5, 5))
+        assert not cancellations
+        graph.finish(calculate(requests[-1]))
+        assert not graph.canvas._landmarks
+        assert graph._analysis_pending
+        assert graph.timer.isActive()
+        graph.timer.stop()
+        graph._launch_live()
+        assert requests[-1].operation == Op.GRAPH
+        graph.finish(calculate(requests[-1]))
+        graph._start_analysis()
+        graph.inputs[0].setText("x^2-9")
+        assert cancellations  # Changed mathematical inputs still cancel.
+    finally:
+        graph.set_active(False)
+        graph.close()

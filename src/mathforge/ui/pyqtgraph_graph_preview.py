@@ -20,6 +20,7 @@ class PyQtGraphPreview(pg.PlotWidget):
 
     viewport_changed = Signal()
     point_pinned = Signal(object, float, float)
+    landmark_pinned = Signal(int)
 
     def __init__(self, *, fast=False):
         super().__init__(background=COLORS["background"])
@@ -281,7 +282,9 @@ class PyQtGraphPreview(pg.PlotWidget):
             index = int(np.argmin(distances))
             if distances[index] <= min(radius, 10):
                 self.pin_landmark(index)
+                self.landmark_pinned.emit(index)
                 return None
+        self.landmark_pinned.emit(-1)
         best = None
         for key, (runs, relation, color) in self._curves.items():
             if selected_key is not None and key != selected_key:

@@ -186,11 +186,12 @@ def stylesheet() -> str:
         min-height: 32px;
         padding: 4px 12px;
     }}
-    QFrame#graphCalculusPanel QLineEdit {{
+    QFrame#graphCalculusPanel QLineEdit, QFrame#graphAnalysisPanel QLineEdit {{
         padding: 5px 8px;
         font-size: 13px;
     }}
-    QFrame#graphCalculusPanel QComboBox, QFrame#graphCalculusPanel QSpinBox {{
+    QFrame#graphCalculusPanel QComboBox, QFrame#graphCalculusPanel QSpinBox,
+    QFrame#graphAnalysisPanel QComboBox {{
         min-height: 20px;
         padding: 3px 8px;
         font-size: 13px;

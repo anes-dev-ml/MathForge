@@ -48,6 +48,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.engine.piecewise import is_piecewise, normalize_piecewise
+from mathforge.ui.graph_analysis_panel import GraphAnalysisPanel
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
 from mathforge.ui.graph_geometry import covers_view, padded_bounds
@@ -168,6 +169,9 @@ class GraphWorkspace(QWidget):
         self._queued_manual = False
         self._superseding = False
         self._analysis_cache = None
+        self._analysis_keys = ()
+        self._analysis_note = ""
+        self._analysis_error = ""
         self._analysis_pending = False
         self._analysis_view_only = False
         self._analysis_inputs_valid = False
@@ -426,15 +430,13 @@ class GraphWorkspace(QWidget):
         self.canvas.point_pinned.connect(self._calculus_point)
         canvas_layout.addWidget(self.calculus_panel)
         canvas_layout.addWidget(self.canvas, 1)
-        self.landmark_list = QComboBox()
-        self.landmark_list.setAccessibleName("Analyzed graph landmarks")
-        self.landmark_list.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.landmark_list.setMinimumContentsLength(16)
-        self.landmark_list.currentIndexChanged.connect(self._select_landmark)
-        self.landmark_list.hide()
-        canvas_layout.addWidget(self.landmark_list)
+        self.analysis_panel = GraphAnalysisPanel()
+        self.landmark_list = self.analysis_panel.landmarks
+        self.analysis_panel.filters_changed.connect(self._refresh_analysis_display)
+        self.analysis_panel.selected.connect(self._select_landmark)
+        self.canvas.landmark_pinned.connect(self._landmark_clicked)
+        self.analysis_panel.hide()
+        canvas_layout.addWidget(self.analysis_panel)
         self.message = QLabel("Drag to pan · Scroll to zoom · Click a curve to pin a point")
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
@@ -874,6 +876,7 @@ class GraphWorkspace(QWidget):
             self._analysis_view_only = False
             self._analysis_inputs_valid = False
             self._clear_landmarks()
+            self._refresh_analysis_display()
         if viewport:
             self._update_calculus_view()
         else:
@@ -995,6 +998,8 @@ class GraphWorkspace(QWidget):
             for row in relations:
                 self.canvas.remove_curve(row.key)
             self._changed(viewport=True)
+        else:
+            self._restore_selected_landmark()
 
     def _covers(self, job, *, headroom=False):
         xl, yl = self.canvas.get_view()
@@ -1018,8 +1023,14 @@ class GraphWorkspace(QWidget):
         self._cancelled = False
         # Existing graph jobs may finish during a gesture. Their input revision
         # remains valid; finish() checks coverage against the latest viewport.
-        # Analysis/calculus still use exact viewport revisions.
-        if self._job and self._job.visible_request is None:
+        # Analysis depends on x coverage and source inputs, not the camera.
+        # Let it finish and crop its results to the latest view; otherwise
+        # every gesture kills the warm calculation process.
+        if (
+            self._job
+            and self._job.visible_request is None
+            and self._job.request.operation is not CalculationOperation.GRAPH_ANALYSIS
+        ):
             self._revision += 1
             if not self._superseding:
                 self._superseding = True
@@ -1036,18 +1047,39 @@ class GraphWorkspace(QWidget):
         )
 
     def _clear_landmarks(self):
+        self._analysis_keys = ()
+        self._analysis_note = ""
+        self._analysis_error = ""
         self._displayed_landmarks = ()
         self.canvas.set_landmarks(())
-        with QSignalBlocker(self.landmark_list):
-            self.landmark_list.clear()
-        self.landmark_list.setToolTip("")
-        self.landmark_list.hide()
+        self.analysis_panel.replace_points((), -1)
+        self.analysis_panel.show_status(0, 0, pending=self.analyze_button.isChecked())
 
     def _select_landmark(self, index):
+        self.analysis_panel.show_details(index)
         if index > 0:
-            self.landmark_list.setToolTip(self.landmark_list.itemText(index))
             self.canvas.pin_landmark(index - 1, reveal=True)
             self._view_changed()
+        else:
+            self.canvas.clear_pin()
+            if self.axes is not None:
+                self.canvas.draw_idle()
+
+    def _landmark_clicked(self, index):
+        # A click already pinned the point. Synchronize the inspection controls
+        # without triggering another pin or changing the camera.
+        with QSignalBlocker(self.landmark_list):
+            self.landmark_list.setCurrentIndex(index + 1 if self.landmark_list.count() else -1)
+        self.analysis_panel.show_details(index + 1)
+
+    def _restore_selected_landmark(self):
+        index = self.landmark_list.currentIndex() - 1
+        if not 0 <= index < len(self._displayed_landmarks):
+            return
+        point, _ = self._displayed_landmarks[index]
+        xl, yl = self.canvas.get_view()
+        if xl[0] <= point.x <= xl[1] and yl[0] <= point.y <= yl[1]:
+            self.canvas.pin_landmark(index)
 
     def _toggle_calculus(self, shown):
         self.calculus_panel.setVisible(shown)
@@ -1286,6 +1318,8 @@ class GraphWorkspace(QWidget):
         self._analysis_pending = False
         self._analysis_view_only = False
         self._clear_landmarks()
+        self.analysis_panel.reset_filters()
+        self.analysis_panel.hide()
 
     def analyze(self, checked=True):
         if not checked:
@@ -1300,6 +1334,7 @@ class GraphWorkspace(QWidget):
         with QSignalBlocker(self.analyze_button):
             self.analyze_button.setChecked(True)
         self.analyze_button.setText("Analyze on")
+        self.analysis_panel.show()
         self._analysis_pending = True
         self._start_analysis()
 
@@ -1319,38 +1354,66 @@ class GraphWorkspace(QWidget):
         self.cancel_button.show()
         self.cancel_button.setEnabled(True)
         self.message.setText("Solving for graph landmarks locally…")
+        self._analysis_error = ""
+        self._refresh_analysis_display()
         self.requested.emit(request)
 
     def _show_analysis_points(self, points):
         points = tuple(points)
         if points == self._displayed_landmarks:
             return
+        index = self.landmark_list.currentIndex() - 1
+        selected = (
+            self._displayed_landmarks[index]
+            if 0 <= index < len(self._displayed_landmarks)
+            else None
+        )
         self._displayed_landmarks = points
         self.canvas.set_landmarks(points)
-        with QSignalBlocker(self.landmark_list):
-            self.landmark_list.clear()
-            self.landmark_list.setToolTip("")
-            if points:
-                self.landmark_list.addItem(f"{len(points)} landmarks · select to inspect")
-                for _, label in points:
-                    self.landmark_list.addItem(label)
-        self.landmark_list.setVisible(bool(points))
+        index = points.index(selected) if selected in points else -1
+        self.analysis_panel.replace_points(points, index)
+        if index >= 0:
+            self._restore_selected_landmark()
+
+    def _refresh_analysis_display(self):
+        if not self.analyze_button.isChecked():
+            return
+        # Source filters refer to stable row keys, never the temporary worker index.
+        self.analysis_panel.set_sources(
+            (row.key, n, row.expression.text())
+            for n, row in enumerate(self.rows, 1)
+            if row.visible_curve.isChecked() and row.expression.text().strip()
+        )
+        if self._analysis_cache is None:
+            self._show_analysis_points(())
+            self.analysis_panel.show_status(
+                0, 0, pending=self._analysis_pending, error=self._analysis_error
+            )
+            return
+        _, _, points, partial = self._analysis_cache
+        lo, hi = self.canvas.get_view()[0]
+        visible = tuple(
+            (point, label)
+            for point, label in points
+            if (lo < point.x < hi if point.kind in ("minimum", "maximum") else lo <= point.x <= hi)
+        )
+        filtered = self.analysis_panel.filtered(visible, self._analysis_keys)
+        self._show_analysis_points(filtered)
+        self.analysis_panel.show_status(
+            len(filtered),
+            len(visible),
+            partial=partial,
+            pending=self._analysis_pending,
+            note=self._analysis_note,
+            error=self._analysis_error,
+        )
 
     def _update_analysis_view(self):
         if not self.analyze_button.isChecked():
             return
         lo, hi = self.canvas.get_view()[0]
         if self._analysis_cache is not None:
-            cached_lo, cached_hi, points, partial = self._analysis_cache
-            self._show_analysis_points(
-                (point, label)
-                for point, label in points
-                if (
-                    lo < point.x < hi
-                    if point.kind in ("minimum", "maximum")
-                    else lo <= point.x <= hi
-                )
-            )
+            cached_lo, cached_hi, _, partial = self._analysis_cache
             self._analysis_pending = (
                 (lo, hi) != (cached_lo, cached_hi)
                 if partial
@@ -1359,6 +1422,8 @@ class GraphWorkspace(QWidget):
         else:
             self._analysis_pending = True
         self._analysis_view_only = self._analysis_inputs_valid
+        self._refresh_analysis_display()
+        self._restore_selected_landmark()
 
     def _finish_analysis(self, job, result):
         if not self.analyze_button.isChecked():
@@ -1367,6 +1432,8 @@ class GraphWorkspace(QWidget):
         self._analysis_view_only = False
         if result.status is not CalculationStatus.APPROXIMATE or result.graph_series:
             self.message.setText(result.text)
+            self._analysis_error = result.text
+            self._refresh_analysis_display()
             return
         if any(
             row >= len(job.keys)
@@ -1375,6 +1442,8 @@ class GraphWorkspace(QWidget):
             for row in point.rows
         ):
             self.message.setText("Invalid graph analysis response.")
+            self._analysis_error = "Invalid graph analysis response."
+            self._refresh_analysis_display()
             return
         points = []
         for point in result.graph_landmarks:
@@ -1390,7 +1459,9 @@ class GraphWorkspace(QWidget):
             tuple(points),
             "Partial analysis" in result.note,
         )
-        self._show_analysis_points(points)
+        self._analysis_keys = job.keys
+        self._analysis_note = result.note
+        self._update_analysis_view()
         self.message.setText(f"{result.text}. {result.note}")
 
     def plot(self):
@@ -1560,6 +1631,7 @@ class GraphWorkspace(QWidget):
                         endpoints=curve.endpoints,
                     )
                     row.set_note(curve.error or curve.note, error=bool(curve.error))
+            self._restore_selected_landmark()
             self.message.setStyleSheet(
                 f"color: {COLORS['warning']};"
                 if any(s.underresolved or s.error for s in result.graph_series)
@@ -1595,7 +1667,17 @@ class GraphWorkspace(QWidget):
         elif self._queued_manual:
             self._queued_manual = False
             QTimer.singleShot(0, self.plot)
-        elif stale or (accepted and (self._can_refresh_analysis() or self._can_refresh_calculus())):
-            self._schedule(navigation=self._buffer_navigation and stale)
+        else:
+            # A valid but older analysis may finish while source samples need a refill.
+            needs_plot = (
+                job.request.operation is CalculationOperation.GRAPH_ANALYSIS
+                and self.live.isChecked()
+                and self._result is None
+            )
+            if stale or (
+                accepted
+                and (needs_plot or self._can_refresh_analysis() or self._can_refresh_calculus())
+            ):
+                self._schedule(navigation=self._buffer_navigation and (stale or needs_plot))
         self._buttons()
         return accepted and job.record

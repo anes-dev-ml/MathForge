@@ -683,3 +683,38 @@ plot/derivative/Analyze warm medians were 10.42 / 4.58 / 104.61 ms,
 respectively. All 831 automated tests passed, including sequence mismatch,
 worker recycling, idle crash, second-request cancellation and timeout,
 resource limits, and mixed fresh/reusable execution. Ruff passed as well.
+
+### 2D-09 — Analysis inspector and navigation coordination
+
+Windows user verification of the reusable worker (12 measured iterations):
+
+| Operation | Fresh p50 | Retained Qt worker p50 / p95 |
+|---|---:|---:|
+| Plot | 798.92 ms | 10.75 / 12.87 ms |
+| Derivative | 640.08 ms | 4.97 / 5.55 ms |
+| Analyze | 843.61 ms | 101.56 / 102.86 ms |
+
+Changing-view plots had a retained-worker p50 of 10.62 ms and p95 of
+10.81 ms, with one PID and zero retirements. This is worker latency, not
+end-to-end rendering time; the first request still takes approximately
+0.6–0.8 seconds.
+
+The new analysis inspector separates expression/pair scope, landmark kind,
+and precision. Filtering the existing results also filters the markers and
+does not submit another worker request. Stable row keys maintain scope
+through row renumbering or unrelated visibility changes. Clicking a marker
+selects its result; selecting a result reveals and pins the point. The
+read-only detail field makes the full coordinate label selectable.
+
+The inspector reports filtered counts, pending refreshes, partial results
+and failures. A camera-only change no longer cancels an in-flight analysis
+in the buffered fast renderer. The completed response is cropped to the
+current x range, then refreshed if its coverage is insufficient. Source
+edits still invalidate old results. Filters are a display operation, not
+targeted mathematical computation: existing numerical, unsupported-input
+and result-budget limitations still apply. No new numerical algorithm,
+protocol change, or dependency is introduced by this slice.
+
+Regression coverage exercises local filters, stable source identities,
+marker selection and moving the viewport while analysis is active. Native
+Windows interaction QA remains required.
