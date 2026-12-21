@@ -1537,3 +1537,86 @@ def test_calculus_conditional_primitive_and_nonsmooth_derivative_ui(window):
     _wait_until(lambda: window.copy_button.isEnabled())
     assert window.result_title.text() == "Unevaluated result"
     assert "distributional" in window.result_note.text()
+
+
+def test_calculator_reference_layout_reflows_and_preserves_draft(window):
+    from PySide6.QtWidgets import QBoxLayout
+
+    window.resize(1440, 900)
+    QApplication.processEvents()
+    body = window.calculator_body
+    assert body.columns.direction() == QBoxLayout.Direction.LeftToRight
+    assert window.workspace_content.width() <= 1120
+    assert window.result_stack.mapTo(window, window.result_stack.rect().topLeft()).y() < (
+        window.math_input_tools.keypad.mapTo(
+            window, window.math_input_tools.keypad.rect().topLeft()
+        ).y()
+    )
+    window.expression_input.setText("2+3")
+    window.calculate_button.click()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert body.columns.direction() == QBoxLayout.Direction.TopToBottom
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+    assert window.result_output.toPlainText() == "5"
+    window.algebra_nav.click()
+    assert not window.calculator_history.isVisible()
+    assert not window.keypad_card.isVisible()
+    window.calculator_nav.click()
+    assert window.expression_input.text() == "2+3"
+    assert window.result_output.toPlainText() == "5"
+    assert window.calculator_history.isVisible()
+
+
+def test_calculator_recent_history_is_filtered_bounded_and_restores_input(window):
+    history = window.calculator_history
+    assert history.entries.count() == 0
+    for value in range(8):
+        window.expression_input.setText(f"{value}+1")
+        window.calculate_button.click()
+    window.algebra_nav.click()
+    window.expression_input.setText("2*x+3*x")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    window.calculator_nav.click()
+    assert history.entries.count() == 6
+    assert history.entries.item(0).text() == "7+1\n8"
+    assert history.entries.item(5).text() == "2+1\n3"
+    count = len(window._store.entries("history"))
+    history.entries.setCurrentRow(3)
+    history.restore_button.click()
+    assert window.expression_input.text() == "4+1"
+    assert not window.copy_button.isEnabled()
+    assert len(window._store.entries("history")) == count
+
+
+def test_calculator_history_refreshes_after_library_changes(window):
+    window.expression_input.setText("4+4")
+    window.calculate_button.click()
+    window.library_nav.click()
+    library = window.library_workspace
+    library.tabs.setCurrentIndex(1)
+    library.history_enabled.setChecked(False)
+    library.save_preferences_button.click()
+    window.calculator_nav.click()
+    assert window.calculator_history.message.text() == "History recording is off."
+    assert window.calculator_history.entries.count() == 1
+    window.expression_input.setText("8+8")
+    window.calculate_button.click()
+    assert window.calculator_history.entries.count() == 1
+    assert window.result_output.toPlainText() == "16"
+
+
+def test_calculator_recent_history_read_failure_is_nonfatal(window, monkeypatch):
+    from mathforge.storage.local_store import StorageError
+
+    def fail(*_args, **_kwargs):
+        raise StorageError("Unavailable")
+
+    monkeypatch.setattr(window._store, "entries", fail)
+    window.expression_input.setText("4+4")
+    window.calculate_button.click()
+    assert window.result_output.toPlainText() == "8"
+    assert window.calculator_history.message.text() == (
+        "Recent calculations unavailable. Check the Library."
+    )

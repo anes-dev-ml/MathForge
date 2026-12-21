@@ -94,6 +94,40 @@ def stylesheet() -> str:
         padding: 5px 8px;
         min-height: 22px;
     }}
+    QWidget#calculatorKeypad QPushButton#mathKey {{
+        min-height: 28px;
+        font-size: 15px;
+        font-weight: 500;
+    }}
+    QWidget#calculatorKeypad QPushButton#mathKey[keyRole="number"] {{
+        background: {COLORS["input"]};
+    }}
+    QWidget#calculatorKeypad QPushButton#mathKey[keyRole="operator"] {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+    }}
+    QWidget#calculatorKeypad QPushButton#mathKey:hover {{
+        background: {COLORS["selected"]};
+        color: {COLORS["focus"]};
+    }}
+    QLabel#calculatorSectionTitle {{
+        font-size: 15px;
+        font-weight: 600;
+    }}
+    QListWidget#calculatorHistory {{
+        background: {COLORS["input"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 8px;
+        padding: 1px;
+    }}
+    QListWidget#calculatorHistory::item {{
+        padding: 5px 8px;
+        border-bottom: 1px solid {COLORS["border"]};
+    }}
+    QListWidget#calculatorHistory::item:selected {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+    }}
     QPushButton#keypadToggle {{
         padding: 4px 8px;
         color: {COLORS["muted"]};
