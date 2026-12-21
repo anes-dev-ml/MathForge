@@ -7,6 +7,7 @@ from sympy import (
     Abs,
     AccumBounds,
     Derivative,
+    DiracDelta,
     Expr,
     Float,
     Integral,
@@ -80,23 +81,35 @@ def evaluate_calculus(
     if operation is CalculusOperation.DERIVATIVE:
         if type(order) is not int or not 1 <= order <= 10:
             raise InvalidExpression("Derivative order must be an integer from 1 to 10.")
+        result = diff(f, x, order)
+        if result.has(DiracDelta):
+            return CalculusOutcome(
+                Derivative(f, (x, order), evaluate=False),
+                CalculusState.UNEVALUATED,
+                "A distributional derivative is not an ordinary real derivative. "
+                "The requested order may fail at a nonsmooth point.",
+            )
         return _classify(
-            diff(f, x, order), "Valid where the original real function is differentiable."
+            result,
+            _with_domain_note(parsed, "Valid where the original real function is differentiable."),
         )
 
     if operation is CalculusOperation.ANTIDERIVATIVE:
         result = integrate(f, x)
         outcome = _classify(result, "Constants may differ on disconnected real-domain intervals.")
-        if outcome.state is not CalculusState.EXACT:
+        if outcome.state not in (CalculusState.EXACT, CalculusState.CONDITIONAL):
             return outcome
         # For real arguments, log(abs(u)) is the real primitive on each interval u != 0.
         result = result.replace(
             lambda term: term.func == log and term.args[0].is_real is True,
             lambda term: log(Abs(term.args[0])),
         )
-        return _classify(
-            result + Symbol("C", real=True),
-            "C is an arbitrary constant on each interval where the real antiderivative is valid.",
+        primitive = _classify(result + Symbol("C", real=True))
+        note = "C is an arbitrary constant on each interval where the real antiderivative is valid."
+        if primitive.state is CalculusState.CONDITIONAL:
+            note = f"{primitive.note} {note}"
+        return CalculusOutcome(
+            primitive.expression, primitive.state, _with_domain_note(parsed, note)
         )
 
     if operation is CalculusOperation.DEFINITE_INTEGRAL:
@@ -198,6 +211,27 @@ def evaluate_calculus(
         return _classify(values[0], note)
 
     raise InvalidExpression("Unknown calculus operation.")
+
+
+def _with_domain_note(parsed: ParsedFunction, note: str) -> str:
+    """Expose recorded input restrictions without claiming the full derivative domain."""
+    conditions = []
+    for expression, kind in dict.fromkeys(parsed.conditions):
+        relation, known = {
+            "positive": ("> 0", expression.is_positive),
+            "nonnegative": (">= 0", expression.is_nonnegative),
+            "nonzero": ("!= 0", expression.is_nonzero),
+        }[kind]
+        if known is True:
+            continue
+        label = f"{expression} {relation}"
+        if len(label) > 100 or len(conditions) == 4:
+            conditions.append("additional restrictions apply")
+            break
+        conditions.append(label)
+    if conditions:
+        note += " Original input restrictions: " + "; ".join(conditions) + "."
+    return note
 
 
 def _target(source: str, *, infinity: bool) -> Expr:
