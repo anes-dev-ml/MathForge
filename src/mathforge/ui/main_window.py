@@ -70,6 +70,7 @@ class MainWindow(QMainWindow):
         storage_warning: str = "",
         *,
         prefer_gpu: bool = False,
+        prefer_fast_graph: bool = False,
     ) -> None:
         super().__init__()
         self._store = store if store is not None else PreviewStore(":memory:")
@@ -118,7 +119,7 @@ class MainWindow(QMainWindow):
         self.workspace_scroll.setObjectName("workspaceScroll")
         self.workspace_scroll.setWidgetResizable(True)
         self.workspace_scroll.setWidget(self._build_workspace())
-        self.graph_workspace = GraphWorkspace()
+        self.graph_workspace = GraphWorkspace(prefer_fast=prefer_fast_graph)
         self.graph_workspace.requested.connect(self._start_graph)
         self.graph_workspace.cancel_requested.connect(self._cancel_calculation)
         self.graph_workspace.superseded.connect(self._worker.cancel)

@@ -149,7 +149,7 @@ class GraphWorkspace(QWidget):
     superseded = Signal()
     save_preset_requested = Signal()
 
-    def __init__(self):
+    def __init__(self, *, prefer_fast=False):
         super().__init__()
         self.setObjectName("workspace")
         self._busy = False
@@ -350,9 +350,21 @@ class GraphWorkspace(QWidget):
         canvas_layout = QVBoxLayout(right)
         canvas_layout.setContentsMargins(0, 0, 0, 0)
         canvas_layout.setSpacing(5)
-        self.canvas = GraphCanvas()
-        self.axes = self.canvas.axes
-        self.figure = self.canvas.figure
+        renderer_message = ""
+        if prefer_fast:
+            try:
+                from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
+
+                self.canvas = PyQtGraphPreview(fast=True)
+                renderer_message = "Experimental fast 2D renderer · Qt raster"
+            except (ImportError, RuntimeError) as error:
+                self.canvas = GraphCanvas()
+                renderer_message = f"Using Matplotlib: fast renderer unavailable ({error})."
+        else:
+            self.canvas = GraphCanvas()
+        # Legacy Matplotlib inspection attributes; workspace logic uses get_view.
+        self.axes = getattr(self.canvas, "axes", None)
+        self.figure = getattr(self.canvas, "figure", None)
         self.canvas.viewport_changed.connect(self._view_changed)
         # Lightweight native controls, no Matplotlib mode toolbar.
         self.toolbar = QWidget()
@@ -380,6 +392,12 @@ class GraphWorkspace(QWidget):
         self.resample_button.clicked.connect(self.resample)
         tools.addWidget(self.resample_button)
         canvas_layout.addWidget(self.toolbar)
+        self.renderer_status = QLabel(renderer_message)
+        self.renderer_status.setObjectName("muted")
+        self.renderer_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.renderer_status.setWordWrap(True)
+        self.renderer_status.setVisible(bool(renderer_message))
+        canvas_layout.addWidget(self.renderer_status)
 
         self.view_panel = QFrame()
         self.view_panel.hide()
@@ -568,8 +586,7 @@ class GraphWorkspace(QWidget):
             for row in self.rows
             if row.visible_curve.isChecked() and row.expression.text().strip()
         ]
-        xl = self.canvas.axes.get_xlim()
-        yl = self.canvas.axes.get_ylim()
+        xl, yl = self.canvas.get_view()
         request = CalculationRequest(
             "",
             CalculationOperation.GRAPH,
@@ -618,8 +635,8 @@ class GraphWorkspace(QWidget):
                 notify=False,
             )
             self._sync_bounds()
-            self._last_x = self.canvas.axes.get_xlim()
-            self._last_y = self.canvas.axes.get_ylim()
+            self._last_x = self.canvas.get_view()[0]
+            self._last_y = self.canvas.get_view()[1]
             self._result = self._request = None
             self._analysis_inputs_valid = False
             self.message.setText("Preset restored. Select Plot now to calculate.")
@@ -900,7 +917,8 @@ class GraphWorkspace(QWidget):
             self._start_analysis()
 
     def _sync_bounds(self):
-        bounds = (*self.axes.get_xlim(), *self.axes.get_ylim())
+        xl, yl = self.canvas.get_view()
+        bounds = (*xl, *yl)
         for box, value in zip(
             (self.lower, self.upper, self.y_lower, self.y_upper), bounds, strict=True
         ):
@@ -925,7 +943,7 @@ class GraphWorkspace(QWidget):
 
     def _view_changed(self):
         self._sync_bounds()
-        new_x, new_y = self.axes.get_xlim(), self.axes.get_ylim()
+        new_x, new_y = self.canvas.get_view()
         if (new_x, new_y) == (self._last_x, self._last_y):
             return
         relations = []
@@ -1030,7 +1048,7 @@ class GraphWorkspace(QWidget):
     def _update_calculus_view(self):
         if self._calculus_plan is None:
             return
-        lo, hi = self.axes.get_xlim()
+        lo, hi = self.canvas.get_view()[0]
         if self._calculus_coverage is None:
             self._calculus_pending = True
         else:
@@ -1112,8 +1130,8 @@ class GraphWorkspace(QWidget):
             return
         self._stop_animation()
         self.timer.stop()
-        lo, hi = self.axes.get_xlim()
-        ylo, yhi = self.axes.get_ylim()
+        lo, hi = self.canvas.get_view()[0]
+        ylo, yhi = self.canvas.get_view()[1]
         request = replace(
             plan.request,
             expression=sources[0],
@@ -1169,12 +1187,14 @@ class GraphWorkspace(QWidget):
             key = -index
             color, style = styles[curve.expression]
             self.canvas.set_curve(
-                key, curve.segments, color, relation=curve.relation, regions=curve.regions
+                key,
+                curve.segments,
+                color,
+                relation=curve.relation,
+                regions=curve.regions,
+                style=style,
             )
-            for line in self.canvas._artists[key]:
-                line.set_linestyle(style)
             self._calculus_keys.append(key)
-        self.canvas.draw_idle()
 
     def _disable_analysis(self):
         with QSignalBlocker(self.analyze_button):
@@ -1237,7 +1257,7 @@ class GraphWorkspace(QWidget):
     def _update_analysis_view(self):
         if not self.analyze_button.isChecked():
             return
-        lo, hi = self.axes.get_xlim()
+        lo, hi = self.canvas.get_view()[0]
         if self._analysis_cache is not None:
             cached_lo, cached_hi, points, partial = self._analysis_cache
             self._show_analysis_points(

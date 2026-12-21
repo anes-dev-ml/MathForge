@@ -1,7 +1,5 @@
 """Canvas-first graph controls and curve-attached approximate coordinate inspection."""
 
-import math
-
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
@@ -11,6 +9,7 @@ from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 from PySide6.QtCore import Signal
 
 from mathforge.engine.graphing import MAX_X, MIN_WIDTH
+from mathforge.ui.graph_geometry import bounded_view, nearest_on_run
 from mathforge.ui.theme import COLORS
 
 
@@ -100,19 +99,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             self.draw_idle()
             self.viewport_changed.emit()
 
-    @staticmethod
-    def _bounded(bounds, limit, minimum):
-        lo, hi = bounds
-        if not math.isfinite(lo) or not math.isfinite(hi) or hi <= lo:
-            return None
-        width = min(2 * limit, max(minimum, hi - lo))
-        center = (lo + hi) / 2
-        lo = max(-limit, min(limit - width, center - width / 2))
-        return lo, lo + width
-
     def set_view(self, xlim, ylim, *, notify=True):
-        xlim = self._bounded(xlim, MAX_X, MIN_WIDTH)
-        ylim = self._bounded(ylim, 1e12, MIN_WIDTH)
+        xlim = bounded_view(xlim, MAX_X, MIN_WIDTH)
+        ylim = bounded_view(ylim, 1e12, MIN_WIDTH)
         if xlim is None or ylim is None:
             return
         self._changing = True
@@ -128,6 +117,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             self._changing = False
         if notify:
             self.viewport_changed.emit()
+
+    def get_view(self):
+        return self.axes.get_xlim(), self.axes.get_ylim()
 
     def reset(self):
         self.set_view((-10, 10), (-10, 10))
@@ -162,7 +154,9 @@ class GraphCanvas(FigureCanvasQTAgg):
         center = sum(yl) / 2
         self.set_view(xl, (center - half, center + half))
 
-    def set_curve(self, key, segments, color, *, relation="function", regions=(), endpoints=()):
+    def set_curve(
+        self, key, segments, color, *, relation="function", regions=(), endpoints=(), style=None
+    ):
         self.clear_pin()
         if relation in ("function", "piecewise"):
             self._relation_keys.discard(key)
@@ -212,7 +206,9 @@ class GraphCanvas(FigureCanvasQTAgg):
             line.set_data(xs, ys)
             line.set_color(color)
             line.set_marker("o" if len(segment) == 1 else "")
-            line.set_linestyle("--" if relation in ("<", ">") else "-")
+            line.set_linestyle(
+                style if style is not None else ("--" if relation in ("<", ">") else "-")
+            )
         self.draw_idle()
 
     def remove_curve(self, key):
@@ -331,22 +327,7 @@ class GraphCanvas(FigureCanvasQTAgg):
             for line in lines:
                 xy = np.column_stack((line.get_xdata(), line.get_ydata()))
                 display = self.axes.transData.transform(xy)
-                if len(display) == 1:
-                    distance = float(np.linalg.norm(display[0] - target))
-                    point = xy[0]
-                else:
-                    delta = display[1:] - display[:-1]
-                    lengths = np.sum(delta * delta, axis=1)
-                    t = np.clip(
-                        np.sum((target - display[:-1]) * delta, axis=1)
-                        / np.maximum(lengths, 1e-30),
-                        0,
-                        1,
-                    )
-                    distances = np.linalg.norm(display[:-1] + delta * t[:, None] - target, axis=1)
-                    i = int(np.argmin(distances))
-                    distance = float(distances[i])
-                    point = xy[i] + (xy[i + 1] - xy[i]) * t[i]
+                distance, point = nearest_on_run(xy, display, target)
                 if distance <= radius and (best is None or distance < best[0]):
                     best = distance, point, line.get_color(), key
         self.clear_pin()

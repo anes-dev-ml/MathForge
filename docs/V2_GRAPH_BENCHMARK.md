@@ -465,3 +465,61 @@ are deliberately reported rather than presented as a like-for-like
 speedup. The production backend stays Matplotlib; repeat on Windows
 at actual DPI before choosing integration or further optimizing the
 candidate. No new dependency pins or frozen build changes.
+
+## 2D-05 — opt-in fast renderer integration
+
+Windows QA of 2D-04 (60 frames, 960 × 600 logical pixels, DPR 1.25,
+Qt 6.8.3, Matplotlib 3.10.3, NumPy 2.2.6, PyQtGraph 0.14.0) reported:
+
+| Workload | Matplotlib pan p95 | Fast pan p95 | Matplotlib trace p95 | Fast trace p95 |
+|---|---:|---:|---:|---:|
+| Four curves | 37.96 ms | 14.26 ms | 8.93 ms | 11.78 ms |
+| With overlays | 38.75 ms | 17.15 ms | 7.49 ms | 12.11 ms |
+
+The user also reported smooth interaction in the standalone preview. The
+fast mode is consequently available inside the actual GraphWorkspace as
+an opt-in startup option, rather than replacing the default.
+
+```powershell
+$env:MATHFORGE_GRAPH_RENDERER = "fast"
+python -m mathforge
+# Close the app before switching back:
+Remove-Item Env:MATHFORGE_GRAPH_RENDERER -ErrorAction SilentlyContinue
+python -m mathforge
+```
+
+Both backends now use the same viewport and calculus-style operations
+from the workspace, and share bounded viewport and nearest-run projection
+math. The fast renderer supports native widget mouse events for pan, zoom,
+click-to-pin and trace, viewport/bounds controls, relation and parametric
+inspection, analyzed landmarks and calculus line styles/region shading.
+All mathematical sampling, parameter scope, request cancellation, overlay
+persistence and preset semantics still live in the existing workspace/worker.
+No new dependency pins. Missing optional imports or initialization runtime
+errors fall back to Matplotlib; errors during subsequent rendering do not
+hot-swap the backend. The 3D selection remains independent.
+
+The original comparison command now measures the same fast canvas class as
+the real workspace, including zero axes and inspection support. It still
+excludes worker scheduling and native presentation timing: rerun it and
+manually test the real workspace. Do not compare its render latency directly
+to GPU 3D presentation FPS.
+
+Remaining work: native Windows workspace QA and visual parity (axis tick
+placement and thin non-antialiased curve appearance), reducing trace redraw
+cost, and evaluating a default switch only if those gates are satisfied.
+
+Post-integration Linux Qt offscreen comparison (60 frames, 960 × 600,
+DPR 1, pinned Qt/Matplotlib/NumPy/PyQtGraph versions):
+
+| Workload | Renderer | Pan p50 / p95 | Trace p50 / p95 |
+|---|---|---:|---:|
+| Four curves | Matplotlib | 21.40 / 26.77 ms | 2.13 / 3.66 ms |
+| Four curves | Fast raster | 14.08 / 15.53 ms | 12.16 / 13.31 ms |
+| With overlays | Matplotlib | 25.29 / 28.94 ms | 2.92 / 3.19 ms |
+| With overlays | Fast raster | 14.50 / 15.94 ms | 12.50 / 13.50 ms |
+
+The fast renderer retains its pan advantage after interaction support
+was integrated, but the Matplotlib trace blit remains substantially faster.
+The automated suite passed 808 tests, including real mouse interaction and
+an isolated worker round trip in the opt-in backend.
