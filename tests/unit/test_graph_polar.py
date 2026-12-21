@@ -104,7 +104,7 @@ def test_mixed_paths_protocol_and_analysis():
     )
     assert decode_result(encode_result(result)) == result
     points, partial = analyze_graph(sources, -3, 3)
-    assert partial and {point.rows for point in points} == {(0,)}
+    assert partial and {point.rows for point in points} == {(0,), (3,), (0, 3)}
     curve = GraphSeries("polar(1,0,1)", (((1, 0), (0, 1)),), relation="polar")
     result = CalculationResult(CalculationStatus.APPROXIMATE, "Sampled", graph_series=(curve,))
     bad = replace(curve, regions=((((0, 0), (1, 0), (1, 1), (0, 0)),),))

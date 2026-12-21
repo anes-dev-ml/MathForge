@@ -1025,7 +1025,7 @@ class GraphWorkspace(QWidget):
                 self._superseding = True
                 self.superseded.emit()
         self._buttons()
-        self._schedule(navigation=self._result is None)
+        self._schedule(navigation=self._result is None or self._can_refresh_calculus())
 
     def _trace_toggled(self, checked):
         self.canvas.trace_enabled = checked
@@ -1108,6 +1108,13 @@ class GraphWorkspace(QWidget):
             self._calculus_pending = True
         else:
             covered_lo, covered_hi, partial = self._calculus_coverage
+            # Fast live derivatives and tangents use the same bounded
+            # headroom/scale policy as source curves. Integrals/area stay exact-view.
+            if self._buffer_calculus() and not partial:
+                self._calculus_pending = not covers_view(
+                    (covered_lo, covered_hi), (lo, hi), MAX_X, headroom=True
+                )
+                return
             # A tangent is a straight line: a covered subrange remains exact.
             # Curved overlays need finer samples when zooming in.
             self._calculus_pending = (
@@ -1116,6 +1123,15 @@ class GraphWorkspace(QWidget):
                 or self._calculus_plan.request.operation is not CalculationOperation.GRAPH_TANGENT
                 else not (covered_lo <= lo and hi <= covered_hi)
             )
+
+    def _buffer_calculus(self):
+        return (
+            self._buffer_navigation
+            and self.live.isChecked()
+            and self._calculus_plan is not None
+            and self._calculus_plan.request.operation
+            in (CalculationOperation.GRAPH_DERIVATIVE, CalculationOperation.GRAPH_TANGENT)
+        )
 
     def _can_refresh_calculus(self):
         return (
@@ -1175,7 +1191,7 @@ class GraphWorkspace(QWidget):
         self._calculus_pending = True
         self._start_calculus()
 
-    def _start_calculus(self):
+    def _start_calculus(self, *, exact_view=False):
         if not self._active or self._busy or not self._can_refresh_calculus():
             return
         plan = self._calculus_plan
@@ -1196,7 +1212,13 @@ class GraphWorkspace(QWidget):
             graph_y_lower=float(ylo),
             graph_y_upper=float(yhi),
         )
-        self._job = GraphJob(self._revision, plan.keys, request, (), False)
+        visible_request = request if self._buffer_calculus() else None
+        if visible_request is not None and not exact_view:
+            bounds = padded_bounds((lo, hi), MAX_X)
+            request = replace(request, graph_lower=bounds[0], graph_upper=bounds[1])
+        self._job = GraphJob(
+            self._revision, plan.keys, request, (), False, visible_request=visible_request
+        )
         self._calculus_plan = self._job
         self._busy = True
         self._cancelled = False
@@ -1205,6 +1227,11 @@ class GraphWorkspace(QWidget):
         self.cancel_button.setEnabled(True)
         self.message.setText("Calculating local visual calculus overlay…")
         self.requested.emit(request)
+
+    def _retry_calculus(self, job):
+        if self._calculus_plan is job and not self._cancelled:
+            self._calculus_pending = True
+            self._start_calculus(exact_view=True)
 
     def _finish_calculus(self, job, result):
         if self._calculus_plan is not job or not self.calculus_toggle.isChecked():
@@ -1218,7 +1245,7 @@ class GraphWorkspace(QWidget):
             # A failed viewport refresh must not remove previously valid geometry.
             return
         styles = {
-            "Derivative": ("#6ED6A0", "-"),
+            "Derivative": ("#6ED6A0", "--"),
             "Tangent": ("#75C9F0", "--"),
             "Tangent point": ("#75C9F0", "none"),
             "Positive integrand": ("#F5BE76", "-"),
@@ -1449,6 +1476,7 @@ class GraphWorkspace(QWidget):
         accepted = not stale and not self._cancelled
         if (
             accepted
+            and job.request.operation is CalculationOperation.GRAPH
             and job.visible_request is not None
             and job.request != job.visible_request
             and result.status is not CalculationStatus.CANCELLED
@@ -1475,7 +1503,26 @@ class GraphWorkspace(QWidget):
             QTimer.singleShot(0, retry)
             return False
         if accepted and job.request.operation in CALCULUS_OPERATIONS:
+            if (
+                self._calculus_plan is job
+                and job.visible_request is not None
+                and job.request != job.visible_request
+                and result.status is not CalculationStatus.CANCELLED
+                and (
+                    result.status is not CalculationStatus.APPROXIMATE
+                    or any(curve.underresolved or curve.error for curve in result.graph_series)
+                )
+            ):
+                # A derivative may exceed sampling limits on the padded range.
+                # Retry exact viewport, without replacing the last valid overlay.
+                QTimer.singleShot(0, lambda: self._retry_calculus(job))
+                return False
             self._finish_calculus(job, result)
+            if job.visible_request is not None and self.canvas.get_view()[0] != (
+                job.visible_request.graph_lower,
+                job.visible_request.graph_upper,
+            ):
+                self._update_calculus_view()
         elif accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
             self._finish_analysis(job, result)
         elif (

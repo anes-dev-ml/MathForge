@@ -354,11 +354,14 @@ def test_fast_buffer_history_and_analysis_use_visible_not_padded_bounds(app):
         graph.calculus_panel.run.click()
         wait(lambda: graph._calculus_coverage is not None and not graph._busy)
         assert graph.calculus_panel.output.text().endswith("2*x")
+        assert graph._calculus_coverage[:2] == (-7.5, 7.5)
+        overlay = graph.canvas._items[-1]
         graph.canvas.set_view((-4, 5.5), (-8, 8))
         assert graph._result is not None
         assert graph.analyze_button.isChecked()
         assert graph.canvas._landmarks
-        wait(lambda: graph._calculus_coverage[:2] == (-4, 5.5) and not graph._busy)
+        wait(lambda: not graph._analysis_pending and not graph._busy)
+        assert graph.canvas._items[-1] is overlay
         assert graph.calculus_panel.output.text().endswith("2*x")
         assert len(window._store.entries("history")) == 1
         assert [r.operation for r in requests].count(Op.GRAPH) == 1
@@ -377,3 +380,83 @@ def test_buffer_bounds_and_zoom_threshold():
     assert covers_view((-15, 15), (-5.5, 14.5), 100)
     assert not covers_view((-15, 15), (-2, 2), 100)
     assert covers_view((87.5, 100), (90, 100), 100, headroom=True)
+
+
+def test_fast_calculus_accepts_covered_inflight_view_and_rejects_distant_view(app):
+    pytest.importorskip("pyqtgraph")
+    from mathforge.application.calculator import CalculationOperation as Op
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.inputs[0].setText("sin(x)")
+        requests = []
+        cancellations = []
+        graph.requested.connect(requests.append)
+        graph.superseded.connect(lambda: cancellations.append(True))
+        graph.plot()
+        graph.finish(calculate(requests[-1]))
+        graph.calculus_toggle.click()
+        graph.calculus_panel.run.click()
+        derivative = requests[-1]
+        assert derivative.operation == Op.GRAPH_DERIVATIVE
+        assert (derivative.graph_lower, derivative.graph_upper) == (-15, 15)
+        graph.canvas.set_view((-8, 12), (-10, 10))
+        assert not cancellations
+        graph.finish(calculate(derivative))
+        assert graph._calculus_coverage[:2] == (-15, 15)
+        assert not graph._calculus_pending
+        assert graph.canvas.trace_at(-1, 12) is not None
+
+        graph.canvas.set_view((-5.5, 14.5), (-10, 10))
+        graph.resample()
+        graph.finish(calculate(requests[-1]))
+        graph._start_calculus()
+        outdated = requests[-1]
+        assert outdated.operation == Op.GRAPH_DERIVATIVE
+        old = graph.canvas._items[-1]
+        graph.canvas.set_view((40, 60), (-10, 10))
+        graph.finish(calculate(outdated))
+        assert graph.canvas._items[-1] is old
+        assert graph._calculus_pending
+    finally:
+        graph.set_active(False)
+        graph.close()
+
+
+def test_fast_calculus_padded_underresolution_retries_exact(app):
+    pytest.importorskip("pyqtgraph")
+    from dataclasses import replace
+
+    from PySide6.QtTest import QTest
+
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.inputs[0].setText("sin(x)")
+        requests = []
+        graph.requested.connect(requests.append)
+        graph.plot()
+        graph.finish(calculate(requests[-1]))
+        graph.calculus_toggle.click()
+        graph.calculus_panel.run.click()
+        padded = requests[-1]
+        result = calculate(padded)
+        graph.finish(
+            replace(result, graph_series=(replace(result.graph_series[0], underresolved=True),))
+        )
+        QTest.qWait(10)
+        exact = requests[-1]
+        assert (exact.graph_lower, exact.graph_upper) == (-10, 10)
+        graph.finish(calculate(exact))
+        assert graph._calculus_coverage[:2] == (-10, 10)
+        assert not graph._calculus_pending
+        assert len(requests) == 3
+    finally:
+        graph.set_active(False)
+        graph.close()

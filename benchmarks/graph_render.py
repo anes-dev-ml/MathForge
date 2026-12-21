@@ -227,6 +227,55 @@ def navigation_buffer_benchmark(frames):
     }
 
 
+def navigation_latency_benchmark(frames):
+    """Measure whole fresh-worker round trips, rather than idealized coverage."""
+    expressions = ("sin(x)", "x^2+y^2=5", "x^2", "x-y=2")
+    workloads = (
+        ("plot", CalculationRequest("", CalculationOperation.GRAPH, graph_functions=expressions)),
+        ("derivative", CalculationRequest("sin(x)", CalculationOperation.GRAPH_DERIVATIVE)),
+        (
+            "analyze",
+            CalculationRequest(
+                "", CalculationOperation.GRAPH_ANALYSIS, graph_functions=expressions
+            ),
+        ),
+    )
+    rows = []
+    for name, request in workloads:
+        expected = calculate(request)
+        payload = encode_request(request)
+
+        def cold_worker(_, payload=payload, expected=expected):
+            process = subprocess.run(
+                [sys.executable, "-I", "-m", "mathforge", "--worker"],
+                input=payload,
+                capture_output=True,
+                timeout=30,
+                check=True,
+            )
+            if decode_result(process.stdout) != expected:
+                raise RuntimeError("Fresh worker response differed from local calculation.")
+
+        rows.append(
+            {
+                "operation": name,
+                "status": expected.status.value,
+                "in_process": timings(lambda _, request=request: calculate(request), frames),
+                "fresh_worker_round_trip": timings(cold_worker, frames),
+            }
+        )
+    return {
+        "environment": {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "frames": frames,
+        },
+        "expressions": expressions,
+        "workloads": rows,
+        "scope": "Fresh process startup, calculation and IPC; excludes UI and Qt scheduling.",
+    }
+
+
 def sample_benchmark(expressions, lower, upper):
     request = CalculationRequest(
         "",
@@ -270,6 +319,7 @@ def main():
     modes.add_argument("--production-only", action="store_true")
     modes.add_argument("--sampling-only", action="store_true")
     modes.add_argument("--navigation-buffer", action="store_true")
+    modes.add_argument("--navigation-latency", action="store_true")
     modes.add_argument("--compare-renderers", action="store_true")
     modes.add_argument("--candidate-preview", action="store_true")
     args = parser.parse_args()
@@ -280,6 +330,9 @@ def main():
         return
     if args.navigation_buffer:
         print(json.dumps(navigation_buffer_benchmark(args.frames), indent=2))
+        return
+    if args.navigation_latency:
+        print(json.dumps(navigation_latency_benchmark(args.frames), indent=2))
         return
     app = QApplication.instance() or QApplication([])
     if args.production_only:

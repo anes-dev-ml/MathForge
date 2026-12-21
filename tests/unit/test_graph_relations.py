@@ -59,7 +59,7 @@ def test_mixed_rows_unicode_and_alias_and_analysis():
         CalculationRequest("", Op.GRAPH_ANALYSIS, graph_functions=request.graph_functions)
     )
     assert "Partial" in analysis.note
-    assert all(p.rows == (0,) for p in analysis.graph_landmarks)
+    assert {p.rows for p in analysis.graph_landmarks} == {(0,), (2,), (0, 2)}
 
 
 @pytest.mark.parametrize(
@@ -105,3 +105,12 @@ def test_coordinate_product_shorthand():
     assert all(
         x * y == pytest.approx(1, abs=0.025) for segment in curve.segments for x, y in segment
     )
+
+
+def test_rearranged_polynomial_is_explicit_without_changing_original_label():
+    line, parabola, vertical, hyperbola = sample_graph(("x-y=2", "2y=x^2+1", "x=2", "xy=1"), -5, 5)
+    assert line.expression == "x-y=2" and line.relation == "function"
+    assert parabola.relation == "function"
+    assert vertical.relation == hyperbola.relation == "="
+    for curve, expected in ((line, lambda x: x - 2), (parabola, lambda x: (x * x + 1) / 2)):
+        assert all(y == pytest.approx(expected(x)) for run in curve.segments for x, y in run)

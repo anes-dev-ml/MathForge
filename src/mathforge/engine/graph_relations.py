@@ -3,6 +3,7 @@
 import ast
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from sympy import Poly, Symbol
 
@@ -49,8 +50,9 @@ def normalize_graph_side(source, *, parameters=False, polynomial=False):
     ).normalized
 
 
+@lru_cache(maxsize=128)
 def explicit_expression(source):
-    """Recognize y=f(x) as an explicit function, including non-polynomial functions."""
+    """Recognize explicit functions and polynomial equations with constant y coefficient."""
     relation = split_relation(source)
     if relation is None:
         return source
@@ -59,6 +61,24 @@ def explicit_expression(source):
         return rhs
     if op == "=" and rhs == "y" and not re.search(r"(?<![A-Za-z])[xy]*y[xy]*(?![A-Za-z])", lhs):
         return lhs
+    if op == "=":
+        # The bounded polynomial parser rejects domain-bearing denominators and
+        # unsafe expressions. Only a constant nonzero y coefficient is invertible
+        # everywhere; xy=1 and multivalued curves must remain implicit.
+        try:
+            poly = _polynomial(lhs) - _polynomial(rhs)
+        except (InvalidExpression, CalculationLimit, UndefinedExpression):
+            return None
+        coefficient = poly.coeff_monomial((0, 1))
+        if coefficient and all(j == 0 or (i, j) == (0, 1) for i, j in poly.monoms()):
+            _, y = poly.gens
+            generated = str(-poly.as_expr().subs(y, 0) / coefficient)
+            try:
+                # Expansion can exceed the explicit input grammar's budgets.
+                # Fall back to contouring rather than turning a valid relation into an error.
+                return normalize_graph_side(generated)
+            except (InvalidExpression, CalculationLimit):
+                return None
     return None
 
 
@@ -115,6 +135,12 @@ def _polynomial(source):
         raise InvalidExpression("Implicit relations currently support only polynomials in x and y.")
 
     return visit(tree)
+
+
+def equality_polynomial(source):
+    """Return the bounded polynomial P for P(x,y)=0, or None for inequalities."""
+    lhs, op, rhs = split_relation(source)
+    return _polynomial(lhs) - _polynomial(rhs) if op == "=" else None
 
 
 @dataclass(frozen=True, slots=True)
