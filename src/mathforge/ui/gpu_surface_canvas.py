@@ -1,17 +1,19 @@
 """Experimental OpenGL implementation of the surface renderer contract."""
 
 import numpy as np
-from pyqtgraph.opengl import GLAxisItem, GLGridItem, GLMeshItem, GLViewWidget
-from PySide6.QtCore import QTimer, Signal
-from PySide6.QtGui import QVector3D
+from pyqtgraph.opengl import GLLinePlotItem, GLMeshItem, GLViewWidget
+from PySide6.QtCore import QRectF, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QVector3D
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
 from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.ui.surface_axes import build_surface_axes, paint_axis_labels
 from mathforge.ui.surface_geometry import (
     clip_surface_faces,
     fit_surface_z_limits,
     normalize_surface_vertices,
+    quad_wire_edges,
     triangulate_surface,
 )
 from mathforge.ui.theme import COLORS
@@ -31,6 +33,20 @@ class _SurfaceMeshItem(GLMeshItem):
             self._on_failure(f"OpenGL mesh rendering failed: {error}")
 
 
+class _SurfaceLineItem(GLLinePlotItem):
+    """Report line rendering failures instead of silently dropping the grid or mesh."""
+
+    def __init__(self, on_failure, **kwargs):
+        self._on_failure = on_failure
+        super().__init__(**kwargs)
+
+    def paint(self):
+        try:
+            super().paint()
+        except Exception as error:
+            self._on_failure(f"OpenGL line rendering failed: {error}")
+
+
 class GpuSurfaceCanvas(GLViewWidget):
     """Display a validated mesh without resampling during camera interaction."""
 
@@ -43,23 +59,34 @@ class GpuSurfaceCanvas(GLViewWidget):
         self.setBackgroundColor(COLORS["background"])
         self.mesh: SurfaceMesh | None = None
         self.artist: GLMeshItem | None = None
+        self.wire_artist: GLLinePlotItem | None = None
+        self._axis_bounds = (-5.0, 5.0, -5.0, 5.0)
         self._vertices = self._faces = self._colors = None
         self._fit_z = self._z_limits = (-1.0, 1.0)
         self._wireframe = False
+        self._has_cells = False
         self._failed = False
         self._context_check = QTimer(self)
         self._context_check.setSingleShot(True)
         self._context_check.timeout.connect(self._check_context)
 
-        grid = GLGridItem()
-        grid.setSize(10, 10)
-        grid.setSpacing(1, 1)
-        grid.translate(0, 0, -4)
-        self.addItem(grid)
-
-        axes = GLAxisItem(size=QVector3D(10, 10, 8))
-        axes.translate(-5, -5, -4)
-        self.addItem(axes)
+        self.axis_layout = build_surface_axes(self._axis_bounds, self._z_limits)
+        self.grid = _SurfaceLineItem(
+            self._report_failure,
+            pos=self.axis_layout.grid,
+            mode="lines",
+            color=QColor(COLORS["border"]),
+            glOptions="opaque",
+        )
+        self.axes_lines = _SurfaceLineItem(
+            self._report_failure,
+            pos=self.axis_layout.lines,
+            mode="lines",
+            color=QColor(COLORS["muted"]),
+            glOptions="opaque",
+        )
+        self.addItem(self.grid)
+        self.addItem(self.axes_lines)
         self.reset_camera()
 
     @property
@@ -90,6 +117,19 @@ class GpuSurfaceCanvas(GLViewWidget):
             return
         try:
             super().paintGL()
+            if not self._failed:
+                painter = QPainter(self)
+                if not painter.isActive():
+                    raise RuntimeError("Could not initialize the axis text overlay.")
+                try:
+                    paint_axis_labels(
+                        painter,
+                        self.currentProjection() * self.currentModelView(),
+                        QRectF(self.rect()),
+                        self.axis_layout.labels,
+                    )
+                finally:
+                    painter.end()
         except Exception as error:
             self._report_failure(f"OpenGL drawing failed: {error}")
 
@@ -104,9 +144,13 @@ class GpuSurfaceCanvas(GLViewWidget):
     def clear_mesh(self):
         if self.artist is not None:
             self.removeItem(self.artist)
+        if self.wire_artist is not None:
+            self.removeItem(self.wire_artist)
         self.artist = None
+        self.wire_artist = None
         self.mesh = None
         self._vertices = self._faces = self._colors = None
+        self._has_cells = False
 
     def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
         # Build and validate geometry before replacing the previous item.
@@ -123,18 +167,27 @@ class GpuSurfaceCanvas(GLViewWidget):
         self._vertices, self._faces, self._colors = vertices, faces, colors
         self._fit_z = self._z_limits = fit_z
         self._wireframe = wireframe
+        self._axis_bounds = mesh.bounds
+        self._update_axes()
         self._update_geometry()
+
+    def _update_axes(self):
+        self.axis_layout = build_surface_axes(self._axis_bounds, self._z_limits)
+        self.grid.setData(pos=self.axis_layout.grid)
+        self.axes_lines.setData(pos=self.axis_layout.lines)
 
     def _update_geometry(self):
         if self.mesh is None:
             return
         visible = clip_surface_faces(self._vertices, self._faces, self._z_limits)
-        if not len(visible):
-            if self.artist is not None:
-                self.artist.hide()
+        self._has_cells = bool(len(visible))
+        if not self._has_cells:
+            self._apply_style()
             return
         display = normalize_surface_vertices(self._vertices, self.mesh.bounds, self._z_limits)
         data = dict(vertexes=display, faces=visible, vertexColors=self._colors)
+        edges = quad_wire_edges(visible)
+        wire_positions = np.ascontiguousarray(display[edges].reshape(-1, 3))
         if self.artist is None:
             self.artist = _SurfaceMeshItem(
                 self._report_failure,
@@ -142,28 +195,34 @@ class GpuSurfaceCanvas(GLViewWidget):
                 smooth=True,
                 computeNormals=False,
                 shader=None,
-                drawFaces=not self._wireframe,
-                drawEdges=self._wireframe,
-                edgeColor=(212 / 255, 177 / 255, 106 / 255, 1),
+                drawFaces=True,
+                drawEdges=False,
+                glOptions="opaque",
+            )
+            self.wire_artist = _SurfaceLineItem(
+                self._report_failure,
+                pos=wire_positions,
+                mode="lines",
+                color=QColor(COLORS["accent"]),
                 glOptions="opaque",
             )
             self.addItem(self.artist)
+            self.addItem(self.wire_artist)
         else:
-            self.artist.setMeshData(
-                **data, drawFaces=not self._wireframe, drawEdges=self._wireframe
-            )
-            self.artist.show()
+            self.artist.setMeshData(**data)
+            self.wire_artist.setData(pos=wire_positions)
+        self._apply_style()
+
+    def _apply_style(self):
+        if self.artist is not None:
+            self.artist.setVisible(self._has_cells and not self._wireframe)
+            self.wire_artist.setVisible(self._has_cells and self._wireframe)
 
     def set_wireframe(self, wireframe: bool):
         if self._wireframe == wireframe:
             return
         self._wireframe = wireframe
-        if self.artist is not None:
-            self.artist.setMeshData(
-                meshdata=self.artist.opts["meshdata"],
-                drawFaces=not wireframe,
-                drawEdges=wireframe,
-            )
+        self._apply_style()
 
     def get_z_limits(self) -> tuple[float, float]:
         return self._z_limits
@@ -172,6 +231,7 @@ class GpuSurfaceCanvas(GLViewWidget):
         validate_y_viewport(lower, upper)
         if self._z_limits != (lower, upper):
             self._z_limits = (lower, upper)
+            self._update_axes()
             self._update_geometry()
 
     def fit_z(self):

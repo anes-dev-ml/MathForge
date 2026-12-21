@@ -205,3 +205,32 @@ and wireframe shows triangulation diagonals. These visual differences remain
 for GPU-05. Native Windows GPU visual/performance validation is required
 before making the GPU backend default. No dependency pins, frozen release
 packaging, sampling budget or 2D renderer changed in this slice.
+
+## GPU-05 — scientific axes and original quad wireframe
+
+GPU surfaces now display three world-coordinate axes with bounded nice
+ticks, grid lines at those tick positions and camera-projected labels.
+Ticks are generated using Decimal arithmetic (at most six per axis) so
+nearby coordinates at large offsets remain distinct. The grid is still
+drawn in normalized display coordinates with a 10 × 10 × 8 box, but the
+labels report the actual mathematical bounds. Axis names take precedence
+when projected labels overlap; labels outside the viewport are omitted.
+All labels are drawn in one Qt painter per frame rather than one OpenGL
+item/painter per label. Grid and tick geometry is rebuilt only when bounds
+or Z limits change, not during orbit or zoom.
+
+Wireframe is now a distinct indexed-cell edge representation. Shared edges
+are deduplicated and the triangulation diagonal is excluded; clipping still
+removes both triangles of an invalid/out-of-range cell. Switching styles
+changes item visibility rather than rebuilding mesh buffers; solid mode
+retains height colors without wireframe lines. The mathematical sampler,
+default-renderer choice, fallback and dependency pins are unchanged.
+
+On Windows, opt in as described in GPU-04. Verify ticks against asymmetric
+X/Y bounds, a constant surface, extremely large Z offsets with narrow
+Z bounds, and manual Z clipping/fit. Orbit through different angles, zoom,
+and compare wireframe cells with Matplotlib. Check both the appearance and
+a new 15-second GPU preview benchmark. Headless tests validate geometry,
+label projection and Qt raster text drawing, not actual OpenGL compositing,
+DPI, readability at all camera angles or GPU frame rates. The GPU path
+remains opt-in pending that validation.
