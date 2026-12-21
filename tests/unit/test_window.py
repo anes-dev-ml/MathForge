@@ -1128,9 +1128,9 @@ def test_surface_worker_camera_styles_and_local_history(window):
     surface.z_min.setValue(0)
     surface.z_max.setValue(2)
     surface._apply_z()
-    assert surface.canvas.axes.get_zlim() == (0, 2)
+    assert surface.canvas.get_z_limits() == (0, 2)
     surface.style.setCurrentText("Surface")
-    assert surface.canvas.axes.get_zlim() == (0, 2)
+    assert surface.canvas.get_z_limits() == (0, 2)
     surface.expression.setText("x^y")
     assert surface.canvas.mesh is None
     surface.plot()
