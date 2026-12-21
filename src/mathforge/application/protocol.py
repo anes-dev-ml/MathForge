@@ -26,8 +26,9 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
+from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -144,6 +145,8 @@ def _request(data: dict) -> CalculationRequest:
     try:
         validate_viewport(data["graph_lower"], data["graph_upper"])
         validate_y_viewport(data["graph_y_lower"], data["graph_y_upper"])
+        if op is CalculationOperation.SURFACE:
+            validate_viewport(data["graph_y_lower"], data["graph_y_upper"])
     except ValueError as error:
         raise ProtocolError(str(error)) from error
     return CalculationRequest(
@@ -173,8 +176,63 @@ def _result(data: dict) -> CalculationResult:
     landmarks = _landmarks(data["graph_landmarks"])
     if landmarks and (series or status is not CalculationStatus.APPROXIMATE):
         raise ProtocolError("Landmarks do not match the result status or payload.")
+    surface = _surface(data["surface"])
+    if surface is not None and (series or landmarks or status is not CalculationStatus.APPROXIMATE):
+        raise ProtocolError("Surface payload does not match its result status.")
     return CalculationResult(
-        **{**data, "status": status, "graph_series": series, "graph_landmarks": landmarks}
+        **{
+            **data,
+            "status": status,
+            "graph_series": series,
+            "graph_landmarks": landmarks,
+            "surface": surface,
+        }
+    )
+
+
+def _surface(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"expression", "bounds", "values", "cells"}:
+        raise ProtocolError("Invalid surface mesh.")
+    _check_text(raw["expression"], MAX_REQUEST_FIELD, "Surface expression")
+    bounds = raw["bounds"]
+    if not isinstance(bounds, tuple | list) or len(bounds) != 4:
+        raise ProtocolError("Invalid surface bounds.")
+    try:
+        validate_viewport(*bounds[:2])
+        validate_viewport(*bounds[2:])
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    values, cells = raw["values"], raw["cells"]
+    if not isinstance(values, tuple | list) or len(values) != SURFACE_SIZE:
+        raise ProtocolError("Invalid surface vertex grid.")
+    for row in values:
+        if not isinstance(row, tuple | list) or len(row) != SURFACE_SIZE:
+            raise ProtocolError("Invalid surface vertex row.")
+        for value in row:
+            if value is not None and (
+                type(value) not in (int, float) or not -MAX_Y <= value <= MAX_Y
+            ):
+                raise ProtocolError("Invalid surface vertex.")
+    if not isinstance(cells, tuple | list) or len(cells) != SURFACE_SIZE - 1:
+        raise ProtocolError("Invalid surface cell grid.")
+    for i, row in enumerate(cells):
+        if not isinstance(row, tuple | list) or len(row) != SURFACE_SIZE - 1:
+            raise ProtocolError("Invalid surface cell row.")
+        for j, cell in enumerate(row):
+            if type(cell) is not bool or (
+                cell
+                and any(
+                    values[r][c] is None
+                    for r, c in ((i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1))
+                )
+            ):
+                raise ProtocolError("Invalid surface cell.")
+    if not any(any(row) for row in cells):
+        raise ProtocolError("Surface mesh contains no resolved cells.")
+    return SurfaceMesh(
+        raw["expression"], tuple(bounds), tuple(map(tuple, values)), tuple(map(tuple, cells))
     )
 
 

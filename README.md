@@ -280,6 +280,29 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
+### 3D graphing (preview)
+
+Open **3D graphing** (3D in the compact sidebar). Enter an explicit real
+surface, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `exp(-(x^2+y^2))` or
+`sqrt(9-x^2-y^2)`. Set increasing X and Y sampling bounds (±10000) and
+select **Plot surface**. The local worker returns a bounded 65 × 65 vertex
+grid and at most 4096 resolved quadrilateral cells. Original arithmetic
+and function domains are checked without symbolic cancellation; cells
+whose interval estimates cross a pole or leave the real domain are
+omitted. Conservative floating-point interval estimates can omit valid
+boundary cells and finite sampling can miss small or high-frequency
+features; this is a numerical preview, not a proof of continuity.
+
+Drag to rotate, scroll or use +/− to zoom, and reset the camera at any
+time. Select Surface or Wireframe without a new worker request.
+Fit Z uses resolved sample heights; enter Z bounds and Apply to change
+the displayed range (faces crossing those bounds are hidden). X/Y
+changes require resampling. Constant powers within ±128 are supported;
+variable powers, implicit 3D relations, parametric surfaces, multiple
+surfaces and 3D calculus are deferred. Surface state is session-local;
+no 3D history/presets or changes to V1 storage. The existing 2D workspace
+and its history remain separate.
+
 ### Stronger real limits and L’Hôpital’s rule
 
 - **Limit** uses SymPy's symbolic limit algorithms, with original denominator,

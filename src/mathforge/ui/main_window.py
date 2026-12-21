@@ -50,6 +50,7 @@ from mathforge.ui.math_input_tools import MathInputTools
 from mathforge.ui.math_renderer import decimal_preview, render_math
 from mathforge.ui.matrix_fields import MatrixFields
 from mathforge.ui.navigation import WorkspaceNavigation
+from mathforge.ui.surface_workspace import SurfaceWorkspace
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,7 @@ class MainWindow(QMainWindow):
             ("equations", "equations"),
             ("matrices", "linear algebra"),
             ("graph", "graphing"),
+            ("surface", "surface"),
             ("advanced", "advanced"),
             ("library", "library"),
         ):
@@ -119,6 +121,10 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.workspace_scroll)
         self.pages.addWidget(self.graph_scroll)
+        self.surface_workspace = SurfaceWorkspace()
+        self.surface_workspace.requested.connect(self._start_surface)
+        self.surface_workspace.cancel_requested.connect(self._cancel_calculation)
+        self.pages.addWidget(self.surface_workspace)
         self.library_workspace = LibraryWorkspace(self._store, self._preferences, storage_warning)
         self.library_workspace.restore_requested.connect(self._restore_entry)
         self.library_workspace.preferences_changed.connect(self._preferences_changed)
@@ -322,7 +328,7 @@ class MainWindow(QMainWindow):
             self.navigation.focus_workspace(workspace)
             self._focus_input()
             return
-        if self._workspace and self._workspace not in ("graphing", "library"):
+        if self._workspace and self._workspace not in ("graphing", "surface", "library"):
             self._drafts[self._workspace] = WorkspaceDraft(
                 self.expression_input.text(),
                 self.operation_choice.currentData(),
@@ -335,6 +341,11 @@ class MainWindow(QMainWindow):
         if workspace == "library":
             self.pages.setCurrentWidget(self.library_scroll)
             self.library_workspace.refresh()
+            self.statusBar().showMessage("Ready")
+            self._focus_input()
+            return
+        if workspace == "surface":
+            self.pages.setCurrentWidget(self.surface_workspace)
             self.statusBar().showMessage("Ready")
             self._focus_input()
             return
@@ -463,6 +474,8 @@ class MainWindow(QMainWindow):
     def _focus_input(self) -> None:
         if self._workspace == "library":
             self.library_workspace.search.setFocus()
+        elif self._workspace == "surface":
+            self.surface_workspace.expression.setFocus()
         elif self._workspace == "graphing":
             self.graph_workspace.inputs[0].setFocus()
         elif self._workspace == "linear algebra":
@@ -540,6 +553,9 @@ class MainWindow(QMainWindow):
     def _calculate(self) -> None:
         if self._workspace == "library":
             return
+        if self._workspace == "surface":
+            self.surface_workspace.plot()
+            return
         if self._workspace == "graphing":
             self.graph_workspace.plot()
             return
@@ -556,7 +572,7 @@ class MainWindow(QMainWindow):
             self._show_result(calculate(request))
 
     def _save_preset(self) -> None:
-        if self._worker.busy or self._workspace == "library":
+        if self._worker.busy or self._workspace in ("library", "surface"):
             return
         if self._workspace == "graphing":
             request, colors = self.graph_workspace.capture()
@@ -632,6 +648,11 @@ class MainWindow(QMainWindow):
     def _set_navigation_busy(self, busy: bool) -> None:
         self.navigation.set_busy(busy)
 
+    def _start_surface(self, request: CalculationRequest) -> None:
+        self._set_navigation_busy(True)
+        self.statusBar().showMessage("Sampling surface…")
+        self._worker.start(request)
+
     def _start_graph(self, request: CalculationRequest) -> None:
         self._pending_request = request
         self._pending_colors = self.graph_workspace.job_colors
@@ -663,12 +684,19 @@ class MainWindow(QMainWindow):
         if self._worker.busy:
             if self._workspace == "graphing":
                 self.graph_workspace.mark_cancelled()
+            elif self._workspace == "surface":
+                self.surface_workspace.mark_cancelled()
             else:
                 self.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Stopping…")
             self._worker.cancel()
 
     def _show_result(self, result: CalculationResult) -> None:
+        if self._workspace == "surface":
+            self._set_navigation_busy(False)
+            self.surface_workspace.finish(result)
+            self.statusBar().showMessage(result.status.value.capitalize())
+            return
         if self._workspace == "graphing":
             self._set_navigation_busy(False)
             record = self.graph_workspace.finish(result)

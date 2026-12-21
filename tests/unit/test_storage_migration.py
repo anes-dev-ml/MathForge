@@ -277,6 +277,7 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.GRAPH_TANGENT,
             Op.GRAPH_INTEGRAL,
             Op.GRAPH_AREA,
+            Op.SURFACE,
         )
     ],
 )
@@ -450,3 +451,10 @@ def test_piecewise_document_v7_roundtrip_and_old_readers_reject(tmp_path):
         assert store.entries("preset")[0].request == request
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_surface_request_remains_session_only(legacy):
+    request = CalculationRequest("x+y", Op.SURFACE)
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=legacy)
