@@ -88,3 +88,102 @@ def test_gpu_z_limit_and_style_preserve_mesh_and_camera(app):
         np.testing.assert_array_equal(initial.opts["meshdata"].faces(), faces)
     finally:
         canvas.close()
+
+
+def test_gpu_wheel_zoom_limits_and_reset(app):
+    pytest.importorskip("pyqtgraph.opengl")
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+
+    canvas = GpuSurfaceCanvas()
+
+    def wheel(delta, modifiers=Qt.KeyboardModifier.NoModifier, *, pixels=False):
+        event = QWheelEvent(
+            QPointF(),
+            QPointF(),
+            QPoint(0, delta if pixels else 0),
+            QPoint(0, 0 if pixels else delta),
+            Qt.MouseButton.NoButton,
+            modifiers,
+            Qt.ScrollPhase.ScrollUpdate,
+            False,
+        )
+        canvas.wheelEvent(event)
+        assert event.isAccepted()
+
+    try:
+        wheel(120)
+        assert 8 < canvas.opts["distance"] < 18
+        wheel(120, pixels=True)
+        assert canvas.opts["distance"] < 16
+        wheel(100000)
+        assert canvas.opts["distance"] == 8
+        wheel(-100000)
+        assert canvas.opts["distance"] == 36
+        wheel(100000, Qt.KeyboardModifier.ControlModifier)
+        assert canvas.opts["fov"] == 30
+        wheel(-100000, Qt.KeyboardModifier.ControlModifier)
+        assert canvas.opts["fov"] == 90
+        assert canvas.opts["distance"] == 36
+        canvas.reset_camera()
+        assert canvas.opts["fov"] == 60
+        assert canvas.opts["distance"] == 18
+    finally:
+        canvas.close()
+
+
+def test_gpu_repeated_plot_clip_style_and_clear(app, monkeypatch):
+    pytest.importorskip("pyqtgraph.opengl")
+    from mathforge.ui import gpu_surface_canvas
+
+    canvas = gpu_surface_canvas.GpuSurfaceCanvas()
+    meshes = [
+        sample_surface(expression, -5, 5, -5, 5)
+        for expression in ("sin(x)*cos(y)", "sqrt(9-x^2-y^2)", "1/(x-y)", "10^12")
+    ]
+    calls = []
+
+    def tracked(mesh):
+        calls.append(mesh)
+        return triangulate_surface(mesh)
+
+    monkeypatch.setattr(gpu_surface_canvas, "triangulate_surface", tracked)
+    base = tuple(canvas.items)
+    try:
+        for index in range(24):
+            mesh = meshes[index % len(meshes)]
+            previous = canvas.artist
+            canvas.set_mesh(mesh)
+            assert previous not in canvas.items
+            artist, wire = canvas.artist, canvas.wire_artist
+            assert len(canvas.items) == len(base) + 2
+            fitted = canvas.get_z_limits()
+            original_faces = artist.opts["meshdata"].faces().copy()
+            canvas.setCameraPosition(distance=14, elevation=40, azimuth=index)
+            canvas.set_z_limits(-1e12, -1e12 + 1)
+            assert not artist.visible() and not wire.visible()
+            canvas.set_wireframe(True)
+            canvas.fit_z()
+            assert canvas.artist is artist and canvas.wire_artist is wire
+            assert not artist.visible() and wire.visible()
+            np.testing.assert_array_equal(artist.opts["meshdata"].faces(), original_faces)
+            assert np.isfinite(wire.pos).all()
+            assert canvas.get_z_limits() == fitted
+            assert canvas.mesh is mesh
+            assert (canvas.opts["distance"], canvas.opts["elevation"], canvas.opts["azimuth"]) == (
+                14,
+                40,
+                index,
+            )
+            canvas.set_wireframe(False)
+            assert artist.visible() and not wire.visible()
+            if index % 3 == 0:
+                canvas.clear_mesh()
+                assert tuple(canvas.items) == base
+                assert canvas.mesh is canvas.artist is canvas.wire_artist is None
+                assert canvas._vertices is canvas._faces is canvas._colors is None
+            assert len(calls) == index + 1
+    finally:
+        canvas.close()
