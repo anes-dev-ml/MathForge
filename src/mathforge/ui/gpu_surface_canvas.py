@@ -2,7 +2,7 @@
 
 import numpy as np
 from pyqtgraph.opengl import GLLinePlotItem, GLMeshItem, GLViewWidget
-from PySide6.QtCore import QRectF, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QVector3D
 from PySide6.QtWidgets import QWidget
 
@@ -134,12 +134,28 @@ class GpuSurfaceCanvas(GLViewWidget):
             self._report_failure(f"OpenGL drawing failed: {error}")
 
     def reset_camera(self):
+        self.opts["fov"] = 60
         self.setCameraPosition(pos=QVector3D(0, 0, 0), distance=18, elevation=27, azimuth=-55)
 
     def zoom(self, factor: float):
         if not np.isfinite(factor) or factor <= 0:
             raise ValueError("Zoom factor must be finite and positive.")
         self.setCameraPosition(distance=min(36, max(8, self.opts["distance"] / factor)))
+
+    def wheelEvent(self, event):
+        # Keep wheel and toolbar zoom within the same camera limits. Preserve
+        # Ctrl+wheel field-of-view adjustment, but do not allow a singular projection.
+        angle = event.angleDelta()
+        pixels = event.pixelDelta()
+        delta = angle.y() or angle.x() or pixels.y() or pixels.x()
+        if delta:
+            factor = 0.999 ** max(-2400, min(2400, delta))
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.opts["fov"] = min(90, max(30, self.opts["fov"] * factor))
+                self.update()
+            else:
+                self.zoom(1 / factor)
+        event.accept()
 
     def clear_mesh(self):
         if self.artist is not None:

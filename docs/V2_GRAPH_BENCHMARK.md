@@ -234,3 +234,39 @@ a new 15-second GPU preview benchmark. Headless tests validate geometry,
 label projection and Qt raster text drawing, not actual OpenGL compositing,
 DPI, readability at all camera angles or GPU frame rates. The GPU path
 remains opt-in pending that validation.
+
+## GPU-06 — surface correctness and stability
+
+The GPU geometry regression suite now checks every rendered triangle
+against the original sampled grid, including asymmetrical bounds, poles,
+removable discontinuities, restricted domains and large world offsets.
+Clipping is verified against whole cells, and the wireframe against their
+original edges. Separate analytic checks ensure triangles cannot bridge the
+tested mathematical domain boundaries. Narrow X/Y ranges near ±10000 and
+Z values near 1e12 exercise float64-to-float32 normalization.
+
+The GPU canvas is exercised through 24 successive mesh installations,
+including empty clipping ranges, style switching, fitting, clearing and
+camera changes. Tests check that only the current mesh items remain,
+that fitting restores all faces and that camera/style/Z changes do not
+retriangulate the source mesh. These are object and geometry checks, not a
+native GPU memory-leak measurement.
+
+Mouse wheel and toolbar zoom now share the bounded camera distance of
+8–36 display units. Ctrl+wheel retains field-of-view adjustment, bounded
+to 30–90 degrees, and Reset restores the initial 60-degree projection.
+Pixel-delta scrolling is supported when an angle delta is unavailable.
+The default renderer and optional dependency pins are unchanged.
+
+Run the focused tests after installing the GPU extra:
+
+```powershell
+python -m pytest -q tests/test_surface_geometry.py tests/unit/test_gpu_surface_canvas.py tests/unit/test_surface_axes.py
+```
+
+Windows validation remains necessary: repeat the GPU-04 manual checks
+with these expressions, including `(x-y)/(x-y)`, `tan(x)`,
+`log(x)` and `10^12`; repeatedly alternate solid/wireframe and
+clip/fit, scroll to both zoom limits, try Ctrl+wheel, and reset.
+Check native GPU memory and completed frame rates before considering a
+default-renderer change. No frozen-build or CI workflow change was made.
