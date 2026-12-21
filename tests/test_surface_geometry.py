@@ -7,15 +7,19 @@ from mathforge.engine.surfaces import (
 )
 from mathforge.ui.surface_geometry import triangulate_surface
 
+
 def test_full_surface_geometry():
     mesh = sample_surface(
         "sin(x)*cos(y)",
-        -5, 5, -5, 5,
+        -5,
+        5,
+        -5,
+        5,
     )
 
     vertices, faces = triangulate_surface(mesh)
 
-    assert vertices.shape == (SURFACE_SIZE ** 2, 3)
+    assert vertices.shape == (SURFACE_SIZE**2, 3)
     assert faces.shape == (
         2 * (SURFACE_SIZE - 1) ** 2,
         3,
@@ -60,19 +64,37 @@ def test_invalid_cells_are_omitted():
         ],
     )
 
+
 def test_restricted_surface_domain():
     mesh = sample_surface(
         "sqrt(9-x^2-y^2)",
-        -5, 5, -5, 5,
+        -5,
+        5,
+        -5,
+        5,
     )
 
     vertices, faces = triangulate_surface(mesh)
 
-    valid_cells = sum(
-        sum(row) for row in mesh.cells
-    )
+    valid_cells = sum(sum(row) for row in mesh.cells)
 
     assert len(faces) == 2 * valid_cells
     assert np.isfinite(vertices).all()
     assert faces.max() < len(vertices)
 
+
+def test_normalization_preserves_small_offsets_at_large_world_coordinates():
+    from mathforge.ui.surface_geometry import normalize_surface_vertices
+
+    vertices = np.array(
+        [
+            [1e8, -1e8, 1e10],
+            [1e8 + 0.01, -1e8 + 0.02, 1e10],
+        ]
+    )
+    original = vertices.copy()
+    display = normalize_surface_vertices(vertices, (1e8, 1e8 + 0.01, -1e8, -1e8 + 0.02))
+
+    assert display.dtype == np.float32
+    np.testing.assert_allclose(display, [[-5, -5, 0], [5, 5, 0]])
+    np.testing.assert_array_equal(vertices, original)
