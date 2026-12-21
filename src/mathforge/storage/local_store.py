@@ -114,7 +114,12 @@ def request_summary(request: CalculationRequest) -> str:
         summary += f"  |  variable: {request.variable}"
         if operation is CalculationOperation.DERIVATIVE:
             summary += f"; order: {request.order}"
-        elif operation is CalculationOperation.DEFINITE_INTEGRAL:
+        elif operation is CalculationOperation.DERIVATIVE_AT:
+            summary += f"; point: {request.point}"
+        elif operation in (
+            CalculationOperation.DEFINITE_INTEGRAL,
+            CalculationOperation.NUMERIC_DEFINITE_INTEGRAL,
+        ):
             summary += f"; bounds: {request.lower} to {request.upper}"
         elif operation in (CalculationOperation.LIMIT, CalculationOperation.LIMIT_LHOPITAL):
             summary += f"; point: {request.point}; direction: {request.direction}"
@@ -169,6 +174,14 @@ def _validate_request(
         request.variable not in VARIABLES or request.direction not in ("both", "left", "right")
     ):
         raise StorageError("Invalid saved calculus controls.")
+    if request.operation is CalculationOperation.DERIVATIVE_AT and (
+        request.order != 1 or not request.point.strip()
+    ):
+        raise StorageError("Enter a point for the first derivative.")
+    if request.operation is CalculationOperation.NUMERIC_DEFINITE_INTEGRAL and (
+        not request.lower.strip() or not request.upper.strip()
+    ):
+        raise StorageError("Enter both integration bounds.")
     if workspace == "equations" and request.domain not in ("real", "complex"):
         raise StorageError("Invalid saved equation domain.")
     return payload

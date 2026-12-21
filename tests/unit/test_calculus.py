@@ -160,7 +160,8 @@ def test_higher_derivative_at_nonsmooth_point_is_not_reported_as_classical():
     assert "distributional" in result.note
     assert "DiracDelta" not in result.text
     first = calculate(CalculationRequest("abs(x)", Op.DERIVATIVE))
-    assert first.status is CalculationStatus.EXACT
+    assert first.status is CalculationStatus.CONDITIONAL
+    assert "cusp" in first.note
     assert first.text == "sign(x)"
 
 
@@ -183,3 +184,59 @@ def test_calculus_note_retains_original_domain_restrictions(expression, restrict
     for operation in (Op.DERIVATIVE, Op.ANTIDERIVATIVE):
         result = calculate(CalculationRequest(expression, operation))
         assert restriction in result.note
+
+
+@pytest.mark.parametrize(
+    ("expression", "point", "expected"),
+    [
+        ("x^3", "2", "12"),
+        ("abs(x)", "-2", "-1"),
+        ("abs(x)", "2", "1"),
+        ("sin(x)", "pi/2", "0"),
+    ],
+)
+def test_derivative_at_point(expression, point, expected):
+    result = calculate(CalculationRequest(expression, Op.DERIVATIVE_AT, point=point))
+    assert result.status is CalculationStatus.EXACT
+    assert result.text == expected
+    assert "difference-quotient" in result.note
+
+
+@pytest.mark.parametrize("expression", ["abs(x)", "x/x", "sqrt(x)", "sqrt(x)^2"])
+def test_derivative_at_cusp_hole_or_boundary(expression):
+    result = calculate(CalculationRequest(expression, Op.DERIVATIVE_AT, point="0"))
+    assert result.status is CalculationStatus.UNDEFINED
+
+
+@pytest.mark.parametrize("options", [{"point": "oo"}, {"point": "2", "order": 2}])
+def test_derivative_at_invalid_options(options):
+    assert (
+        calculate(CalculationRequest("x^2", Op.DERIVATIVE_AT, **options)).status
+        is CalculationStatus.INVALID
+    )
+
+
+@pytest.mark.parametrize(
+    ("expression", "lower", "upper", "expected"),
+    [
+        ("exp(-x^2)", "0", "1", 0.746824132812427),
+        ("x^2", "1", "0", -1 / 3),
+        ("x^2", "2", "2", 0),
+    ],
+)
+def test_numeric_definite_integral(expression, lower, upper, expected):
+    result = calculate(
+        CalculationRequest(expression, Op.NUMERIC_DEFINITE_INTEGRAL, lower=lower, upper=upper)
+    )
+    assert result.status is CalculationStatus.APPROXIMATE
+    assert float(result.text) == pytest.approx(expected)
+    assert "not a guaranteed error bound" in result.note
+
+
+@pytest.mark.parametrize("expression", ["1/x", "x/x"])
+def test_numeric_integral_rejects_real_domain_holes(expression):
+    result = calculate(
+        CalculationRequest(expression, Op.NUMERIC_DEFINITE_INTEGRAL, lower="-1", upper="1")
+    )
+    assert result.status is CalculationStatus.UNEVALUATED
+    assert "Continuity" in result.note

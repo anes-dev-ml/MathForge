@@ -20,8 +20,10 @@ from sympy import (
     integrate,
     log,
     oo,
+    sign,
     simplify,
 )
+from sympy.core.evalf import PrecisionExhausted
 
 from mathforge.engine.functions import (
     VARIABLES,
@@ -41,14 +43,17 @@ from mathforge.engine.parsing import InvalidExpression, UndefinedExpression
 
 class CalculusOperation(StrEnum):
     DERIVATIVE = "derivative"
+    DERIVATIVE_AT = "derivative_at"
     ANTIDERIVATIVE = "antiderivative"
     DEFINITE_INTEGRAL = "definite_integral"
+    NUMERIC_DEFINITE_INTEGRAL = "numeric_definite_integral"
     LIMIT = "limit"
     LIMIT_LHOPITAL = "limit_lhopital"
 
 
 class CalculusState(StrEnum):
     EXACT = "exact"
+    APPROXIMATE = "approximate"
     UNEVALUATED = "unevaluated"
     CONDITIONAL = "conditional"
     DIVERGENT = "divergent"
@@ -89,10 +94,22 @@ def evaluate_calculus(
                 "A distributional derivative is not an ordinary real derivative. "
                 "The requested order may fail at a nonsmooth point.",
             )
-        return _classify(
-            result,
-            _with_domain_note(parsed, "Valid where the original real function is differentiable."),
+        note = _with_domain_note(
+            parsed, "Valid where the original real function is differentiable."
         )
+        if result.has(sign):
+            return CalculusOutcome(
+                result,
+                CalculusState.CONDITIONAL,
+                note + " A sign term can hide a cusp; check differentiability at the point.",
+            )
+        return _classify(result, note)
+
+    if operation is CalculusOperation.DERIVATIVE_AT:
+        if type(order) is not int or order != 1:
+            raise InvalidExpression("Derivative at a point currently supports first order only.")
+        target = _target(point, infinity=False)
+        return _derivative_at(parsed, x, target)
 
     if operation is CalculusOperation.ANTIDERIVATIVE:
         result = integrate(f, x)
@@ -112,7 +129,10 @@ def evaluate_calculus(
             primitive.expression, primitive.state, _with_domain_note(parsed, note)
         )
 
-    if operation is CalculusOperation.DEFINITE_INTEGRAL:
+    if operation in (
+        CalculusOperation.DEFINITE_INTEGRAL,
+        CalculusOperation.NUMERIC_DEFINITE_INTEGRAL,
+    ):
         a = _target(lower, infinity=False)
         b = _target(upper, infinity=False)
         if (b - a).is_nonnegative is True:
@@ -131,6 +151,19 @@ def evaluate_calculus(
                 CalculusState.UNEVALUATED,
                 "Continuity on the entire closed interval could not be established. "
                 "Improper integrals are not supported yet.",
+            )
+        if operation is CalculusOperation.NUMERIC_DEFINITE_INTEGRAL:
+            try:
+                result = numeric_quadrature(f, x, a, b)
+            except InvalidExpression as error:
+                return CalculusOutcome(
+                    Integral(f, (x, a, b)), CalculusState.UNEVALUATED, str(error)
+                )
+            return CalculusOutcome(
+                result,
+                CalculusState.APPROXIMATE,
+                "Numerical quadrature (20-digit working result); not a guaranteed error bound. "
+                "Continuity verified on the closed interval.",
             )
         result = integrate(f, (x, a, b))
         outcome = _classify(result, "Real continuous integrand on the checked interval.")
@@ -211,6 +244,89 @@ def evaluate_calculus(
         return _classify(values[0], note)
 
     raise InvalidExpression("Unknown calculus operation.")
+
+
+def numeric_quadrature(f: Expr, variable: Symbol, lower: Expr, upper: Expr) -> Expr:
+    """Bounded strict numerical quadrature; callers must verify real continuity."""
+    try:
+        result = Integral(f, (variable, lower, upper)).evalf(20, maxn=100, strict=True)
+    except (PrecisionExhausted, NotImplementedError, ValueError) as error:
+        raise InvalidExpression(
+            "Could not establish a numerical integral at requested precision."
+        ) from error
+    if result.is_real is not True or result.is_finite is not True or result.has(Integral):
+        raise InvalidExpression("Numeric integration did not produce a finite real approximation.")
+    return result
+
+
+def _derivative_at(parsed: ParsedFunction, x: Symbol, point: Expr) -> CalculusOutcome:
+    """Compute the ordinary first derivative via both difference-quotient limits."""
+    f = parsed.expression
+    value = f.subs(x, point)
+    conditions = []
+    for expression, kind in parsed.conditions:
+        target = expression.subs(x, point)
+        conditions.append(
+            {
+                "positive": target.is_positive,
+                "nonnegative": target.is_nonnegative,
+                "nonzero": target.is_nonzero,
+            }[kind]
+        )
+    if (
+        False in conditions
+        or value.is_real is False
+        or value.is_finite is False
+        or value.has(S.NaN, S.ComplexInfinity)
+    ):
+        raise UndefinedExpression("The original real function is not defined at this point.")
+    quotient = (f - value) / (x - point)
+    if None in conditions or value.is_real is not True or value.is_finite is not True:
+        return CalculusOutcome(
+            Derivative(f, x, evaluate=False),
+            CalculusState.UNEVALUATED,
+            "Could not verify the value of the original real function at this point.",
+        )
+    values = []
+    for side in ("-", "+"):
+        available = domain_approach(parsed, x, point, side)
+        if available is None:
+            # A mere accumulation point is insufficient for an ordinary derivative.
+            # Require a verified punctured real neighborhood on this side.
+            for denominator in (2, 16, 128):
+                edge = point + (S.One if side == "+" else -S.One) / denominator
+                interval = Interval.open(point, edge) if side == "+" else Interval.open(edge, point)
+                if real_continuous_on_interval(parsed, x, interval):
+                    available = True
+                    break
+        if available is False:
+            raise UndefinedExpression("An ordinary derivative needs a two-sided real approach.")
+        if available is not True:
+            return CalculusOutcome(
+                Limit(quotient, x, point, dir=side),
+                CalculusState.UNEVALUATED,
+                "Could not verify the real approach domain of the difference quotient.",
+            )
+        slope = symbolic_limit(quotient, x, point, side)
+        if slope in (oo, -oo) or slope.has(S.NaN, S.ComplexInfinity, AccumBounds):
+            raise UndefinedExpression("No finite ordinary derivative exists at this point.")
+        if slope.has(Limit) or slope.is_real is not True or slope.is_finite is not True:
+            return CalculusOutcome(
+                Limit(quotient, x, point, dir=side),
+                CalculusState.UNEVALUATED,
+                "Could not verify a finite real difference-quotient limit.",
+            )
+        values.append(slope)
+    agreement = simplify(values[0] - values[1]).is_zero
+    if agreement is False:
+        raise UndefinedExpression("Left and right difference-quotient limits are different.")
+    if agreement is not True:
+        return CalculusOutcome(
+            Limit(quotient, x, point, dir="+-"),
+            CalculusState.UNEVALUATED,
+            "Could not verify equality of the one-sided difference-quotient limits.",
+        )
+    return _classify(values[0], f"Both real difference-quotient limits agree at {x} = {point}.")
 
 
 def _with_domain_note(parsed: ParsedFunction, note: str) -> str:

@@ -1789,3 +1789,72 @@ def test_algebra_substitution_history_restores_controls(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_calculus_point_controls_and_history(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.calculus_nav.click()
+    controls = window.calculus_fields
+    controls.buttons[Op.DERIVATIVE_AT].click()
+    controls.example.click()
+    assert controls.point.isVisible()
+    assert not controls.order.isVisible()
+    assert not controls.direction.isVisible()
+    assert window.expression_input.text() == "x^3"
+    assert controls.point.text() == "2"
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "12"
+    entry = window._store.entries("history")[0]
+    controls.point.clear()
+    assert not window.calculate_button.isEnabled()
+    assert not window.copy_button.isEnabled()
+    window._restore_entry(entry)
+    assert controls.buttons[Op.DERIVATIVE_AT].isChecked()
+    assert controls.point.text() == "2"
+    controls.buttons[Op.LIMIT].click()
+    controls.point.setText("oo")
+    assert not controls.direction.isVisible()
+    assert controls.request("1/x", Op.LIMIT).direction == "both"
+    controls.point.setText("0")
+    assert controls.direction.isVisible()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_calculus_numerical_integral_ui(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.calculus_nav.click()
+    controls = window.calculus_fields
+    controls.buttons[Op.NUMERIC_DEFINITE_INTEGRAL].click()
+    controls.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.status.value == "approximate"
+    assert "not a guaranteed error bound" in window.result_note.text()
+    controls.upper.clear()
+    assert not window.calculate_button.isEnabled()
+    assert not window.copy_button.isEnabled()
+
+
+def test_calculus_graph_transfer_preserves_draft_and_curves(window):
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.rows[0].expression.setText("sin(x)")
+    window.calculus_nav.click()
+    window.calculus_fields.variable.setCurrentText("t")
+    window.expression_input.setText("sin(t)+t^2")
+    window.graph_input_button.click()
+    assert window._workspace == "graphing"
+    assert [row.expression.text() for row in graph.rows if row.expression.text()] == [
+        "sin(x)",
+        "sin(x)+x^2",
+    ]
+    window.calculus_nav.click()
+    assert window.expression_input.text() == "sin(t)+t^2"
+    assert window.calculus_fields.variable.currentText() == "t"
+    window.graph_input_button.click()
+    assert len([row for row in graph.rows if row.expression.text()]) == 2

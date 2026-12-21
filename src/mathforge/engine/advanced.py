@@ -7,7 +7,6 @@ from enum import StrEnum
 from sympy import (
     Add,
     I,
-    Integral,
     Interval,
     Matrix,
     Poly,
@@ -26,6 +25,7 @@ from sympy.core.function import PoleError
 from sympy.polys.polyerrors import PolynomialError
 
 from mathforge.engine.arithmetic import evaluate_arithmetic
+from mathforge.engine.calculus import numeric_quadrature
 from mathforge.engine.functions import VARIABLES, parse_function, real_continuous_on_interval
 from mathforge.engine.parsing import (
     CalculationLimit,
@@ -301,14 +301,7 @@ def evaluate_advanced(
     lo, hi = (a, b) if (b - a).is_nonnegative is True else (b, a)
     if not real_continuous_on_interval(parsed, x, Interval(lo, hi)):
         raise InvalidExpression("Could not verify continuity on the closed integration interval.")
-    try:
-        result = Integral(f, (x, a, b)).evalf(20, maxn=100, strict=True)
-    except (PrecisionExhausted, NotImplementedError, ValueError) as error:
-        raise InvalidExpression(
-            "Could not establish a numerical integral at requested precision."
-        ) from error
-    if result.is_real is not True or result.is_finite is not True or result.has(Integral):
-        raise InvalidExpression("Numeric integration did not produce a finite real approximation.")
+    result = numeric_quadrature(f, x, a, b)
     return (
         result,
         "Numerical quadrature (20-digit working result); not a guaranteed error bound.",
