@@ -1858,3 +1858,106 @@ def test_calculus_graph_transfer_preserves_draft_and_curves(window):
     assert window.calculus_fields.variable.currentText() == "t"
     window.graph_input_button.click()
     assert len([row for row in graph.rows if row.expression.text()]) == 2
+
+
+def test_equation_modes_examples_and_drafts(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.equations_nav.click()
+    fields = window.equation_fields
+    fields.variables.setText("t")
+    window.expression_input.setText("t^2=4")
+    fields.buttons[Op.LINEAR_SYSTEM].click()
+    assert fields.variables.text() == "x,y"
+    fields.example.click()
+    assert fields.count.text() == "2/6 equations"
+    assert not window.math_input_tools.isVisible()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert "Unique solution" in window.result_note.text()
+    fields.buttons[Op.SOLVE].click()
+    assert fields.variables.text() == "t"
+    assert window.expression_input.text() == "t^2=4"
+    assert window.math_input_tools.isVisible()
+    fields.buttons[Op.SOLVE_RATIONAL].click()
+    fields.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "{-1}"
+    assert not window.graph_input_button.isEnabled()
+    entry = window._store.entries("history")[0]
+    fields.buttons[Op.LINEAR_SYSTEM].click()
+    window._restore_entry(entry)
+    assert fields.buttons[Op.SOLVE_RATIONAL].isChecked()
+    assert fields.variables.text() == "x"
+    assert not window.copy_button.isEnabled()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_polynomial_equation_graph_transfer(window):
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.rows[0].expression.setText("cos(x)")
+    window.equations_nav.click()
+    window.equation_fields.variables.setText("t")
+    window.expression_input.setText("t^2=4")
+    assert not window.graph_input_button.isEnabled()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.graph_input_button.isEnabled()
+    window.graph_input_button.click()
+    assert window._workspace == "graphing"
+    assert [row.expression.text() for row in graph.rows if row.expression.text()] == [
+        "cos(x)",
+        "(x^2)-(4)",
+    ]
+    window.equations_nav.click()
+    assert window.expression_input.text() == "t^2=4"
+    assert window.graph_input_button.isEnabled()
+    window.equation_fields.domain.setCurrentText("Complex numbers")
+    assert not window.graph_input_button.isEnabled()
+
+
+def test_linear_system_graph_transfer(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.rows[0].expression.setText("sin(x)")
+    window.equations_nav.click()
+    window.equation_fields.buttons[Op.LINEAR_SYSTEM].click()
+    window.equation_fields.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.graph_input_button.isEnabled()
+    window.graph_input_button.click()
+    assert window._workspace == "graphing"
+    assert [row.expression.text() for row in graph.rows if row.expression.text()] == [
+        "sin(x)",
+        "x+y=5",
+        "2*x-y=1",
+    ]
+
+
+def test_equation_system_graph_transfer_is_atomic_when_capacity_is_insufficient(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+    from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
+
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.rows[0].expression.setText("sin(x)")
+    for i in range(1, MAX_GRAPH_FUNCTIONS - 1):
+        graph.add_row(f"x+{i}")
+    before = [row.expression.text() for row in graph.rows]
+    window.equations_nav.click()
+    window.equation_fields.buttons[Op.LINEAR_SYSTEM].click()
+    window.equation_fields.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_title.text() == "Unique solution"
+    window.graph_input_button.click()
+    assert window._workspace == "equations"
+    assert [row.expression.text() for row in graph.rows] == before
+    assert "Graph is full" in window.statusBar().currentMessage()

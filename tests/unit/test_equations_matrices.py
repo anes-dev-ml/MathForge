@@ -194,3 +194,54 @@ def test_linear_system_implicit_products_and_total_input_budget():
 def test_equation_adapter_does_not_relax_polynomial_safety(expression):
     result = calculate(CalculationRequest(expression, Op.SOLVE, variables="x"))
     assert result.status is Status.INVALID
+
+
+@pytest.mark.parametrize(
+    ("expression", "domain", "expected"),
+    [
+        ("1/x=2", "real", "{1/2}"),
+        ("(x^2-1)/(x-1)=0", "real", "{-1}"),
+        ("(x^2-1)/(x-1)=2", "real", "EmptySet"),
+        ("1/(1/x)=0", "real", "EmptySet"),
+        ("x/x=x", "real", "{1}"),
+        ("(x^2+1)/(x^2+1)=1", "complex", "Complement(Complexes, {-I, I})"),
+        ("x/x=1", "complex", "Complement(Complexes, {0})"),
+        ("(x^2+1)/(x^2+1)=1", "real", "Reals"),
+        ("(x^2-1)^2/(x-1)=0", "real", "{-1}"),
+        ("x^0=1", "complex", "Complement(Complexes, {0})"),
+        ("x^-1=2", "real", "{1/2}"),
+    ],
+)
+def test_rational_equations_preserve_original_domain(expression, domain, expected):
+    result = calculate(CalculationRequest(expression, Op.SOLVE_RATIONAL, domain=domain))
+    assert result.status is Status.EXACT
+    assert result.text == expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "status"),
+    [
+        ("1/(x-x)=0", Status.UNDEFINED),
+        ("sin(x)=0", Status.INVALID),
+        ("x/y=0", Status.INVALID),
+        ("x^13/x=0", Status.LIMIT),
+        ("x=1=2", Status.INVALID),
+    ],
+)
+def test_rational_equation_validation(expression, status):
+    assert calculate(CalculationRequest(expression, Op.SOLVE_RATIONAL)).status is status
+
+
+@pytest.mark.parametrize(
+    ("expression", "note"),
+    [
+        ("x+y=2\nx-y=0", "Unique solution"),
+        ("x+y=2", "Infinitely many solutions"),
+        ("x+y=2\nx+y=3", "Inconsistent system"),
+    ],
+)
+def test_linear_solution_classification(expression, note):
+    result = calculate(CalculationRequest(expression, Op.LINEAR_SYSTEM, variables="x,y"))
+    assert note in result.note
+    if "Inconsistent" not in note:
+        assert "exact substitution" in result.note

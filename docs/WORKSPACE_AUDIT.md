@@ -207,3 +207,41 @@ and x/x at 0, evaluate the numerical integral exp(-x^2) on [0,1], reverse
 the bounds, and test 1/x on [-1,1]. Check history/preset restore, zoomed
 Windows display and narrow windows, and transfer sin(t)+t^2 into an existing
 graph without replacing other curves.
+
+## Equations dedicated workspace — UI milestone 5
+
+Equations now offers visible Polynomial, Rational and Linear system choices
+with explicit examples, contextual variables and solution domain, shared
+syntax preview for single equations, and a multiline system editor with
+equation count. Single-equation and system variable drafts stay separate;
+a new system defaults to x,y. Invalid variable declarations disable Solve
+with guidance. Result headings distinguish no solutions, identities, and
+unique or infinitely-many linear solutions. System tuples retain their
+declared variable order, list free parameters, and verify exact substitution.
+
+Rational equation solving uses the existing bounded rational parser with
+structured nonzero polynomial guards, not stringified conditions. The
+numerator of the reduced difference is solved exactly after removing every
+factor shared with a guard (using squarefree parts and polynomial GCD).
+Identities return the real/complex universe minus all excluded roots.
+Variable powers of zero preserve the rational parser's original nonzero
+base requirement. Polynomial mode keeps its previous grammar; it does not
+silently switch to rational or transcendental solving.
+
+After a successful exact solve, real polynomial equations can transfer their
+left-minus-right residual to 2D graphing; roots are the zero crossings or
+touches. Real linear systems with declared x,y can transfer each original
+relation. The graph transfer preflights capacity, preserves existing rows,
+and honors Live. Complex, rational, and three-variable systems stay in the
+solver to avoid giving a misleading visualization. Graph geometry remains
+approximate and is not a substitute for exact solving.
+
+The worker protocol advances to v18 and only new rational equation requests
+use saved document v10; earlier request formats remain unchanged. No new
+dependencies or renderer changes. General transcendental, nonlinear system,
+inequality and step-by-step proof support remain future work.
+
+Manual Windows QA: select modes and examples, solve x^2+1=0 in both domains,
+test 1/x=2, x/x=1, (x^2-1)/(x-1)=2, an inconsistent system and one with a
+free variable. Verify syntax preview, saved history and presets, domain edits,
+narrow window layout, and graph transfer without replacing existing curves.

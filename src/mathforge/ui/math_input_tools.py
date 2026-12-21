@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from mathforge.engine.algebra import ALLOWED_SYMBOLS
-from mathforge.engine.math_input import FUNCTION_NAMES, inspect_math_input
+from mathforge.engine.equations import normalize_equation
+from mathforge.engine.math_input import FUNCTION_NAMES, MathInput, inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.ui.math_renderer import render_math
 
@@ -170,17 +171,19 @@ class MathInputTools(QWidget):
     def configure(self, workspace: str, variable: str = "x") -> None:
         self.workspace = workspace
         self.variable = variable
-        supported = workspace in ("calculator", "algebra", "calculus")
+        supported = workspace in ("calculator", "algebra", "calculus", "equation")
         self.setVisible(supported)
         self.keypad_panel.setVisible(workspace == "calculator")
-        self.quick_buttons["sqrt"].setVisible(workspace != "algebra")
-        self.quick_buttons["pi"].setVisible(workspace != "algebra")
-        self.functions_button.setVisible(workspace != "algebra")
-        self.variable_button.setVisible(workspace in ("algebra", "calculus"))
+        self.quick_buttons["sqrt"].setVisible(workspace not in ("algebra", "equation"))
+        self.quick_buttons["pi"].setVisible(workspace not in ("algebra", "equation"))
+        self.functions_button.setVisible(workspace not in ("algebra", "equation"))
+        self.variable_button.setVisible(workspace in ("algebra", "calculus", "equation"))
         self.variable_menu.clear()
-        if workspace in ("algebra", "calculus"):
+        if workspace in ("algebra", "calculus", "equation"):
             names = sorted(ALLOWED_SYMBOLS) if workspace == "algebra" else (variable,)
             for name in names:
+                if name not in ALLOWED_SYMBOLS:
+                    continue
                 self.variable_menu.addAction(name, lambda value=name: self.insert(value))
         self.next_field.setEnabled(supported)
         self._update_keypad()
@@ -202,6 +205,18 @@ class MathInputTools(QWidget):
         self.keypad_toggle.setText("Hide keypad" if self._keypad_open else "Show keypad")
 
     def inspect(self, text: str):
+        if self.workspace == "equation":
+            if self.variable not in ALLOWED_SYMBOLS:
+                raise InvalidExpression("Choose one supported variable: a, b, c, t, x, y or z.")
+            variables = frozenset((self.variable,))
+            left, right = normalize_equation(text, variables)
+            sides = [
+                inspect_math_input(
+                    side, variables=variables, functions=frozenset(), constants=frozenset()
+                )
+                for side in (left, right)
+            ]
+            return MathInput(f"{left}={right}", f"{sides[0].latex}={sides[1].latex}", True)
         if self.workspace == "algebra":
             return inspect_math_input(
                 text, variables=ALLOWED_SYMBOLS, functions=frozenset(), constants=frozenset()
@@ -215,7 +230,7 @@ class MathInputTools(QWidget):
         self.preview_scroll.hide()
         self.preview.clear()
         self.message.hide()
-        active = self.workspace in ("calculator", "algebra", "calculus") and bool(
+        active = self.workspace in ("calculator", "algebra", "calculus", "equation") and bool(
             self.editor.text().strip()
         )
         self.preview_slot.setVisible(active)
@@ -229,7 +244,7 @@ class MathInputTools(QWidget):
             self.preview_scroll.setFixedHeight(58)
 
     def refresh_preview(self) -> None:
-        if self.workspace not in ("calculator", "algebra", "calculus"):
+        if self.workspace not in ("calculator", "algebra", "calculus", "equation"):
             return
         try:
             info = self.inspect(self.editor.text())
