@@ -245,7 +245,18 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   approximate region clipped to the view; it is omitted if the intersections
   or samples cannot be verified within the budget. If symbolic integration
   fails, the app explicitly reports that the exact area was not evaluated.
-- Optional a, b, c sliders use values from -10 to 10 in steps of 0.1.
+- Optional a, b, c sliders initially range from -10 to 10 in steps of 0.1.
+  Open **Parameters**, select a parameter, then **Settings** to change its
+  range (within ±1000), frame step, delay (50–2000 ms) and playback mode
+  (Once, Loop, Ping-pong). Play starts from the current slider value and
+  moves toward its upper bound; Pause keeps the current frame, or lets an
+  in-flight frame finish. Playback requires the selected parameter in a
+  visible expression and works even when Live is off. Each frame waits for
+  the previous worker result, so actual speed depends on sampling cost.
+  Expression/manual slider edits, resampling, navigation, cancellation or
+  worker errors stop playback. Sampling retains the last completed curve
+  while the next frame is calculated; failed frames clear obsolete curves.
+  Animation does not create history entries; settings last for the session.
   Saved presets/history retain visible evaluated expressions, colors and
   x/y limits, not hidden rows or parameter recipes. New relation or nondefault
   y-bound presets use preview document v4; historical V1 readers stay independent.

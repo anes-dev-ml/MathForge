@@ -43,6 +43,7 @@ from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.engine.piecewise import is_piecewise, normalize_piecewise
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
+from mathforge.ui.parameter_animation import AnimationDialog, AnimationSettings
 from mathforge.ui.theme import COLORS
 
 CURVE_COLORS = (
@@ -130,6 +131,7 @@ class GraphJob:
     request: CalculationRequest
     colors: tuple[str, ...]
     record: bool
+    animation: bool = False
 
 
 class GraphWorkspace(QWidget):
@@ -159,6 +161,13 @@ class GraphWorkspace(QWidget):
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)
         self.timer.timeout.connect(self._launch_live)
+        self._playing = False
+        self._animation_advancing = False
+        self._animation_direction = 1
+        self.animation_settings = {name: AnimationSettings() for name in "abc"}
+        self.animation_timer = QTimer(self)
+        self.animation_timer.setSingleShot(True)
+        self.animation_timer.timeout.connect(self._advance_animation)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 8, 12, 8)
@@ -262,9 +271,25 @@ class GraphWorkspace(QWidget):
             parameter_layout.addWidget(slider, index, 1)
             parameter_layout.addWidget(value_label, index, 2)
             slider.valueChanged.connect(lambda v, label=value_label: label.setText(f"{v / 10:g}"))
-            slider.valueChanged.connect(lambda _: self._invalidate_all())
+            slider.valueChanged.connect(self._parameter_changed)
             self.parameters[name] = slider
+        playback = QHBoxLayout()
+        self.animation_target = QComboBox()
+        self.animation_target.addItems(list("abc"))
+        self.animation_target.setAccessibleName("Animated parameter")
+        self.animation_target.currentTextChanged.connect(self._stop_animation)
+        self.animation_config = QPushButton("Settings")
+        self.animation_config.setToolTip("Set range, frame step, delay and playback mode")
+        self.animation_config.clicked.connect(self._configure_animation)
+        self.animation_play = QPushButton("Play")
+        self.animation_play.setToolTip("Animate the selected parameter without recording history")
+        self.animation_play.clicked.connect(self._toggle_animation)
+        playback.addWidget(self.animation_target)
+        playback.addWidget(self.animation_config, 1)
+        playback.addWidget(self.animation_play, 1)
+        parameter_layout.addLayout(playback, 3, 0, 1, 3)
         self.parameter_toggle.toggled.connect(self.parameter_panel.setVisible)
+        self.parameter_toggle.toggled.connect(self._pause_if_hidden)
         left.addWidget(self.parameter_panel)
 
         self.plot_button = QPushButton("Plot now")
@@ -346,6 +371,7 @@ class GraphWorkspace(QWidget):
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.panel_toggle.toggled.connect(self.controls.setVisible)
+        self.panel_toggle.toggled.connect(self._pause_if_hidden)
         self._suppress = True
         self.add_row("sin(x)")
         self._suppress = False
@@ -366,6 +392,7 @@ class GraphWorkspace(QWidget):
     def set_active(self, active):
         self._active = active
         if not active:
+            self._stop_animation()
             self.timer.stop()
         elif self._result is None:
             self._schedule()
@@ -415,6 +442,9 @@ class GraphWorkspace(QWidget):
         has_input = any(
             row.visible_curve.isChecked() and row.expression.text().strip() for row in self.rows
         )
+        self.animation_play.setEnabled(self._playing or (has_input and not self._busy))
+        self.animation_config.setEnabled(not self._busy and not self._playing)
+        self.animation_target.setEnabled(not self._playing)
         self.plot_button.setEnabled(has_input)
         self.save_button.setEnabled(has_input)
         self.resample_button.setEnabled(has_input)
@@ -444,25 +474,26 @@ class GraphWorkspace(QWidget):
         box.setKeyboardTracking(False)
         return box
 
+    @staticmethod
+    def _normalized_expression(text):
+        if is_piecewise(text):
+            return normalize_piecewise(text, parameters=True)
+        if is_polar(text):
+            return normalize_polar(text, parameters=True)
+        if is_parametric(text):
+            return normalize_parametric(text, parameters=True)
+        relation = split_relation(text)
+        if relation is None:
+            return normalize_graph_side(text, parameters=True)
+        return (
+            normalize_graph_side(relation[0], parameters=True)
+            + relation[1]
+            + normalize_graph_side(relation[2], parameters=True)
+        )
+
     def _expression(self, text):
         try:
-            if is_piecewise(text):
-                normalized = normalize_piecewise(text, parameters=True)
-            elif is_polar(text):
-                normalized = normalize_polar(text, parameters=True)
-            elif is_parametric(text):
-                normalized = normalize_parametric(text, parameters=True)
-            else:
-                relation = split_relation(text)
-
-                def normalize(part):
-                    return normalize_graph_side(part, parameters=True)
-
-                normalized = (
-                    normalize(text)
-                    if relation is None
-                    else (normalize(relation[0]) + relation[1] + normalize(relation[2]))
-                )
+            normalized = self._normalized_expression(text)
         except (CalculationLimit, InvalidExpression):
             return text  # Worker supplies authoritative errors for invalid rows.
         substituted = re.sub(
@@ -500,6 +531,7 @@ class GraphWorkspace(QWidget):
         return request, colors
 
     def restore(self, request, colors):
+        self._stop_animation()
         self._suppress = True
         self.timer.stop()
         try:
@@ -545,6 +577,80 @@ class GraphWorkspace(QWidget):
         self.canvas.remove_curve(key)
         self._changed()
 
+    def _parameter_changed(self, _value):
+        if self._animation_advancing:
+            # Keep the last accepted curve visible while its replacement is sampled.
+            self._changed()
+        else:
+            self._invalidate_all()
+
+    def _pause_if_hidden(self, shown):
+        if not shown:
+            self._stop_animation()
+
+    def _configure_animation(self):
+        self._stop_animation()
+        name = self.animation_target.currentText()
+        dialog = AnimationDialog(name, self.animation_settings[name], self)
+        if dialog.exec():
+            self._apply_animation_settings(name, dialog.settings)
+
+    def _apply_animation_settings(self, name, settings):
+        self._stop_animation()
+        self.animation_settings[name] = settings
+        self.parameters[name].setRange(settings.minimum, settings.maximum)
+
+    def _stop_animation(self, *_):
+        self.animation_timer.stop()
+        if self._playing:
+            self._playing = False
+            self.animation_play.setText("Play")
+            self._buttons()
+
+    def _toggle_animation(self):
+        if self._playing:
+            self._stop_animation()
+            return
+        if not self._active or self._busy or not self.plot_button.isEnabled():
+            return
+        name = self.animation_target.currentText()
+        for row in self.rows:
+            if not row.visible_curve.isChecked():
+                continue
+            try:
+                normalized = self._normalized_expression(row.expression.text().strip())
+            except (CalculationLimit, InvalidExpression):
+                continue
+            if re.search(rf"\b{name}\b", normalized):
+                break
+        else:
+            self.message.setText(f"Use parameter {name} in a visible expression before playing.")
+            return
+        self.timer.stop()
+        self._playing = True
+        self._animation_direction = 1
+        self.animation_play.setText("Pause")
+        self._start(False)
+
+    def _advance_animation(self):
+        if not self._playing or not self._active or self._busy:
+            return
+        name = self.animation_target.currentText()
+        slider = self.parameters[name]
+        next_frame = self.animation_settings[name].advance(
+            slider.value(), self._animation_direction
+        )
+        if next_frame is None:
+            self._stop_animation()
+            return
+        value, self._animation_direction = next_frame
+        self._animation_advancing = True
+        try:
+            slider.setValue(value)
+        finally:
+            self._animation_advancing = False
+        self._start(False)
+
     def _invalidate_all(self):
         if not self._suppress:
             self.canvas.clear_curves()
@@ -553,6 +659,8 @@ class GraphWorkspace(QWidget):
     def _changed(self):
         if self._suppress:
             return
+        if not self._animation_advancing:
+            self._stop_animation()
         self._clear_landmarks()
         self._clear_calculus()
         self._revision += 1
@@ -568,16 +676,23 @@ class GraphWorkspace(QWidget):
         self._schedule()
 
     def _schedule(self):
-        if self._active and self.live.isChecked() and not self._suppress and not self._busy:
+        if (
+            self._active
+            and self.live.isChecked()
+            and not self._suppress
+            and not self._busy
+            and not self._playing
+        ):
             self.timer.start()
 
     def _live_toggled(self, checked):
+        self._stop_animation()
         self.timer.stop()
         if checked:
             self._schedule()
 
     def _launch_live(self):
-        if self._active and self.live.isChecked():
+        if self._active and self.live.isChecked() and not self._playing:
             self._start(False)
 
     def _sync_bounds(self):
@@ -693,6 +808,7 @@ class GraphWorkspace(QWidget):
             second = self._row(panel.second.currentData())
             if second is None or second.key == row.key:
                 return
+        self._stop_animation()
         self.timer.stop()
         self._clear_calculus()
         _, request, _ = self._capture()
@@ -750,6 +866,7 @@ class GraphWorkspace(QWidget):
     def analyze(self):
         if not self._active or self._busy or self._result is None:
             return
+        self._stop_animation()
         self.timer.stop()
         keys, request, colors = self._capture()
         request = replace(request, operation=CalculationOperation.GRAPH_ANALYSIS)
@@ -792,10 +909,12 @@ class GraphWorkspace(QWidget):
         self.message.setText(f"{result.text}. {result.note}")
 
     def plot(self):
+        self._stop_animation()
         self.timer.stop()
         self._start(True)
 
     def resample(self):
+        self._stop_animation()
         self.timer.stop()
         self._start(False)
 
@@ -813,17 +932,22 @@ class GraphWorkspace(QWidget):
         self._clear_landmarks()
         self._clear_calculus()
         self._result = None
-        self._job = GraphJob(self._revision, keys, request, colors, record)
+        self._job = GraphJob(self._revision, keys, request, colors, record, self._playing)
         self._request = request
         self._busy = True
         self._cancelled = False
         self._buttons()
         self.cancel_button.show()
         self.cancel_button.setEnabled(True)
-        self.message.setText("Sampling functions locally…")
+        self.message.setText(
+            "Sampling next animation frame… showing last completed curve."
+            if self._playing
+            else "Sampling functions locally…"
+        )
         self.requested.emit(request)
 
     def mark_cancelled(self):
+        self._stop_animation()
         self.timer.stop()
         self._queued_manual = False
         self._cancelled = True
@@ -878,6 +1002,18 @@ class GraphWorkspace(QWidget):
         elif accepted:
             self._result = None
             self.message.setText(result.text)
+        if job.animation:
+            if not accepted or self._result is None:
+                # A failed/stale frame must not leave the previous curve presented
+                # as the current parameter value.
+                self.canvas.clear_curves()
+                self._stop_animation()
+            elif any(series.error for series in result.graph_series):
+                self._stop_animation()
+            elif self._playing:
+                self.animation_timer.start(
+                    self.animation_settings[self.animation_target.currentText()].delay
+                )
         if self._cancelled:
             self.message.setText("Calculation cancelled.")
         elif self._queued_manual:

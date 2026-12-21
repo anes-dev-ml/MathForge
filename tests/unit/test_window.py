@@ -1038,3 +1038,70 @@ def test_piecewise_template_endpoint_rendering_and_cleanup(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.size().width() == 760
+
+
+def test_parameter_animation_frames_and_history(window):
+    from mathforge.ui.parameter_animation import AnimationSettings
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x+b")
+    graph.parameter_toggle.click()
+    graph._apply_animation_settings("a", AnimationSettings(0, 12, 5, 50, "Once"))
+    graph.parameters["a"].setValue(0)
+    before = len(window._store.entries("history"))
+    frames = []
+    graph.requested.connect(lambda request: frames.append(request.graph_functions[0]))
+    graph.animation_play.click()
+    _wait_until(lambda: not graph._playing and not graph._busy, 20000)
+    assert len(frames) == 4
+    assert graph.parameters["a"].value() == 12
+    assert graph._result.graph_series[0].expression == frames[-1]
+    assert len(window._store.entries("history")) == before
+    assert not graph.live.isChecked()
+    assert not graph.animation_timer.isActive()
+    assert graph.parameters["b"].value() == 10
+    assert graph.animation_play.text() == "Play"
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.width() == 760 and window.height() == 480
+    assert graph.animation_play.isVisible()
+
+
+def test_parameter_animation_pauses_and_cancels(window):
+    from mathforge.ui.parameter_animation import AnimationSettings
+
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("a*x")
+    graph._apply_animation_settings("a", AnimationSettings(-10, 20, 10, 1000, "Loop"))
+    graph.animation_play.click()
+    _wait_until(lambda: graph._result is not None and graph.animation_timer.isActive())
+    artist = graph.canvas._artists[graph.rows[0].key][0]
+    graph.animation_timer.stop()
+    graph._advance_animation()
+    assert graph._busy
+    assert graph.canvas._artists[graph.rows[0].key][0] is artist
+    graph.animation_play.click()
+    _wait_until(lambda: not graph._busy)
+    assert not graph._playing and not graph.animation_timer.isActive()
+    assert graph._result is not None
+    graph.animation_play.click()
+    _wait_until(lambda: graph.animation_timer.isActive())
+    graph.inputs[0].setText("b*x")
+    assert not graph._playing and not graph.animation_timer.isActive()
+    graph.animation_play.click()
+    assert "Use parameter a" in graph.message.text()
+    graph.animation_target.setCurrentText("b")
+    graph.animation_play.click()
+    assert graph._playing and graph._busy
+    graph.cancel_button.click()
+    _wait_until(lambda: not graph._busy)
+    assert not graph._playing and not graph.animation_timer.isActive()
+    assert not graph.canvas._artists
+    graph.animation_play.click()
+    _wait_until(lambda: graph.animation_timer.isActive())
+    window.calculator_nav.click()
+    assert not graph._playing and not graph.animation_timer.isActive()
