@@ -626,3 +626,60 @@ buffer. The current isolated process, time/memory limits, and protocol remain
 unchanged. A bounded reusable graph worker needs its own design, lifecycle,
 fault isolation and cancellation tests. Large viewport jumps may still expose
 blank areas while fresh data is computed; no fabricated extrapolation is used.
+
+## 2D-08 — bounded reusable graph worker
+
+Windows QA on 2D-07 (12 measured iterations) confirmed the startup bottleneck:
+plot 9.23 ms in-process versus 803.33 ms fresh worker p50, derivative 5.20
+versus 678.07 ms, Analyze 154.58 versus 876.10 ms.
+
+The desktop now uses a single sequential, reusable isolated process for 2D
+graph, Analyze and visual-calculus requests. The first request still incurs
+process startup. Each subsequent request carries a process-local sequence and
+a bounded, newline-framed versioned JSON payload; the supervisor verifies
+the sequence and framing before publishing any result. This is process reuse,
+not result caching or moving mathematical computation onto the GUI thread.
+
+The existing 8/20-second request deadlines, 384 MiB memory limit, output
+budgets and process-kill cancellation still apply. Idle does not mean busy.
+The child is retired after 64 requests, 30 seconds idle, an invalid frame,
+resource/communication failure, cancellation, leaving graphing, or shutdown.
+Only graph operations are accepted by the reusable worker. Other workspaces,
+including 3D, retain the single-request process mode. The frozen worker uses
+the same executable with a separate command-line mode, with release smoke
+coverage for two requests on one child.
+
+Run the extended benchmark in the project environment:
+
+```powershell
+python benchmarks/graph_render.py --navigation-latency --frames 12
+```
+
+The output preserves the original in-process and fresh subprocess timing,
+and adds first-request and subsequent-request timings through the actual Qt
+supervisor. Warm results include mandatory recycling if the run reaches its
+limit. Neither path includes painting or viewport debounce. The fresh
+subprocess path excludes Qt dispatch, whereas the reusable path includes it.
+
+Linux diagnostic (6 measured iterations, Python 3.12.16; not Windows QA):
+
+| Operation | Fresh p50 | Warm Qt p50 / p95 | First Qt request |
+|---|---:|---:|---:|
+| Plot | 438.36 ms | 14.73 / 33.09 ms | 383.57 ms |
+| Derivative | 446.72 ms | 5.56 / 7.29 ms | 317.86 ms |
+| Analyze | 575.49 ms | 125.90 / 163.70 ms | 447.39 ms |
+
+One retained worker PID was observed for each workload. A cold first request,
+recycling or cancellation can still expose temporary gaps during large jumps.
+Repeated workload measurements are not equivalent to full interactive FPS;
+the 90 ms navigation refill scheduling, render cost, actual changing-function
+sampling, and symbolic analysis time remain separate. Native Windows and
+frozen-build validation remain required before making release claims.
+
+A second run added actual changing viewports (each request shifts x by 0.75
+world units and compares the result with the local calculation). The moving
+plot median was 11.77 ms and p95 was 27.11 ms on one retained PID. The repeated
+plot/derivative/Analyze warm medians were 10.42 / 4.58 / 104.61 ms,
+respectively. All 831 automated tests passed, including sequence mismatch,
+worker recycling, idle crash, second-request cancellation and timeout,
+resource limits, and mixed fresh/reusable execution. Ruff passed as well.

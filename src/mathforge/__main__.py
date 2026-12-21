@@ -16,7 +16,7 @@ def application_icon_path() -> Path:
 
 def main() -> int:
     """Dispatch worker mode before importing Qt; otherwise launch the desktop."""
-    if sys.argv[1:] == ["--worker"]:
+    if sys.argv[1:] in (["--worker"], ["--graph-worker"]):
         from mathforge.application.worker import main as worker_main
 
         return worker_main()

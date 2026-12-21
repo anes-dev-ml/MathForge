@@ -15,7 +15,7 @@ import platform
 import statistics
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from time import perf_counter
 
 import numpy as np
@@ -227,8 +227,71 @@ def navigation_buffer_benchmark(frames):
     }
 
 
+def reusable_worker_benchmark(request, expected, frames, *, moving=False):
+    """Use the desktop's actual asynchronous supervisor and sequence protocol."""
+    from PySide6.QtCore import QCoreApplication, QEventLoop
+
+    from mathforge.ui.calculation_worker import CalculationWorker
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    worker = CalculationWorker(reuse_graph=True)
+    loop = QEventLoop()
+    results = []
+    pids = []
+    # Precompute reference results outside the timed worker path, including
+    # a sequence of distinct windows for realistic resampling comparisons.
+    jobs = [(request, expected)]
+    if moving:
+        for index in range(1, frames + 3):
+            shift = index * 0.75
+            changed = replace(
+                request,
+                graph_lower=request.graph_lower + shift,
+                graph_upper=request.graph_upper + shift,
+            )
+            jobs.append((changed, calculate(changed)))
+    index = 0
+
+    def completed(result):
+        results.append(result)
+        pids.append(worker._process.processId() if worker._process else None)
+        loop.quit()
+
+    worker.finished.connect(completed)
+
+    def round_trip(_):
+        nonlocal index
+        current, reference = jobs[index] if moving else jobs[0]
+        index += 1
+        results.clear()
+        if not worker.start(current):
+            raise RuntimeError("Worker rejected benchmark request.")
+        if not results:
+            loop.exec()
+        if results != [reference]:
+            raise RuntimeError("Reusable worker response differed from local calculation.")
+
+    try:
+        start = perf_counter()
+        round_trip(0)
+        first_ms = (perf_counter() - start) * 1000
+        warm = timings(round_trip, frames)
+        return {
+            "first_request_ms": round(first_ms, 2),
+            "subsequent_requests": warm,
+            "distinct_retained_worker_pids": len(set(pids) - {None}),
+            "retired_at_completion": pids.count(None),
+        }
+    finally:
+        worker.shutdown()
+        app.processEvents()
+
+
 def navigation_latency_benchmark(frames):
-    """Measure whole fresh-worker round trips, rather than idealized coverage."""
+    """Measure fresh-worker round trips and real reusable Qt worker requests."""
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])
     expressions = ("sin(x)", "x^2+y^2=5", "x^2", "x-y=2")
     workloads = (
         ("plot", CalculationRequest("", CalculationOperation.GRAPH, graph_functions=expressions)),
@@ -262,8 +325,14 @@ def navigation_latency_benchmark(frames):
                 "status": expected.status.value,
                 "in_process": timings(lambda _, request=request: calculate(request), frames),
                 "fresh_worker_round_trip": timings(cold_worker, frames),
+                "reusable_qt_worker": reusable_worker_benchmark(request, expected, frames),
             }
         )
+    moving_request = workloads[0][1]
+    moving_plot = reusable_worker_benchmark(
+        moving_request, calculate(moving_request), frames, moving=True
+    )
+    app.processEvents()
     return {
         "environment": {
             "platform": platform.platform(),
@@ -272,7 +341,15 @@ def navigation_latency_benchmark(frames):
         },
         "expressions": expressions,
         "workloads": rows,
-        "scope": "Fresh process startup, calculation and IPC; excludes UI and Qt scheduling.",
+        "moving_plot_reusable_qt_worker": {
+            "world_units_per_request": 0.75,
+            **moving_plot,
+        },
+        "scope": (
+            "Fresh subprocess includes startup, calculation and IPC; reusable Qt worker "
+            "also includes Qt event dispatch. Neither includes rendering. "
+            "Subsequent requests include any mandatory worker recycling."
+        ),
     }
 
 

@@ -33,6 +33,18 @@ MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
 MAX_REQUEST_FIELD = 512
+GRAPH_WORKER_MAX_JOBS = 64
+GRAPH_FRAME_OVERHEAD = 4  # two decimal digits, a colon, and LF
+GRAPH_WORKER_OPERATIONS = frozenset(
+    {
+        CalculationOperation.GRAPH,
+        CalculationOperation.GRAPH_ANALYSIS,
+        CalculationOperation.GRAPH_DERIVATIVE,
+        CalculationOperation.GRAPH_TANGENT,
+        CalculationOperation.GRAPH_INTEGRAL,
+        CalculationOperation.GRAPH_AREA,
+    }
+)
 
 
 class ProtocolError(ValueError):
@@ -41,6 +53,33 @@ class ProtocolError(ValueError):
 
 class ProtocolLimit(ProtocolError):
     """Message exceeds a configured transport or field budget."""
+
+
+def encode_graph_frame(sequence: int, payload: bytes, budget: int) -> bytes:
+    """Frame one bounded JSON message with a process-local request sequence."""
+    if not 1 <= sequence <= GRAPH_WORKER_MAX_JOBS:
+        raise ProtocolError("Invalid graph worker sequence.")
+    if len(payload) > budget:
+        raise ProtocolLimit("Worker message exceeds its byte budget.")
+    if not payload or b"\n" in payload or b"\r" in payload:
+        raise ProtocolError("Invalid graph worker frame.")
+    return str(sequence).encode("ascii") + b":" + payload + b"\n"
+
+
+def decode_graph_frame(frame: bytes, sequence: int, budget: int) -> bytes:
+    if not 1 <= sequence <= GRAPH_WORKER_MAX_JOBS:
+        raise ProtocolError("Invalid graph worker sequence.")
+    prefix = str(sequence).encode("ascii") + b":"
+    if len(frame) > budget + GRAPH_FRAME_OVERHEAD:
+        raise ProtocolLimit("Worker frame exceeds its byte budget.")
+    if not frame.startswith(prefix) or not frame.endswith(b"\n"):
+        raise ProtocolError("Invalid graph worker sequence or frame.")
+    payload = frame[len(prefix) : -1]
+    if len(payload) > budget:
+        raise ProtocolLimit("Worker message exceeds its byte budget.")
+    if not payload or b"\n" in payload or b"\r" in payload:
+        raise ProtocolError("Invalid graph worker frame.")
+    return payload
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
