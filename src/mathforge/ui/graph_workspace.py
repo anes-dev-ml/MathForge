@@ -167,6 +167,10 @@ class GraphWorkspace(QWidget):
         self._analysis_inputs_valid = False
         self._displayed_landmarks = ()
         self._calculus_keys = []
+        self._calculus_plan: GraphJob | None = None
+        self._calculus_coverage = None
+        self._calculus_pending = False
+        self._calculus_sources = ()
         self._cancelled = False
         self._keys = count()
         self.rows = []
@@ -392,7 +396,7 @@ class GraphWorkspace(QWidget):
         self.calculus_panel = GraphCalculusPanel()
         self.calculus_panel.hide()
         self.calculus_toggle.toggled.connect(self._toggle_calculus)
-        self.calculus_panel.changed.connect(self._clear_calculus)
+        self.calculus_panel.changed.connect(self._calculus_controls_changed)
         self.calculus_panel.requested.connect(self.run_calculus)
         self.canvas.point_pinned.connect(self._calculus_point)
         canvas_layout.addWidget(self.calculus_panel)
@@ -506,20 +510,16 @@ class GraphWorkspace(QWidget):
             self.analyze_button.isChecked()
             or (has_input and not self._busy and self._analysis_inputs_valid)
         )
-        sources = []
-        if self._result is not None:
-            active = [
-                (index, row)
-                for index, row in enumerate(self.rows, 1)
-                if row.visible_curve.isChecked() and row.expression.text().strip()
-            ]
-            if len(active) == len(self._result.graph_series):
-                sources = [
-                    (row.key, f"f{index}: {row.expression.text()[:16]}")
-                    for (index, row), curve in zip(active, self._result.graph_series, strict=True)
-                    if curve.relation == "function" and not curve.error and curve.segments
-                ]
-        self.calculus_panel.set_sources(sources, enabled=not self._busy and bool(sources))
+        sources = [
+            (row.key, f"f{index}: {row.expression.text()[:16]}")
+            for index, row in enumerate(self.rows, 1)
+            if row.key in self._calculus_sources
+            and row.visible_curve.isChecked()
+            and row.expression.text().strip()
+        ]
+        self.calculus_panel.set_sources(
+            sources, enabled=not self._busy and self._analysis_inputs_valid and bool(sources)
+        )
 
     @staticmethod
     def _bound(value, name, limit):
@@ -597,7 +597,8 @@ class GraphWorkspace(QWidget):
         self.timer.stop()
         try:
             self._disable_analysis()
-            self._clear_calculus()
+            self._disable_calculus()
+            self._calculus_sources = ()
             self.canvas.clear_curves()
             for row in self.rows:
                 self.row_layout.removeWidget(row)
@@ -780,7 +781,7 @@ class GraphWorkspace(QWidget):
             self._playing = False
             self.animation_play.setText("Play")
             self._buttons()
-            if self._can_refresh_analysis():
+            if self._can_refresh_analysis() or self._can_refresh_calculus():
                 self._schedule()
 
     def _toggle_animation(self):
@@ -841,7 +842,10 @@ class GraphWorkspace(QWidget):
             self._analysis_view_only = False
             self._analysis_inputs_valid = False
             self._clear_landmarks()
-        self._clear_calculus()
+        if viewport:
+            self._update_calculus_view()
+        else:
+            self._invalidate_calculus_inputs()
         self._revision += 1
         self._result = None
         self._cancelled = False
@@ -862,7 +866,11 @@ class GraphWorkspace(QWidget):
     def _schedule(self):
         if (
             self._active
-            and ((self.live.isChecked() and self._result is None) or self._can_refresh_analysis())
+            and (
+                (self.live.isChecked() and self._result is None)
+                or self._can_refresh_analysis()
+                or self._can_refresh_calculus()
+            )
             and not self._suppress
             and not self._busy
             and not self._playing
@@ -886,6 +894,8 @@ class GraphWorkspace(QWidget):
             return
         if self.live.isChecked() and self._result is None:
             self._start(False)
+        elif self._can_refresh_calculus():
+            self._start_calculus()
         elif self._can_refresh_analysis():
             self._start_analysis()
 
@@ -969,15 +979,78 @@ class GraphWorkspace(QWidget):
     def _toggle_calculus(self, shown):
         self.calculus_panel.setVisible(shown)
         if not shown:
-            self._clear_calculus()
+            self._disable_calculus()
             if self._job and self._job.request.operation in CALCULUS_OPERATIONS:
                 self.cancel_requested.emit()
 
-    def _clear_calculus(self, *_):
+    def _disable_calculus(self):
+        self._calculus_plan = None
+        self._calculus_pending = False
+        self._calculus_coverage = None
+        self._clear_calculus()
+
+    def _calculus_controls_changed(self, *_):
+        self._disable_calculus()
+        if (
+            self._job
+            and self._job.request.operation in CALCULUS_OPERATIONS
+            and not self._superseding
+        ):
+            self._superseding = True
+            self.superseded.emit()
+
+    def _clear_calculus(self):
         for key in self._calculus_keys:
             self.canvas.remove_curve(key)
         self._calculus_keys.clear()
         self.calculus_panel.show_result("")
+
+    def _plan_sources(self, keys):
+        rows = tuple(self._row(key) for key in keys)
+        if any(
+            row is None or not row.visible_curve.isChecked() or not row.expression.text().strip()
+            for row in rows
+        ):
+            return None
+        return tuple(self._expression(row.expression.text(), row) for row in rows)
+
+    def _invalidate_calculus_inputs(self):
+        plan = self._calculus_plan
+        if plan is None:
+            return
+        sources = self._plan_sources(plan.keys)
+        if sources is None:
+            self._disable_calculus()
+            return
+        if sources != (plan.request.expression, *plan.request.graph_functions):
+            self._calculus_pending = True
+            self._calculus_coverage = None
+            self._clear_calculus()
+
+    def _update_calculus_view(self):
+        if self._calculus_plan is None:
+            return
+        lo, hi = self.axes.get_xlim()
+        if self._calculus_coverage is None:
+            self._calculus_pending = True
+        else:
+            covered_lo, covered_hi, partial = self._calculus_coverage
+            # A tangent is a straight line: a covered subrange remains exact.
+            # Curved overlays need finer samples when zooming in.
+            self._calculus_pending = (
+                (lo, hi) != (covered_lo, covered_hi)
+                if partial
+                or self._calculus_plan.request.operation is not CalculationOperation.GRAPH_TANGENT
+                else not (covered_lo <= lo and hi <= covered_hi)
+            )
+
+    def _can_refresh_calculus(self):
+        return (
+            self.calculus_toggle.isChecked()
+            and self._calculus_plan is not None
+            and self._calculus_pending
+            and self._analysis_inputs_valid
+        )
 
     def _calculus_point(self, key, x, _y):
         panel = self.calculus_panel
@@ -997,7 +1070,7 @@ class GraphWorkspace(QWidget):
         if (
             not self._active
             or self._busy
-            or self._result is None
+            or not self._analysis_inputs_valid
             or not self.calculus_toggle.isChecked()
             or not panel.run.isEnabled()
         ):
@@ -1012,7 +1085,7 @@ class GraphWorkspace(QWidget):
                 return
         self._stop_animation()
         self.timer.stop()
-        self._clear_calculus()
+        self._disable_calculus()
         _, request, _ = self._capture()
         request = replace(
             request,
@@ -1025,7 +1098,33 @@ class GraphWorkspace(QWidget):
             upper=panel.upper.text(),
         )
         keys = (row.key, second.key) if second else (row.key,)
-        self._job = GraphJob(self._revision, keys, request, (), False)
+        self._calculus_plan = GraphJob(self._revision, keys, request, (), False)
+        self._calculus_pending = True
+        self._start_calculus()
+
+    def _start_calculus(self):
+        if not self._active or self._busy or not self._can_refresh_calculus():
+            return
+        plan = self._calculus_plan
+        sources = self._plan_sources(plan.keys)
+        if sources is None or any(key not in self._calculus_sources for key in plan.keys):
+            self._disable_calculus()
+            return
+        self._stop_animation()
+        self.timer.stop()
+        lo, hi = self.axes.get_xlim()
+        ylo, yhi = self.axes.get_ylim()
+        request = replace(
+            plan.request,
+            expression=sources[0],
+            graph_functions=sources[1:],
+            graph_lower=float(lo),
+            graph_upper=float(hi),
+            graph_y_lower=float(ylo),
+            graph_y_upper=float(yhi),
+        )
+        self._job = GraphJob(self._revision, plan.keys, request, (), False)
+        self._calculus_plan = self._job
         self._busy = True
         self._cancelled = False
         self._buttons()
@@ -1034,12 +1133,16 @@ class GraphWorkspace(QWidget):
         self.message.setText("Calculating local visual calculus overlay…")
         self.requested.emit(request)
 
-    def _finish_calculus(self, result):
-        self._clear_calculus()
+    def _finish_calculus(self, job, result):
+        if self._calculus_plan is not job or not self.calculus_toggle.isChecked():
+            return
+        self._calculus_pending = False
         panel = self.calculus_panel
-        panel.show_result(result.text)
         self.message.setText(result.note or result.text)
         if result.status is not CalculationStatus.APPROXIMATE or result.graph_landmarks:
+            if self._calculus_coverage is None:
+                panel.show_result(result.text)
+            # A failed viewport refresh must not remove previously valid geometry.
             return
         styles = {
             "Derivative": ("#6ED6A0", "-"),
@@ -1054,6 +1157,14 @@ class GraphWorkspace(QWidget):
         ):
             panel.show_result("Invalid visual calculus response.")
             return
+        self._clear_calculus()
+        panel.show_result(result.text)
+        self._calculus_coverage = (
+            job.request.graph_lower,
+            job.request.graph_upper,
+            any(curve.underresolved for curve in result.graph_series)
+            or "Shading omitted" in result.note,
+        )
         for index, curve in enumerate(result.graph_series, 1):
             key = -index
             color, style = styles[curve.expression]
@@ -1201,7 +1312,6 @@ class GraphWorkspace(QWidget):
         if not keys:
             self.message.setText("Add or show a function to plot.")
             return
-        self._clear_calculus()
         self._result = None
         self._job = GraphJob(self._revision, keys, request, colors, record, self._playing)
         self._request = request
@@ -1220,6 +1330,8 @@ class GraphWorkspace(QWidget):
     def mark_cancelled(self):
         if self._job and self._job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
             self._disable_analysis()
+        elif self._job and self._job.request.operation in CALCULUS_OPERATIONS:
+            self._disable_calculus()
         self._stop_animation()
         self.timer.stop()
         self._queued_manual = False
@@ -1237,7 +1349,7 @@ class GraphWorkspace(QWidget):
         stale = job.revision != self._revision
         accepted = not stale and not self._cancelled
         if accepted and job.request.operation in CALCULUS_OPERATIONS:
-            self._finish_calculus(result)
+            self._finish_calculus(job, result)
         elif accepted and job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
             self._finish_analysis(job, result)
         elif (
@@ -1248,6 +1360,15 @@ class GraphWorkspace(QWidget):
         ):
             self._result = result
             self._analysis_inputs_valid = True
+            self._calculus_sources = tuple(
+                key
+                for key, curve in zip(job.keys, result.graph_series, strict=True)
+                if curve.relation == "function" and not curve.error
+            )
+            if self._calculus_plan and any(
+                key not in self._calculus_sources for key in self._calculus_plan.keys
+            ):
+                self._disable_calculus()
             for key, curve in zip(job.keys, result.graph_series, strict=True):
                 row = self._row(key)
                 if row is not None:
@@ -1294,7 +1415,7 @@ class GraphWorkspace(QWidget):
         elif self._queued_manual:
             self._queued_manual = False
             QTimer.singleShot(0, self.plot)
-        elif stale or (accepted and self._can_refresh_analysis()):
+        elif stale or (accepted and (self._can_refresh_analysis() or self._can_refresh_calculus())):
             self._schedule()
         self._buttons()
         return accepted and job.record

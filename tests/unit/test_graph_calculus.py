@@ -46,9 +46,11 @@ def test_tangent_rejects_nondifferentiable_or_undefined_points(source, point):
         visual_calculus(source, Mode.TANGENT, -3, 3, point=point)
 
 
-def test_tangent_outside_view_and_implicit_rejected():
-    with pytest.raises(InvalidExpression):
-        visual_calculus("x^2", Mode.TANGENT, -3, 3, point="4")
+def test_tangent_outside_view_is_retained_and_implicit_rejected():
+    result = visual_calculus("x^2", Mode.TANGENT, -3, 3, point="4")
+    line, anchor = result.series
+    assert anchor.segments == (((4.0, 16.0),),)
+    assert all(y == pytest.approx(8 * x - 16) for segment in line.segments for x, y in segment)
     with pytest.raises(InvalidExpression):
         visual_calculus("x^2+y^2=1", Mode.DERIVATIVE, -3, 3)
 

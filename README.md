@@ -230,21 +230,28 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   symbolic graph analysis or visual calculus.
 - Turn on **Trace** and drag along a curve to follow its approximate sampled
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
-  Analysis is transient, cleared by expression/viewport changes and never
-  written into history or presets.
+  Analysis is session-only and never written into history or presets.
+  Toggle it off to remove landmarks.
 - Open **Calculus** after plotting a visible explicit function. Select its row,
   choose Derivative (orders 1–3), Tangent, Integral or Area, and select **Apply**.
   Derivatives are symbolic curves sampled on the checked interior of the
   original domain; tangents display the exact slope, point and line equation
   only when a finite two-sided derivative can be established. Click an original
   curve in tangent mode to populate the x field, or type an exact constant.
+  The tangent anchor can remain outside the current viewport.
   Definite integrals require continuity over the whole interval; gold and pink
   shading indicate positive and negative integrand values, clipped to the
   viewport. Signed integrals show exact values when established, not sampled
   polygon areas. Improper integrals and unverified nonsmooth derivatives are
   refused. Reversing bounds negates the integral, not the shading. These
-  separate cancellable overlays do not change the original graph or history,
-  and clear on expression, tool-input or x-viewport changes; apply again.
+  separate cancellable overlays do not change the original graph or history.
+  The applied operation, selected rows and result persist during panning
+  and zooming. Curved geometry refreshes after the viewport settles; a
+  complete tangent line is reused within its sampled x range. Edits to
+  its source expressions or scoped parameters clear obsolete geometry
+  and resume the saved operation after the next successful plot. Changing
+  calculus controls selects a new operation to Apply; closing Calculus
+  cancels its overlay. One visual calculus operation is active at a time.
 - For **Area**, select two different visible explicit function rows and enter
   the x bounds. The result integrates the absolute difference by splitting at
   verified intersections (up to 32 interior roots), so crossings never cancel

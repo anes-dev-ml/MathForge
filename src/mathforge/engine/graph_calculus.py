@@ -294,8 +294,8 @@ def visual_calculus(source, operation, lo, hi, *, order=1, point="", lower="", u
 
     if operation is GraphCalculusOperation.TANGENT:
         at = _constant(point)
-        if not lo <= float(at) <= hi:
-            raise InvalidExpression("Choose a tangent point inside the current x range.")
+        # The anchor belongs to the mathematical operation, not to its camera.
+        # An offscreen anchor is still valid; the renderer clips its marker.
         derived = _derived(parsed, x, 1)
         if not _differentiable_near(parsed, derived, x, at):
             raise UndefinedExpression(
