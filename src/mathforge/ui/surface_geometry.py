@@ -101,3 +101,12 @@ def normalize_surface_vertices(
         raise ValueError("Surface bounds must be finite and increasing.")
     normalized = ((vertices - lower) / spans - 0.5) * (10, 10, 8)
     return np.ascontiguousarray(normalized, dtype=np.float32)
+
+
+def quad_wire_edges(faces: np.ndarray) -> np.ndarray:
+    """Return deduplicated original cell edges, omitting triangulation diagonals."""
+    pairs = faces.reshape(-1, 2, 3)
+    a, b, c = pairs[:, 0].T
+    d = pairs[:, 1, 2]
+    edges = np.stack((a, b, b, c, c, d, d, a), axis=1).reshape(-1, 2)
+    return np.ascontiguousarray(np.unique(np.sort(edges, axis=1), axis=0), dtype=np.uint32)

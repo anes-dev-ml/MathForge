@@ -147,9 +147,7 @@ class SurfaceWorkspace(QWidget):
                 canvas.rendering_failed.connect(
                     self._fallback_to_matplotlib, Qt.ConnectionType.QueuedConnection
                 )
-                self._show_renderer_status(
-                    "Experimental GPU renderer · normalized grid (not world-unit ticks)"
-                )
+                self._show_renderer_status("Experimental GPU renderer · world-coordinate axes")
                 return canvas
         return SurfaceCanvas()
 
