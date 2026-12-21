@@ -88,3 +88,88 @@ def test_result_has_exact_text_unicode_and_latex():
     assert result.text == "(x - 1)*(x + 1)"
     assert result.formatted
     assert result.latex
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "conditions"),
+    [
+        ("(x^2-1)/(x-1)", "x + 1", ("(x - 1) != 0",)),
+        ("x/x", "1", ("(x) != 0",)),
+        ("0/x", "0", ("(x) != 0",)),
+        ("1/(1/x)", "x", ("(x) != 0",)),
+        ("(x/y)/(x/y)", "1", ("(x) != 0", "(y) != 0")),
+        ("(x/x)^0", "1", ("(x) != 0",)),
+        ("x^0", "1", ("(x) != 0",)),
+        ("(x+1)^-2", "1/(x**2 + 2*x + 1)", ("(x + 1) != 0",)),
+        ("x/2+x/3", "5*x/6", ()),
+    ],
+)
+def test_rational_simplification_retains_original_domain(source, expected, conditions):
+    result = calculate(CalculationRequest(source, CalculationOperation.CANCEL_RATIONAL))
+    assert result.text == expected
+    assert result.status is (
+        CalculationStatus.CONDITIONAL if conditions else CalculationStatus.EXACT
+    )
+    assert all(condition in result.note for condition in conditions)
+
+
+@pytest.mark.parametrize(
+    ("source", "status"),
+    [
+        ("1/(x-x)", CalculationStatus.UNDEFINED),
+        ("(x-x)^0", CalculationStatus.UNDEFINED),
+        ("x^(1/2)", CalculationStatus.INVALID),
+        ("x^y", CalculationStatus.INVALID),
+        ("sin(x)", CalculationStatus.INVALID),
+        ("__import__('os')", CalculationStatus.INVALID),
+        ("x^13", CalculationStatus.LIMIT),
+        ("x+y+z+t", CalculationStatus.LIMIT),
+    ],
+)
+def test_rational_simplification_rejects_invalid_or_excessive_input(source, status):
+    assert (
+        calculate(CalculationRequest(source, CalculationOperation.CANCEL_RATIONAL)).status is status
+    )
+
+
+@pytest.mark.parametrize(
+    ("expression", "variable", "value", "expected"),
+    [
+        ("x^2+y", "x", "1/2", "y + 1/4"),
+        ("x^2+y", "y", "-2", "x**2 - 2"),
+        ("x+y", "x", "0.1", "y + 1/10"),
+        ("x+1", "y", "2", "x + 1"),
+    ],
+)
+def test_polynomial_substitution_is_exact(expression, variable, value, expected):
+    result = calculate(
+        CalculationRequest(
+            expression, CalculationOperation.SUBSTITUTE, variable=variable, point=value
+        )
+    )
+    assert result.status is CalculationStatus.EXACT
+    assert result.text == expected
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "status"),
+    [
+        ("q", "1", CalculationStatus.INVALID),
+        ("x", "y-y", CalculationStatus.INVALID),
+        ("x", "1/0", CalculationStatus.UNDEFINED),
+        ("x", "", CalculationStatus.INVALID),
+        ("x", "9" * 65, CalculationStatus.LIMIT),
+    ],
+)
+def test_substitution_validates_constant_value(variable, value, status):
+    result = calculate(
+        CalculationRequest("x+1", CalculationOperation.SUBSTITUTE, variable=variable, point=value)
+    )
+    assert result.status is status
+
+
+def test_rational_domain_conditions_are_never_truncated():
+    source = "+".join(f"(x+{i})^12/(x+{i})^12" for i in range(10, 14))
+    result = calculate(CalculationRequest(source, CalculationOperation.CANCEL_RATIONAL))
+    assert result.status is CalculationStatus.LIMIT
+    assert "domain conditions" in result.text

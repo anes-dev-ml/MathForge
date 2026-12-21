@@ -23,6 +23,7 @@ RELATION_DOCUMENT_VERSION = 4
 PARAMETRIC_DOCUMENT_VERSION = 5
 POLAR_DOCUMENT_VERSION = 6
 PIECEWISE_DOCUMENT_VERSION = 7
+ALGEBRA_DOCUMENT_VERSION = 8
 _Y_FIELDS = frozenset(("graph_y_lower", "graph_y_upper"))
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
@@ -89,6 +90,7 @@ def _request(
     parametric: bool = False,
     polar: bool = False,
     piecewise: bool = False,
+    algebra: bool = False,
 ):
     polar = polar or piecewise
     parametric = parametric or polar
@@ -100,6 +102,8 @@ def _request(
     operations = (
         frozenset(("scientific",))
         if scientific
+        else frozenset(("cancel_rational", "substitute"))
+        if algebra
         else frozenset(("graph",))
         if extended_graph or relations
         else _OPERATIONS
@@ -181,6 +185,10 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 data.pop(field)
         # Reject new application fields until an explicit disk adapter is provided.
         scientific = not legacy and request.operation is CalculationOperation.SCIENTIFIC
+        algebra = not legacy and request.operation in (
+            CalculationOperation.CANCEL_RATIONAL,
+            CalculationOperation.SUBSTITUTE,
+        )
         extended_graph = (
             not legacy
             and request.operation is CalculationOperation.GRAPH
@@ -195,6 +203,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 parametric=parametric,
                 polar=polar,
                 piecewise=piecewise,
+                algebra=algebra,
             )
         )
         payload = {key: payload[key] for key in (_FIELDS | _Y_FIELDS if relations else _FIELDS)}
@@ -204,6 +213,8 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             else {
                 "document_version": PIECEWISE_DOCUMENT_VERSION
                 if piecewise
+                else ALGEBRA_DOCUMENT_VERSION
+                if algebra
                 else POLAR_DOCUMENT_VERSION
                 if polar
                 else PARAMETRIC_DOCUMENT_VERSION
@@ -257,6 +268,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     PARAMETRIC_DOCUMENT_VERSION,
                     POLAR_DOCUMENT_VERSION,
                     PIECEWISE_DOCUMENT_VERSION,
+                    ALGEBRA_DOCUMENT_VERSION,
                 )
             )
         ):
@@ -269,6 +281,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             parametric=not legacy and envelope[version_key] == PARAMETRIC_DOCUMENT_VERSION,
             polar=not legacy and envelope[version_key] == POLAR_DOCUMENT_VERSION,
             piecewise=not legacy and envelope[version_key] == PIECEWISE_DOCUMENT_VERSION,
+            algebra=not legacy and envelope[version_key] == ALGEBRA_DOCUMENT_VERSION,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error

@@ -1734,3 +1734,58 @@ def test_tall_result_expands_then_returns_to_base_height(window):
     window.expression_input.setText("2+2")
     assert window.result_stack.height() == base_height
     assert not window.result_presentation.isVisible()
+
+
+def test_algebra_operation_panel_rational_domain_and_reuse(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.algebra_nav.click()
+    assert window.algebra_fields.isVisible()
+    assert not window.operation_choice.isVisible()
+    window.algebra_fields.buttons[Op.CANCEL_RATIONAL].click()
+    window.algebra_fields.example.click()
+    assert window.expression_input.text() == "(x^2-1)/(x-1)"
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "x + 1"
+    assert window.result_title.text() == "Conditional result"
+    assert "(x - 1) ≠ 0" in window.result_note.text()
+    assert not window.reuse_button.isEnabled()
+    assert window._store.entries("history")[0].request.operation is Op.CANCEL_RATIONAL
+    window.algebra_fields.buttons[Op.EXPAND].click()
+    window.expression_input.setText("(x+1)^2")
+    window.calculate_button.click()
+    _wait_until(lambda: window.reuse_button.isEnabled())
+    window.reuse_button.click()
+    assert window.expression_input.text() == "x**2 + 2*x + 1"
+    assert not window.copy_button.isEnabled()
+
+
+def test_algebra_substitution_history_restores_controls(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.algebra_nav.click()
+    controls = window.algebra_fields
+    controls.buttons[Op.SUBSTITUTE].click()
+    assert controls.substitution.isVisible()
+    controls.variable.setCurrentText("y")
+    controls.value.setText("1/3")
+    window.expression_input.setText("x+y")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "x + 1/3"
+    entry = window._store.entries("history")[0]
+    controls.value.setText("")
+    assert not window.calculate_button.isEnabled()
+    assert not window.copy_button.isEnabled()
+    window.calculator_nav.click()
+    assert not controls.isVisible()
+    window._restore_entry(entry)
+    assert controls.substitution.isVisible()
+    assert controls.variable.currentText() == "y"
+    assert controls.value.text() == "1/3"
+    assert window.expression_input.text() == "x+y"
+    assert not window.copy_button.isEnabled()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0

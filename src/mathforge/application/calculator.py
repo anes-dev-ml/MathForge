@@ -7,7 +7,12 @@ from enum import StrEnum
 from sympy import latex, pretty
 
 from mathforge.engine.advanced import AdvancedOperation, evaluate_advanced
-from mathforge.engine.algebra import AlgebraOperation, evaluate_algebra
+from mathforge.engine.algebra import (
+    AlgebraOperation,
+    evaluate_algebra,
+    simplify_rational,
+    substitute_polynomial,
+)
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import CalculusOperation, evaluate_calculus
 from mathforge.engine.equations import EquationOperation, solve_equations
@@ -47,6 +52,8 @@ class CalculationOperation(StrEnum):
     SIMPLIFY = "simplify"
     EXPAND = "expand"
     FACTOR = "factor"
+    CANCEL_RATIONAL = "cancel_rational"
+    SUBSTITUTE = "substitute"
     DERIVATIVE = "derivative"
     ANTIDERIVATIVE = "antiderivative"
     DEFINITE_INTEGRAL = "definite_integral"
@@ -229,8 +236,20 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             )
             if approximate:
                 status = CalculationStatus.APPROXIMATE
+        elif request.operation is CalculationOperation.CANCEL_RATIONAL:
+            exact, note = simplify_rational(request.expression)
+            if note:
+                status = CalculationStatus.CONDITIONAL
+        elif request.operation is CalculationOperation.SUBSTITUTE:
+            exact = substitute_polynomial(request.expression, request.variable, request.point)
+            note = f"Substituted {request.variable} = {request.point} exactly."
         elif request.operation.value in {operation.value for operation in AlgebraOperation}:
             exact = evaluate_algebra(request.expression, AlgebraOperation(request.operation))
+            note = {
+                CalculationOperation.SIMPLIFY: "Combined like terms and extracted common factors.",
+                CalculationOperation.EXPAND: "Expanded products and collected like terms.",
+                CalculationOperation.FACTOR: "Factored over the rational numbers.",
+            }[request.operation]
         elif request.operation.value in {operation.value for operation in EquationOperation}:
             exact, note = solve_equations(
                 request.expression,

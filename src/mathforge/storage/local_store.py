@@ -17,7 +17,7 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.advanced import PARAMETER_OPERATIONS, AdvancedOperation
-from mathforge.engine.algebra import AlgebraOperation
+from mathforge.engine.algebra import ALLOWED_SYMBOLS, AlgebraOperation
 from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
 from mathforge.engine.functions import VARIABLES
@@ -106,6 +106,8 @@ def request_summary(request: CalculationRequest) -> str:
         summary = f"A = {request.matrix_a}"
         return f"{summary}\nB = {request.matrix_b}" if request.matrix_b else summary
     summary = request.expression
+    if operation is CalculationOperation.SUBSTITUTE:
+        summary += f"  |  {request.variable} = {request.point}"
     if workspace_for(operation) == "equations":
         return f"{summary}\nVariables: {request.variables}; domain: {request.domain}"
     if workspace_for(operation) == "calculus":
@@ -157,6 +159,10 @@ def _validate_request(
                 raise StorageError("Save a nonempty rectangular matrix.")
     elif workspace != "graphing" and not request.expression.strip():
         raise StorageError("Enter mathematical input before saving.")
+    if request.operation is CalculationOperation.SUBSTITUTE and (
+        request.variable not in ALLOWED_SYMBOLS or not request.point.strip()
+    ):
+        raise StorageError("Choose a valid substitution variable and enter a value.")
     if workspace == "advanced" and request.variable not in VARIABLES:
         raise StorageError("Invalid saved advanced variable.")
     if workspace == "calculus" and (
