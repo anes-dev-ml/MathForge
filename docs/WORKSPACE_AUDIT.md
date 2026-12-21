@@ -139,3 +139,39 @@ large results at 125% and 150% display scaling. A fully editable two-
 dimensional formula tree (with cursor navigation within visual fractions,
 radicals and matrices) is intentionally not introduced in this slice;
 evaluate that separately if needed.
+
+## Algebra dedicated workspace — UI milestone 3
+
+Algebra now has a compact operation selector, operation-specific guidance and
+explicit examples, shared math input tools, a bounded workspace width, and
+exact result reuse. Substitution exposes a variable and rational value only
+when selected; changing any input invalidates output. Result reuse is disabled
+for conditional rational results because loading the simplified expression
+alone would discard its original domain. Copy and Copy LaTeX copy the expression
+only, with explicit tooltip guidance; domain conditions are separately selectable
+and retained in history.
+
+Existing Simplify, Expand and Factor preserve bounded polynomial semantics
+over rational coefficients. Rational simplify is a separate operation. It
+uses bounded numerator/denominator polynomials, exact GCD cancellation, and
+records nonzero requirements for each divisor and nonpositive power before
+cancellation. Thus x/x is 1 only where x is nonzero; 0/x is still undefined at
+x=0; nested divisions retain all inner restrictions. Conditions are expressed
+as polynomial nonzero tests, not solved root sets. If their representation
+exceeds its budget, the operation reports a limit rather than truncating them.
+Substitute accepts one exact rational numeric expression and leaves other
+variables intact. No arbitrary symbolic parsing or general transcendental
+simplification is added. Both operations run in the existing isolated worker.
+
+The worker protocol advances to v16 for the two new operation identifiers.
+Saved requests for these operations use document v8 with no new database
+columns; legacy and v1–v7 readers remain frozen. All earlier saved requests
+retain their versions. Current preview databases can save and restore the
+new requests; older builds cannot decode those particular v8 documents.
+No new dependencies or graph renderer changes.
+
+Manual Windows QA: switch all five operations, load an example without
+automatically calculating, test (x^2-1)/(x-1), x/x, 1/(1/x), 1/(x-x), and
+substitute x=1/2 into x^2+y. Verify the conditional result note, copy
+tooltips, exact-result reuse, presets and history restore, and compact
+window behavior.

@@ -272,6 +272,8 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
         if op
         not in (
             Op.SCIENTIFIC,
+            Op.CANCEL_RATIONAL,
+            Op.SUBSTITUTE,
             Op.GRAPH_ANALYSIS,
             Op.GRAPH_DERIVATIVE,
             Op.GRAPH_TANGENT,
@@ -458,3 +460,25 @@ def test_surface_request_remains_session_only(legacy):
     request = CalculationRequest("x+y", Op.SURFACE)
     with pytest.raises(SavedRequestError):
         encode_saved_request(request, legacy=legacy)
+
+
+@pytest.mark.parametrize("operation", [Op.CANCEL_RATIONAL, Op.SUBSTITUTE])
+def test_new_algebra_document_roundtrip_and_legacy_isolation(operation):
+    from mathforge.storage.codec import (
+        SavedRequestError,
+        decode_saved_request,
+        encode_saved_request,
+    )
+
+    request = CalculationRequest("x^2+1", operation, variable="x", point="1/2")
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 8
+    assert decode_saved_request(raw) == request
+    assert protocol.decode_request(protocol.encode_request(request)) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    for version in range(1, 8):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":8', f'"document_version":{version}'.encode())
+            )

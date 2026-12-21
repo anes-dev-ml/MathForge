@@ -128,6 +128,20 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["accent"]};
     }}
+    QLabel#algebraDomain {{
+        color: {COLORS["accent"]};
+        font-weight: 500;
+    }}
+    QPushButton#algebraOperation {{
+        padding: 7px 8px;
+        min-height: 25px;
+        font-weight: 500;
+    }}
+    QPushButton#algebraOperation:checked {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+        border-color: {COLORS["accent"]};
+    }}
     QPushButton#mathQuickKey, QPushButton#resultPresentation {{
         padding: 5px 9px;
         min-height: 20px;

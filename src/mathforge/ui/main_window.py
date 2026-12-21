@@ -40,6 +40,8 @@ from mathforge.storage.local_store import (
     workspace_for,
 )
 from mathforge.ui.advanced_fields import OPERATIONS, PLACEHOLDERS, AdvancedFields
+from mathforge.ui.algebra_fields import OPERATIONS as ALGEBRA_OPERATIONS
+from mathforge.ui.algebra_fields import AlgebraFields
 from mathforge.ui.calculation_worker import CalculationWorker
 from mathforge.ui.calculator_layout import CALCULATOR_MAX_WIDTH, CalculatorBody, CalculatorHistory
 from mathforge.ui.calculus_fields import CalculusFields
@@ -195,6 +197,11 @@ class MainWindow(QMainWindow):
         self.operation_choice.setAccessibleName("Calculation operation")
         self.operation_choice.hide()
         layout.addWidget(self.operation_choice)
+        self.algebra_fields = AlgebraFields()
+        self.algebra_fields.hide()
+        self.algebra_fields.operation_requested.connect(self._select_algebra_operation)
+        self.algebra_fields.example_requested.connect(self._load_algebra_example)
+        layout.addWidget(self.algebra_fields)
         self.calculus_fields = CalculusFields()
         self.calculus_fields.hide()
         layout.addWidget(self.calculus_fields)
@@ -332,6 +339,7 @@ class MainWindow(QMainWindow):
         self.result_note.setObjectName("muted")
         self.result_note.setTextFormat(Qt.TextFormat.PlainText)
         self.result_note.setWordWrap(True)
+        self.result_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.result_note.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.result_note.hide()
         result_layout.addWidget(self.result_note)
@@ -346,6 +354,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.calculator_body)
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
+        self.algebra_fields.changed.connect(self._operation_changed)
         self.calculus_fields.changed.connect(self._operation_changed)
         self.advanced_fields.changed.connect(self._operation_changed)
         self.equation_fields.changed.connect(self._operation_changed)
@@ -393,27 +402,24 @@ class MainWindow(QMainWindow):
         self.page_title.setText(workspace.capitalize())
         calculator_mode = workspace == "calculator"
         self.workspace_content.setMaximumWidth(
-            CALCULATOR_MAX_WIDTH if calculator_mode else 16777215
+            CALCULATOR_MAX_WIDTH if workspace in ("calculator", "algebra") else 16777215
         )
         self.keypad_card.setVisible(calculator_mode)
         self.calculator_body.set_calculator_mode(calculator_mode)
         if calculator_mode:
             self._refresh_calculator_history()
-        self.reuse_button.setVisible(workspace == "calculator")
+        self.reuse_button.setVisible(workspace in ("calculator", "algebra"))
         self.equation_fields.setVisible(workspace == "equations")
         self.matrix_fields.setVisible(workspace == "linear algebra")
-        self.operation_choice.setVisible(workspace != "calculator")
+        self.operation_choice.setVisible(workspace not in ("calculator", "algebra"))
+        self.algebra_fields.setVisible(workspace == "algebra")
         self.calculus_fields.setVisible(workspace == "calculus")
         self.advanced_fields.setVisible(workspace == "advanced")
         self.calculus_help.setVisible(workspace == "calculus")
         with QSignalBlocker(self.operation_choice):
             self.operation_choice.clear()
             if workspace == "algebra":
-                operations = (
-                    ("Simplify", CalculationOperation.SIMPLIFY),
-                    ("Expand", CalculationOperation.EXPAND),
-                    ("Factor", CalculationOperation.FACTOR),
-                )
+                operations = tuple((label, op) for label, op, _, _ in ALGEBRA_OPERATIONS)
             elif workspace == "calculus":
                 operations = (
                     ("Derivative", CalculationOperation.DERIVATIVE),
@@ -483,12 +489,23 @@ class MainWindow(QMainWindow):
             self._render_math_result(draft.result)
         self._focus_input()
 
+    def _select_algebra_operation(self, operation: str) -> None:
+        if self._workspace == "algebra" and not self._worker.busy:
+            self.operation_choice.setCurrentIndex(self.operation_choice.findData(operation))
+
+    def _load_algebra_example(self, expression: str) -> None:
+        if self._workspace == "algebra" and not self._worker.busy:
+            self.expression_input.setText(expression)
+            self.expression_input.setFocus()
+
     def _operation_changed(self) -> None:
         if self._workspace == "calculus" and self.operation_choice.currentData():
             self.calculus_fields.configure(
                 CalculationOperation(self.operation_choice.currentData())
             )
         operation = self.operation_choice.currentData()
+        if self._workspace == "algebra" and operation:
+            self.algebra_fields.configure(CalculationOperation(operation))
         if self._workspace == "advanced" and operation:
             op = CalculationOperation(operation)
             self.advanced_fields.configure(op)
@@ -534,6 +551,12 @@ class MainWindow(QMainWindow):
             return True
         if self._is_system():
             return bool(self.equation_fields.equations.toPlainText().strip())
+        if (
+            self._workspace == "algebra"
+            and self.operation_choice.currentData() == CalculationOperation.SUBSTITUTE.value
+            and not self.algebra_fields.value.text().strip()
+        ):
+            return False
         return bool(self.expression_input.text().strip())
 
     def _update_draft_state(self, text: str) -> None:
@@ -588,6 +611,8 @@ class MainWindow(QMainWindow):
                 # The existing engine remains the authority for invalid inputs.
                 pass
         operation = CalculationOperation(self.operation_choice.currentData())
+        if self._workspace == "algebra":
+            return self.algebra_fields.request(expression, operation)
         if self._workspace == "calculus":
             return self.calculus_fields.request(expression, operation)
         if self._workspace == "advanced":
@@ -652,7 +677,9 @@ class MainWindow(QMainWindow):
                     self.operation_choice.findData(request.operation.value)
                 )
             self.expression_input.setText(request.expression)
-            if workspace == "calculus":
+            if workspace == "algebra":
+                self.algebra_fields.restore(request)
+            elif workspace == "calculus":
                 fields = self.calculus_fields
                 fields.variable.setCurrentText(request.variable)
                 fields.order.setValue(request.order)
@@ -718,6 +745,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         self._set_navigation_busy(busy)
         for widget in (
+            self.algebra_fields,
             self.calculus_fields,
             self.advanced_fields,
             self.equation_fields,
@@ -794,7 +822,15 @@ class MainWindow(QMainWindow):
             CalculationStatus.CONDITIONAL,
             CalculationStatus.DIVERGENT,
         )
-        self.result_note.setText(result.note)
+        algebra_condition = (
+            self._workspace == "algebra" and result.status is CalculationStatus.CONDITIONAL
+        )
+        self.result_note.setObjectName("algebraDomain" if algebra_condition else "muted")
+        self.result_note.style().unpolish(self.result_note)
+        self.result_note.style().polish(self.result_note)
+        self.result_note.setText(
+            result.note.replace(" != ", " ≠ ") if algebra_condition else result.note
+        )
         self.result_note.setVisible(bool(result.note))
         if self._workspace != "calculator" and has_math and result.formatted:
             self.result_output.setFont(self._math_font)
@@ -822,6 +858,16 @@ class MainWindow(QMainWindow):
                 self._apply_result_presentation()
         self.latex_button.setEnabled(has_math and bool(result.latex))
         self.copy_button.setEnabled(has_math)
+        self.copy_button.setToolTip(
+            "Copy expression only; select the domain conditions separately"
+            if self._workspace == "algebra" and result.status is CalculationStatus.CONDITIONAL
+            else "Copy result"
+        )
+        self.latex_button.setToolTip(
+            "Copy formula only; domain conditions are shown separately"
+            if self._workspace == "algebra" and result.status is CalculationStatus.CONDITIONAL
+            else "Copy LaTeX"
+        )
         calculator_exact = self._workspace == "calculator" and is_exact
         reusable = False
         if calculator_exact:
@@ -830,10 +876,18 @@ class MainWindow(QMainWindow):
                 reusable = True
             except (InvalidExpression, CalculationLimit):
                 pass
+        if self._workspace == "algebra" and is_exact:
+            try:
+                self.math_input_tools.inspect(result.text)
+                reusable = True
+            except (InvalidExpression, CalculationLimit):
+                pass
         self.reuse_button.setEnabled(reusable)
         self.reuse_button.setToolTip(
             "Use the exact value as the next expression"
-            if reusable or not calculator_exact
+            if reusable
+            else "Conditional results retain domain restrictions and cannot be reused directly"
+            if result.status is CalculationStatus.CONDITIONAL and self._workspace == "algebra"
             else "Result cannot be entered within the supported grammar and input budget"
         )
         decimal = decimal_preview(result.text) if calculator_exact else ""
@@ -859,9 +913,13 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(result.status.value.capitalize())
 
-        if self._workspace in ("calculus", "equations", "linear algebra", "advanced") or (
-            self._workspace == "calculator" and self.height() < 700
-        ):
+        if self._workspace in (
+            "algebra",
+            "calculus",
+            "equations",
+            "linear algebra",
+            "advanced",
+        ) or (self._workspace == "calculator" and self.height() < 700):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
 
     def _toggle_result_presentation(self) -> None:
