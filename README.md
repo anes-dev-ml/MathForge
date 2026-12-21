@@ -518,33 +518,35 @@ is rejected; use explicit multiplication or powers of ten.
 
 For graph renderer and sampling measurements, see [V2 graph benchmark](docs/V2_GRAPH_BENCHMARK.md).
 
-### Experimental fast 2D graph renderer
+### Fast 2D graph renderer
 
-Matplotlib remains the default. To try the integrated one-pixel Qt raster
-renderer in the normal Graph workspace, install the optional extra and set
-the startup environment variable in PowerShell:
-
-```powershell
-python -m pip install -e ".[gpu]"
-$env:MATHFORGE_GRAPH_RENDERER = "fast"
-python -m mathforge
-```
-
-The graph toolbar identifies the experimental backend. The graph calculation
-worker, sampled geometry, parameters, analysis and visual calculus are shared
-with the default backend. The 3D renderer is configured separately. Return to
-Matplotlib by closing the app and running:
+The Qt raster renderer is the desktop startup default after the Windows
+interaction and performance QA. It does not require an OpenGL context.
+Install or refresh the standard project dependencies:
 
 ```powershell
+python -m pip install -e ".[dev]"
 Remove-Item Env:MATHFORGE_GRAPH_RENDERER -ErrorAction SilentlyContinue
 python -m mathforge
 ```
 
-Missing optional imports or renderer initialization runtime errors fall back to
-Matplotlib with an explanatory message. Fast rendering uses thinner,
-non-antialiased lines and different axis-label placement. It is opt-in while
-native Windows interaction, accuracy of inspection and visual quality are
-validated.
+The graph toolbar identifies the renderer. The calculation worker, sampled
+geometry, parameters, analysis and visual calculus are shared with Matplotlib.
+The separate optional GPU dependency is still available for 3D.
+
+If you need the legacy 2D canvas, close the app and run:
+
+```powershell
+$env:MATHFORGE_GRAPH_RENDERER = "matplotlib"
+python -m mathforge
+```
+
+Remove the environment variable to restore the default. Missing imports or
+renderer initialization runtime errors fall back to Matplotlib with an
+explanatory message. The fast renderer has thinner non-antialiased lines;
+Matplotlib can still be quicker for trace-only workloads. The Windows release
+packaging gate checks both backends, and a release must pass that gate before
+distribution.
 
 With the fast renderer and **Live** enabled, graph sampling now includes a
 small offscreen margin. Ordinary pans reuse those samples instead of revealing
@@ -552,7 +554,7 @@ an empty strip, and the next refresh starts before the buffer is exhausted.
 The isolated worker retains its original limits; if a buffered request is
 underresolved or fails, the app retries the visible range once. Analysis,
 calculus, history and the bounds controls continue to use actual visible
-coordinates. Manual mode, parameter animation and the Matplotlib default
+coordinates. Manual mode, parameter animation and the Matplotlib fallback
 retain their existing sampling behavior. Large jumps, extreme zooms and
 slow computations can still uncover unsampled space.
 

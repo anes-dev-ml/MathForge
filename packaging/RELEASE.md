@@ -29,7 +29,9 @@ py -3.12 -m venv .venv
 The dependency list contains explicit version pins, not wheel hashes. Inno
 Setup and the hosted runner image can change; this is not a bit-reproducible
 build. The build tests the actual executable with a separate temporary
-working directory and an in-memory database. Use `-TestInstaller` **only**
+working directory and an in-memory database. The frozen GUI smoke test runs
+with both the default Qt raster 2D renderer and the Matplotlib fallback. A
+silent fallback when testing Qt raster is a release failure. Use `-TestInstaller` **only**
 on a disposable test VM or CI runner: Inno Setup registers an installation
 for the current user, and the test uninstalls it afterward.
 

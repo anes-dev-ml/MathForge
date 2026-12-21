@@ -1,11 +1,13 @@
 """Source-mode release checks: Windows CI additionally tests the frozen build."""
 
 import json
+import os
 import subprocess
 import sys
 from importlib.metadata import version
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 
@@ -20,11 +22,13 @@ def test_application_icon_has_windows_sizes():
             assert frame.getchannel("A").getextrema() == (0, 255)
 
 
-def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path):
+@pytest.mark.parametrize("renderer", ["fast", "matplotlib"])
+def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path, renderer):
     report = tmp_path / "report.json"
     process = subprocess.run(
         [sys.executable, "-m", "mathforge", "--smoke-test", str(report)],
         cwd=tmp_path,
+        env={**os.environ, "MATHFORGE_GRAPH_RENDERER": renderer},
         capture_output=True,
         timeout=100,
     )
@@ -81,3 +85,14 @@ def test_packaging_verifier_exposes_failed_gui_report(monkeypatch, tmp_path, cap
     with pytest.raises(RuntimeError, match="Math rendering failed"):
         verifier["verify_gui"](tmp_path / "MathForge.exe", report, "1.0.0", {})
     assert "Math rendering failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("value", "fast"), [(None, True), ("fast", True), ("matplotlib", False)])
+def test_startup_renderer_policy(monkeypatch, value, fast):
+    from mathforge.__main__ import prefer_fast_graph
+
+    if value is None:
+        monkeypatch.delenv("MATHFORGE_GRAPH_RENDERER", raising=False)
+    else:
+        monkeypatch.setenv("MATHFORGE_GRAPH_RENDERER", value)
+    assert prefer_fast_graph() is fast

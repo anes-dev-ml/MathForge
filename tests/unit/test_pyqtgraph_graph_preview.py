@@ -168,7 +168,7 @@ def test_fast_workspace_calculus_analysis_and_recolor(app):
         graph.close()
 
 
-def test_graph_renderer_opt_in_and_missing_dependency_fallback(app, monkeypatch):
+def test_graph_renderer_explicit_legacy_and_missing_dependency_fallback(app, monkeypatch):
     import sys
 
     from mathforge.ui.graph_canvas import GraphCanvas
@@ -177,7 +177,7 @@ def test_graph_renderer_opt_in_and_missing_dependency_fallback(app, monkeypatch)
     default = GraphWorkspace()
     try:
         assert isinstance(default.canvas, GraphCanvas)
-        assert not default.renderer_status.text()
+        assert default.renderer_status.text() == "Matplotlib 2D renderer"
     finally:
         default.close()
     monkeypatch.setitem(sys.modules, "mathforge.ui.pyqtgraph_graph_preview", None)

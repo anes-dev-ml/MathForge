@@ -84,7 +84,11 @@ def main() -> None:
                 raise RuntimeError("Frozen graph worker returned an unexpected result.")
         print("Reusable frozen graph worker: passed", flush=True)
 
-        verify_gui(executable, report, version, env)
+        for renderer in ("fast", "matplotlib"):
+            if report.exists():
+                report.unlink()
+            print(f"Frozen GUI ({renderer}):", flush=True)
+            verify_gui(executable, report, version, {**env, "MATHFORGE_GRAPH_RENDERER": renderer})
 
 
 def verify_gui(executable: Path, report: Path, version: str, env: dict[str, str]) -> None:

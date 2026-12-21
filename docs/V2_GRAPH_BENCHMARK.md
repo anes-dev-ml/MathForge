@@ -784,3 +784,37 @@ pin, and the offscreen timings do not establish native Windows frame rates.
 and 3 separate release checks passed (845 distinct tests). The binary icon
 and icon-dependent smoke checks were unavailable in the text-only checkout;
 native Windows and frozen-build qualification are still required.
+
+### 2D final acceptance — Windows source QA and production configuration
+
+The user verified the complete graphing feature set with Windows 11, Python
+3.12.10, Qt 6.8.3, NumPy 2.2.6, Matplotlib 3.10.3 and 1.25 device-pixel ratio.
+
+| Worker operation (12 iterations) | Fresh p50 | Warm p50 / p95 |
+|---|---:|---:|
+| Plot | 882.91 ms | 11.02 / 11.40 ms |
+| Derivative | 674.54 ms | 5.14 / 5.66 ms |
+| Analyze | 1052.16 ms | 114.02 / 130.36 ms |
+| Moving plot | — | 10.97 / 11.46 ms |
+
+All workloads retained one child with no retirements.
+
+| 60-iteration rendering workload | Matplotlib p50 / p95 | Fast Qt p50 / p95 |
+|---|---:|---:|
+| Pan, no overlays | 28.97 / 31.10 ms | 10.33 / 11.14 ms |
+| Pan, overlays | 30.58 / 32.51 ms | 11.25 / 12.11 ms |
+| Trace, no overlays | 5.37 / 9.10 ms | 8.77 / 9.09 ms |
+| Trace, overlays | 5.37 / 5.97 ms | 9.20 / 9.62 ms |
+
+The fast Qt renderer is now the normal desktop startup configuration and a
+pinned runtime dependency. Matplotlib remains available via
+MATHFORGE_GRAPH_RENDERER=matplotlib and on initialization failure. The Windows
+packaging verifier now exercises both renderers in separate smoke processes,
+rejecting silent fallback in the fast smoke run. The worker remains separate
+from Qt/pyqtgraph. No 3D backend policy change.
+
+These source results justify the default change but are not frozen-build
+qualification. Both source GUI smoke paths passed all 15 checks in Linux
+offscreen mode using a test-only in-memory icon (the actual binary icon was
+not available in the text snapshot). The native Windows installer and
+frozen bundle still require their existing release workflow before shipping.
