@@ -1,10 +1,13 @@
 """Native text editing with safe syntax previews and mathematical templates."""
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -12,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from mathforge.engine.algebra import ALLOWED_SYMBOLS
-from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.math_input import FUNCTION_NAMES, inspect_math_input
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.ui.math_renderer import render_math
 
@@ -28,22 +31,66 @@ class MathInputTools(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        self.quick_tools = QWidget()
+        quick = QHBoxLayout(self.quick_tools)
+        quick.setContentsMargins(0, 0, 0, 0)
+        quick.setSpacing(5)
+        self.quick_buttons = {}
+        for label, template, tooltip in (
+            ("a/b", "fraction", "Insert fraction"),
+            ("xⁿ", "^", "Insert power"),
+            ("x²", "square", "Square the selection or preceding base"),
+            ("( )", "group", "Group expression"),
+            ("√", "sqrt", "Insert square root"),
+            ("π", "pi", "Insert π"),
+        ):
+            button = QPushButton(label)
+            button.setObjectName("mathQuickKey")
+            button.setToolTip(tooltip)
+            button.setAccessibleName(tooltip)
+            button.clicked.connect(lambda _checked=False, value=template: self.insert(value))
+            quick.addWidget(button)
+            self.quick_buttons[template] = button
+        self.variable_button = QPushButton("Variables")
+        self.variable_button.setObjectName("mathQuickKey")
+        self.variable_button.setAccessibleName("Insert variable")
+        self.variable_menu = QMenu(self.variable_button)
+        self.variable_button.setMenu(self.variable_menu)
+        quick.addWidget(self.variable_button)
+        self.functions_button = QPushButton("Functions")
+        self.functions_button.setObjectName("mathQuickKey")
+        self.functions_button.setAccessibleName("Insert mathematical function")
+        functions = QMenu(self.functions_button)
+        for name in sorted(FUNCTION_NAMES):
+            functions.addAction(name, lambda value=name: self.insert(value))
+        self.functions_button.setMenu(functions)
+        quick.addWidget(self.functions_button)
+        quick.addStretch()
+        layout.addWidget(self.quick_tools)
+
+        self.preview_slot = QWidget()
+        preview_layout = QVBoxLayout(self.preview_slot)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(0)
+        self.preview_slot.hide()
+        layout.addWidget(self.preview_slot)
         self.preview = QLabel()
         self.preview.setAccessibleName("Mathematical input preview")
         self.preview.setTextFormat(Qt.TextFormat.PlainText)
         self.preview.setContentsMargins(8, 4, 8, 4)
         self.preview_scroll = QScrollArea()
         self.preview_scroll.setObjectName("mathView")
+        self.preview_scroll.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.preview_scroll.setFixedHeight(58)
         self.preview_scroll.setWidget(self.preview)
         self.preview_scroll.hide()
-        layout.addWidget(self.preview_scroll)
+        preview_layout.addWidget(self.preview_scroll)
         self.message = QLabel()
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         self.message.hide()
-        layout.addWidget(self.message)
+        preview_layout.addWidget(self.message)
 
         self.keypad_toggle = QPushButton("Hide keypad")
         self.keypad_toggle.setObjectName("keypadToggle")
@@ -113,6 +160,12 @@ class MathInputTools(QWidget):
         self.timer.setInterval(180)
         self.timer.timeout.connect(self.refresh_preview)
         editor.textChanged.connect(self.schedule_preview)
+        self.next_field = QShortcut(QKeySequence("Ctrl+Space"), editor)
+        self.next_field.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self.next_field.activated.connect(self.focus_next_placeholder)
+        self.quick_buttons["fraction"].setToolTip(
+            "Insert fraction; Ctrl+Space moves to next empty field"
+        )
 
     def configure(self, workspace: str, variable: str = "x") -> None:
         self.workspace = workspace
@@ -120,6 +173,16 @@ class MathInputTools(QWidget):
         supported = workspace in ("calculator", "algebra", "calculus")
         self.setVisible(supported)
         self.keypad_panel.setVisible(workspace == "calculator")
+        self.quick_buttons["sqrt"].setVisible(workspace != "algebra")
+        self.quick_buttons["pi"].setVisible(workspace != "algebra")
+        self.functions_button.setVisible(workspace != "algebra")
+        self.variable_button.setVisible(workspace in ("algebra", "calculus"))
+        self.variable_menu.clear()
+        if workspace in ("algebra", "calculus"):
+            names = sorted(ALLOWED_SYMBOLS) if workspace == "algebra" else (variable,)
+            for name in names:
+                self.variable_menu.addAction(name, lambda value=name: self.insert(value))
+        self.next_field.setEnabled(supported)
         self._update_keypad()
         self.schedule_preview()
 
@@ -150,9 +213,20 @@ class MathInputTools(QWidget):
     def schedule_preview(self, *_args) -> None:
         self.timer.stop()
         self.preview_scroll.hide()
+        self.preview.clear()
         self.message.hide()
-        if self.workspace in ("calculator", "algebra", "calculus") and self.editor.text().strip():
+        active = self.workspace in ("calculator", "algebra", "calculus") and bool(
+            self.editor.text().strip()
+        )
+        self.preview_slot.setVisible(active)
+        if active:
+            self.preview_slot.setMinimumHeight(self.preview_scroll.height())
+            self.message.setText("Updating syntax preview…")
+            self.message.show()
             self.timer.start()
+        else:
+            self.preview_slot.setMinimumHeight(0)
+            self.preview_scroll.setFixedHeight(58)
 
     def refresh_preview(self) -> None:
         if self.workspace not in ("calculator", "algebra", "calculus"):
@@ -160,22 +234,39 @@ class MathInputTools(QWidget):
         try:
             info = self.inspect(self.editor.text())
         except (InvalidExpression, CalculationLimit) as error:
-            self.message.setText(str(error))
+            self.message.setText(f"Syntax: {error}")
             self.message.show()
             return
         pixmap = render_math(info.latex)
         if pixmap is not None:
+            self.message.hide()
             self.preview.setPixmap(pixmap)
             self.preview.adjustSize()
+            height = max(58, min(144, int(pixmap.deviceIndependentSize().height()) + 28))
+            self.preview_scroll.setFixedHeight(height)
+            self.preview_slot.setMinimumHeight(height)
             self.preview_scroll.show()
+            self.preview_scroll.horizontalScrollBar().setValue(0)
+            self.preview_scroll.verticalScrollBar().setValue(0)
         else:
             self.message.setText("Syntax preview unavailable; calculation is still available.")
             self.message.show()
 
+    def focus_next_placeholder(self) -> None:
+        """Jump forward to an empty pair, without intercepting normal Tab navigation."""
+        if not self.editor.isEnabled() or not self.next_field.isEnabled():
+            return
+        position = self.editor.cursorPosition()
+        index = self.editor.text().find("()", position)
+        if index >= 0:
+            self.editor.setCursorPosition(index + 1)
+
     def insert(self, template: str) -> None:
+        if not self.editor.isEnabled():
+            return
         selected = self.editor.selectedText()
         start = self.editor.selectionStart() if selected else self.editor.cursorPosition()
-        if template in ("sin", "cos", "tan", "sqrt", "ln"):
+        if template in FUNCTION_NAMES:
             text = f"{template}({selected})"
             cursor = len(template) + 1 + len(selected)
         elif template == "group":
@@ -184,6 +275,9 @@ class MathInputTools(QWidget):
         elif template == "fraction":
             text = f"({selected})/()"
             cursor = len(selected) + 4 if selected else 1
+        elif template == "square":
+            text = f"({selected})^2" if selected else "^2"
+            cursor = len(text)
         elif template == "^":
             text = f"({selected})^()" if selected else "^()"
             cursor = len(text) - 1

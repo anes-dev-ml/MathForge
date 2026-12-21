@@ -15,9 +15,19 @@ from mathforge.engine.parsing import (
 
 FUNCTION_NAMES = frozenset("sin cos tan asin acos atan exp log ln sqrt abs sinh cosh tanh".split())
 CONSTANT_NAMES = frozenset(("pi", "e"))
-_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[A-Za-z]+|π|\*\*|[()+*/^×÷−-]")
+_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[A-Za-z]+|[π√²³]|\*\*|[()+*/^×÷−·-]")
 _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+")
-_ALIASES = {"π": "pi", "E": "e", "Abs": "abs", "×": "*", "÷": "/", "−": "-"}
+_ALIASES = {
+    "π": "pi",
+    "E": "e",
+    "Abs": "abs",
+    "×": "*",
+    "÷": "/",
+    "−": "-",
+    "√": "sqrt",
+    "·": "*",
+}
+_SUPERSCRIPTS = {"²": "2", "³": "3"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +58,21 @@ def inspect_math_input(
             raise InvalidExpression(f"Unsupported character at position {offset + 1}.")
         value = _ALIASES.get(match[0], match[0])
         offset = match.end()
+        if value in _SUPERSCRIPTS:
+            # A single superscript attaches to a completed base, never to another
+            # exponent. Mixed power chains must use explicit grouping.
+            if (
+                not tokens
+                or tokens[-1][1] not in ("number", "name", ")")
+                or len(tokens) >= 2
+                and tokens[-2][0] in ("^", "**")
+                or offset < len(source)
+                and source[offset] in "²³"
+                or re.match(r"[ \t]*(?:\^|\*\*)", source[offset:])
+            ):
+                raise InvalidExpression("Use ^(...) for chained powers and longer exponents.")
+            tokens.extend((("^", "operator"), (_SUPERSCRIPTS[value], "number")))
+            continue
         if _NUMBER.fullmatch(value):
             if len(value.replace(".", "")) > MAX_LITERAL_DIGITS:
                 raise CalculationLimit("Number exceeds the literal digit limit.")
@@ -86,6 +111,22 @@ def inspect_math_input(
     tree, canonical = parse_expression(normalized, symbolic=True)
     scientific = implicit or any(kind in ("name", "function") for _, kind in tokens)
 
+    def grouped(text: str) -> str:
+        return rf"\left({text}\right)"
+
+    def precedence(node: ast.expr) -> int:
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Add | ast.Sub):
+                return 1
+            if isinstance(node.op, ast.Mult):
+                return 2
+            if isinstance(node.op, ast.Pow):
+                return 4
+        if isinstance(node, ast.UnaryOp):
+            return 3
+        # Fractions and function arguments already group their contents visually.
+        return 5
+
     def render(node: ast.expr, depth=0) -> str:
         nonlocal scientific
         check_depth(depth)
@@ -101,7 +142,10 @@ def inspect_math_input(
         if isinstance(node, ast.Name) and node.id in variables | constants:
             return {"pi": r"\pi", "e": "e"}.get(node.id, node.id)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
-            return ("+" if isinstance(node.op, ast.UAdd) else "-") + child(node.operand)
+            operand = child(node.operand)
+            if precedence(node.operand) <= 3:
+                operand = grouped(operand)
+            return ("+" if isinstance(node.op, ast.UAdd) else "-") + operand
         if isinstance(node, ast.BinOp):
             left, right = child(node.left), child(node.right)
             if isinstance(node.op, ast.Div):
@@ -114,8 +158,17 @@ def inspect_math_input(
                     for part in ast.walk(node.right)
                 ):
                     scientific = True
-                return rf"\left({left}\right)^{{{right}}}"
+                # Powers associate right; a powered, negative or fractional
+                # base needs visible grouping. The exponent is already grouped.
+                if precedence(node.left) <= 4 or isinstance(node.left, ast.BinOp):
+                    left = grouped(left)
+                return rf"{{{left}}}^{{{right}}}"
             if isinstance(node.op, ast.Add | ast.Sub | ast.Mult):
+                level = precedence(node)
+                if precedence(node.left) < level:
+                    left = grouped(left)
+                if precedence(node.right) <= level or isinstance(node.right, ast.UnaryOp):
+                    right = grouped(right)
                 sign = (
                     "+"
                     if isinstance(node.op, ast.Add)
@@ -123,7 +176,7 @@ def inspect_math_input(
                     if isinstance(node.op, ast.Sub)
                     else r"\cdot"
                 )
-                return rf"\left({left}{sign} {right}\right)"
+                return rf"{left} {sign} {right}"
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)

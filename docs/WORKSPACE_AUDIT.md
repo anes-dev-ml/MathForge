@@ -94,3 +94,48 @@ copy and reuse, history restore, disabled recording, and switching to and back
 from other workspaces. Check long expressions and high-DPI displays. This is
 a layout/reference milestone, not a natural-math editor or a symbolic engine
 expansion. Those changes need separate correctness and performance reviews.
+
+## Shared mathematical editor — UI milestone 2
+
+Keep a native, keyboard-editable expression as the source of truth. The
+typeset preview is syntax-only, derived from the bounded parser, and does not
+claim validity in the mathematical domain. The preview removes unnecessary
+parentheses while preserving operator precedence and the grouping of powers,
+unary signs, subtraction and fractions. The editor accepts the unambiguous
+shorthand `²`, `³`, `√(...)` and `·` (square root still needs parentheses;
+use explicit powers for longer or chained exponents). Arithmetic shorthand
+is normalized before the legacy arithmetic request; symbolic workspaces
+already use the syntax adapter. The equation engine also uses this adapter
+for each declared polynomial side. Graph input is unchanged.
+
+- Calculator, Algebra and Calculus share a compact insertion toolbar. It
+  exposes variables and functions only where the current editor grammar
+  supports them. Native undo, selection, focus and text input are preserved.
+  Ctrl+Space advances to the next empty template field; Tab keeps its usual
+  focus-navigation behavior.
+- Preview clears immediately after an edit, debounces syntax rendering and
+  displays parser errors. Its viewport grows for tall fractions within a
+  bounded 144-pixel height; wide/tall formulas remain scrollable.
+- Results offer a Text/Formula switch whenever typesetting is available.
+  The choice is retained in the current window, does not recalculate or
+  duplicate history, and resets the result height on input edits. The
+  typeset result viewport can expand up to 240 logical pixels.
+- MathText's bounded glyph-coverage raster is copied directly into Qt rather
+  than round-tripping through a figure and PNG. No new dependency, no
+  changes to calculation semantics or the wire or storage schemas.
+
+Linux offscreen diagnostic, 60 render calls per workload, warm font setup
+(same process, pre-change renderer then new renderer; not end-to-end latency):
+
+| Workload | Previous p50 / p95 | Direct raster p50 / p95 |
+|---|---:|---:|
+| Four repeated formulas | 13.74 / 25.44 ms | 0.05 / 0.13 ms |
+| Sixty changing fractions | 13.89 / 25.43 ms | 6.68 / 9.46 ms |
+
+Manual Windows QA: type or paste the shorthand, select and wrap a term,
+fill a fraction with Ctrl+Space, verify Algebra and Calculus context
+menus, compare text and formula results, and resize to 760 × 480. Check
+large results at 125% and 150% display scaling. A fully editable two-
+dimensional formula tree (with cursor navigation within visual fractions,
+radicals and matrices) is intentionally not introduced in this slice;
+evaluate that separately if needed.

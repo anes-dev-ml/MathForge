@@ -82,6 +82,9 @@ class MainWindow(QMainWindow):
         self._workspace = ""
         self._drafts: dict[str, WorkspaceDraft] = {}
         self._result: CalculationResult | None = None
+        self._prefer_formula = True
+        self._result_base_height = 72
+        self._formula_height = 72
         self._worker = CalculationWorker(self, reuse_graph=True)
         self._worker.finished.connect(self._show_result)
         self.setWindowTitle("MathForge")
@@ -274,6 +277,13 @@ class MainWindow(QMainWindow):
         self.result_title.setObjectName("fieldLabel")
         result_header.addWidget(self.result_title)
         result_header.addStretch()
+        self.result_presentation = QPushButton("Text")
+        self.result_presentation.setObjectName("resultPresentation")
+        self.result_presentation.setToolTip("Switch between typeset and text result")
+        self.result_presentation.setAccessibleName("Switch result presentation")
+        self.result_presentation.clicked.connect(self._toggle_result_presentation)
+        self.result_presentation.hide()
+        result_header.addWidget(self.result_presentation)
         self.copy_button = QPushButton("Copy")
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self._copy_result)
@@ -449,6 +459,7 @@ class MainWindow(QMainWindow):
         height = (
             216 if workspace == "linear algebra" else (112 if workspace != "calculator" else 72)
         )
+        self._result_base_height = height
         self.result_output.setFixedHeight(height)
         self.result_stack.setFixedHeight(height)
         self.result_output.setPlaceholderText(
@@ -533,6 +544,8 @@ class MainWindow(QMainWindow):
         # Edited input invalidates the previous output; never imply it still matches.
         self.result_output.clear()
         self.formula_label.clear()
+        self.result_presentation.hide()
+        self.result_stack.setFixedHeight(self._result_base_height)
         self.result_stack.setCurrentWidget(self.result_output)
         self.result_title.setText("Result")
         self.result_note.clear()
@@ -558,6 +571,10 @@ class MainWindow(QMainWindow):
             except (InvalidExpression, CalculationLimit):
                 # Preserve the immediate legacy arithmetic error path for malformed input.
                 return CalculationRequest(expression)
+            # New visual shorthand is normalized for the legacy arithmetic
+            # evaluator; scientific requests already use the adapter themselves.
+            if not info.scientific and any(char in expression for char in "²³·"):
+                expression = info.normalized
             return CalculationRequest(
                 expression,
                 CalculationOperation.SCIENTIFIC
@@ -788,13 +805,21 @@ class MainWindow(QMainWindow):
             self.result_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
             self.result_output.setPlainText(result.text)
         self.result_stack.setCurrentWidget(self.result_output)
+        self.result_stack.setFixedHeight(self._result_base_height)
+        self.formula_label.clear()
+        self.result_presentation.hide()
         if has_math:
             pixmap = render_math(result.latex)
             if pixmap is not None:
                 self.formula_label.setPixmap(pixmap)
                 self.formula_label.setAccessibleName(result.text)
                 self.formula_label.adjustSize()
-                self.result_stack.setCurrentWidget(self.math_view)
+                self._formula_height = max(
+                    self._result_base_height,
+                    min(240, int(pixmap.deviceIndependentSize().height()) + 38),
+                )
+                self.result_presentation.show()
+                self._apply_result_presentation()
         self.latex_button.setEnabled(has_math and bool(result.latex))
         self.copy_button.setEnabled(has_math)
         calculator_exact = self._workspace == "calculator" and is_exact
@@ -838,6 +863,22 @@ class MainWindow(QMainWindow):
             self._workspace == "calculator" and self.height() < 700
         ):
             self.workspace_scroll.ensureWidgetVisible(self.result_stack, 8, 8)
+
+    def _toggle_result_presentation(self) -> None:
+        self._prefer_formula = not self._prefer_formula
+        self._apply_result_presentation()
+
+    def _apply_result_presentation(self) -> None:
+        if self._prefer_formula:
+            self.result_stack.setCurrentWidget(self.math_view)
+            self.result_stack.setFixedHeight(self._formula_height)
+            self.result_presentation.setText("Text")
+            self.math_view.horizontalScrollBar().setValue(0)
+            self.math_view.verticalScrollBar().setValue(0)
+        else:
+            self.result_stack.setCurrentWidget(self.result_output)
+            self.result_stack.setFixedHeight(self._result_base_height)
+            self.result_presentation.setText("Formula")
 
     def _reuse_result(self) -> None:
         if self.reuse_button.isEnabled() and self._result is not None:
