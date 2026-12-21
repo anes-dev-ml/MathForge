@@ -277,6 +277,16 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.DERIVATIVE_AT,
             Op.SOLVE_RATIONAL,
             Op.MATRIX_TRACE,
+            Op.VECTOR_ANGLE,
+            Op.VECTOR_PROJECT,
+            Op.VECTOR_UNIT,
+            Op.COMPLEX_CONJUGATE,
+            Op.COMPLEX_POLAR,
+            Op.SAMPLE_STATISTICS,
+            Op.LINEAR_REGRESSION,
+            Op.BINOMIAL_PMF,
+            Op.BINOMIAL_CDF,
+            Op.POLYNOMIAL_INTERPOLATION,
             Op.MATRIX_POWER,
             Op.MATRIX_CHARACTERISTIC,
             Op.MATRIX_NULLSPACE,
@@ -551,4 +561,34 @@ def test_new_matrix_document_roundtrip(operation):
         with pytest.raises(SavedRequestError):
             decode_saved_request(
                 raw.replace(b'"document_version":11', f'"document_version":{version}'.encode())
+            )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        Op.VECTOR_ANGLE,
+        Op.VECTOR_PROJECT,
+        Op.VECTOR_UNIT,
+        Op.COMPLEX_CONJUGATE,
+        Op.COMPLEX_POLAR,
+        Op.SAMPLE_STATISTICS,
+        Op.LINEAR_REGRESSION,
+        Op.BINOMIAL_PMF,
+        Op.BINOMIAL_CDF,
+        Op.POLYNOMIAL_INTERPOLATION,
+    ],
+)
+def test_new_advanced_document_roundtrip(operation):
+    request = CalculationRequest("1,2;3,4", operation)
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 12
+    assert decode_saved_request(raw) == request
+    assert protocol.decode_request(protocol.encode_request(request)) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    for version in range(1, 12):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":12', f'"document_version":{version}'.encode())
             )

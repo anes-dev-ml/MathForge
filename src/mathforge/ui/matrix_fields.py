@@ -10,9 +10,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -260,6 +262,21 @@ class MatrixOperationPicker(QFrame):
         self.power_label.setVisible(operation is Op.MATRIX_POWER)
 
 
+class MatrixCellDelegate(QStyledItemDelegate):
+    """A cell editor with its own compact style, not the large expression-field padding."""
+
+    def createEditor(self, parent, option, index):
+        editor = QLineEdit(parent)
+        editor.setObjectName("matrixCellEditor")
+        editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        editor.setFont(option.font)
+        editor.setAccessibleName(f"Matrix cell {index.row() + 1}, {index.column() + 1}")
+        return editor
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect.adjusted(1, 1, -1, -1))
+
+
 class MatrixEditor(QFrame):
     changed = Signal()
 
@@ -297,7 +314,8 @@ class MatrixEditor(QFrame):
         self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.table.horizontalHeader().setMinimumSectionSize(58)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.setItemDelegate(MatrixCellDelegate(self.table))
         self.table.itemChanged.connect(lambda _item: self.changed.emit())
         layout.addWidget(self.table, 3, 0, 1, 2)
         self.actions = QGridLayout()
@@ -351,7 +369,9 @@ class MatrixEditor(QFrame):
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                         self.table.setItem(row, col, item)
             self.table.setFixedHeight(
-                self.table.horizontalHeader().height() + self.table.rowCount() * 36 + 20
+                self.table.horizontalHeader().height()
+                + self.table.rowCount() * self.table.verticalHeader().defaultSectionSize()
+                + 20
             )
         self.shape.setText(f"{self.rows.value()} × {self.columns.value()}")
         self.identity_button.setEnabled(self.rows.value() == self.columns.value())

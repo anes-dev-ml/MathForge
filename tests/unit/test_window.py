@@ -2059,3 +2059,134 @@ def test_matrix_power_history_and_narrow_layout(window):
     QApplication.processEvents()
     assert fields.editors.direction() == QBoxLayout.Direction.TopToBottom
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_matrix_cell_editor_text_fits_and_commits(window):
+    from PySide6.QtWidgets import QLineEdit, QStyle, QStyleOptionFrame
+
+    window.matrices_nav.click()
+    table = window.matrix_fields.a.table
+    table.setCurrentCell(0, 0)
+    table.editItem(table.item(0, 0))
+    QApplication.processEvents()
+    editor = table.findChild(QLineEdit, "matrixCellEditor")
+    assert editor is not None
+    options = QStyleOptionFrame()
+    options.initFrom(editor)
+    options.rect = editor.rect()
+    options.lineWidth = editor.style().pixelMetric(
+        QStyle.PixelMetric.PM_DefaultFrameWidth, options, editor
+    )
+    content = editor.style().subElementRect(QStyle.SubElement.SE_LineEditContents, options, editor)
+    assert content.height() >= editor.fontMetrics().height() + 2
+    assert editor.height() >= editor.sizeHint().height()
+    editor.selectAll()
+    QTest.keyClicks(editor, "89/3")
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    QApplication.processEvents()
+    assert table.item(0, 0).text() == "89/3"
+
+
+def test_advanced_categories_paired_inputs_and_history(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.advanced_nav.click()
+    fields = window.advanced_fields
+    assert not window.operation_choice.isVisible()
+    assert fields.buttons[Op.TAYLOR].isChecked()
+    fields.category_buttons[2].click()
+    fields.buttons[Op.VECTOR_PROJECT].click()
+    fields.example.click()
+    assert window.expression_input.text() == "3,4"
+    assert fields.secondary.text() == "1,0"
+    assert fields.secondary_panel.isVisible()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "Matrix([[3], [0]])"
+    entry = window._store.entries("history")[0]
+    assert entry.request.expression == "3,4;1,0"
+    fields.secondary.clear()
+    assert not window.calculate_button.isEnabled()
+    assert not window.copy_button.isEnabled()
+    fields.category_buttons[0].click()
+    assert not fields.secondary_panel.isVisible()
+    window._restore_entry(entry)
+    assert fields.buttons[Op.VECTOR_PROJECT].isChecked()
+    assert fields.secondary.text() == "1,0"
+    assert window.expression_input.text() == "3,4"
+    assert not window.copy_button.isEnabled()
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_advanced_named_statistics_and_invalid_bounds(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.advanced_nav.click()
+    fields = window.advanced_fields
+    fields.category_buttons[4].click()
+    fields.buttons[Op.SAMPLE_STATISTICS].click()
+    fields.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_stack.currentWidget() is window.result_output
+    assert "Sample variance: 5/2" in window.result_output.toPlainText()
+    fields.category_buttons[0].click()
+    fields.example.click()
+    fields.point.clear()
+    assert not window.calculate_button.isEnabled()
+
+
+def test_advanced_interpolation_and_taylor_graph_transfer(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.rows[0].expression.setText("sin(x)")
+    window.advanced_nav.click()
+    fields = window.advanced_fields
+    fields.category_buttons[1].click()
+    fields.buttons[Op.POLYNOMIAL_INTERPOLATION].click()
+    fields.example.click()
+    assert not window.graph_input_button.isEnabled()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.graph_input_button.isEnabled()
+    window.graph_input_button.click()
+    assert window._workspace == "graphing"
+    assert [row.expression.text() for row in graph.rows if row.expression.text()] == [
+        "sin(x)",
+        "x**2+1",
+    ]
+    window.advanced_nav.click()
+    fields.category_buttons[0].click()
+    fields.example.click()
+    fields.order.setValue(2)
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    window.graph_input_button.click()
+    assert window._workspace == "graphing"
+    values = [row.expression.text() for row in graph.rows if row.expression.text()]
+    assert "exp(x)" in values
+    assert "x**2/2+x+1" in values
+
+
+def test_switch_workspace_commits_active_matrix_editor(window):
+    from PySide6.QtWidgets import QLineEdit
+
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.matrices_nav.click()
+    table = window.matrix_fields.a.table
+    table.setCurrentCell(0, 0)
+    table.editItem(table.item(0, 0))
+    QApplication.processEvents()
+    editor = table.findChild(QLineEdit, "matrixCellEditor")
+    editor.selectAll()
+    QTest.keyClicks(editor, "-89/3")
+    window.advanced_nav.click()
+    QApplication.processEvents()
+    assert table.item(0, 0).text() == "-89/3"
+    assert window.advanced_fields.buttons[Op.TAYLOR].isChecked()
+    assert window.expression_input.placeholderText() == "e.g. exp(x)"

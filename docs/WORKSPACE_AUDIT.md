@@ -282,3 +282,35 @@ a tab-separated fractional matrix, copy and reuse an inverse then multiply
 to recover identity, solve AX=B for unique/parametric/inconsistent systems,
 verify trace/power/RREF/subspace bases, use LU with a zero leading pivot,
 restore power history/presets, and resize with 6 × 6 editors.
+
+## Advanced mathematics workbench — UI milestone 7
+
+Advanced operations are grouped into Series, Numerical, Vectors, Complex and
+Statistics. Operation-specific input labels, examples, help and required-field
+validation replace the generic dropdown workflow. Paired vector/data inputs
+use two fields while preserving the existing semicolon-separated storage
+format. Function-based operations use the shared mathematical input preview.
+Exact named results distinguish sample/population variance, regression
+coefficients and complex polar components. Taylor and interpolation can send
+supported real expressions to 2D graphing without replacing existing curves.
+
+New operations: vector normalization/projection/angle, complex conjugate and
+polar form, sample statistics, linear least-squares regression, binomial PMF
+and CDF, and exact polynomial interpolation. Explicit domain and size budgets
+bound expensive requests. Regression requires nonconstant x; R² is undefined
+for constant y. Zero vectors have no direction, and zero has no polar angle.
+Bisection remains an approximate root procedure, not a certificate. General
+distribution support and step-by-step explanations are out of scope. New
+operation IDs use worker protocol v20 and saved document v12; historical
+operation tables remain frozen. No additional dependencies or renderer changes.
+
+Matrix editing now uses a dedicated item delegate with centered text, compact
+vertical padding and 44 logical-pixel rows rather than inheriting large
+expression-field padding. Tests exercise the actual editor geometry and commit.
+
+Windows QA: edit fractional and signed matrix cells at 125% scaling; test
+Enter/Tab/focus changes and 6 × 6 tables. Exercise examples in each Advanced
+group, paired inputs, invalid domains and exact results. Compare sample and
+population variance; test constant-data regression; save/restore a paired
+operation; transfer a Taylor approximation or interpolating polynomial and
+check the existing graph remains intact.

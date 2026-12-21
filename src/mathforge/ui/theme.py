@@ -222,6 +222,15 @@ def stylesheet() -> str:
         selection-background-color: {COLORS["accent"]};
         selection-color: {COLORS["background"]};
     }}
+    QLineEdit#matrixCellEditor {{
+        padding: 2px 6px;
+        font-size: 16px;
+        border-radius: 4px;
+        border: 1px solid {COLORS["border"]};
+    }}
+    QLineEdit#matrixCellEditor:focus {{
+        border: 1px solid {COLORS["focus"]};
+    }}
     QLineEdit:focus, QPushButton:focus {{
         border: 1px solid {COLORS["focus"]};
     }}

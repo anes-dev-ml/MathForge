@@ -43,7 +43,13 @@ from mathforge.storage.local_store import (
     StorageError,
     workspace_for,
 )
-from mathforge.ui.advanced_fields import OPERATIONS, PLACEHOLDERS, AdvancedFields
+from mathforge.ui.advanced_fields import (
+    FUNCTION_INPUTS,
+    NAMED_OUTPUTS,
+    OPERATIONS,
+    PAIRED,
+    AdvancedFields,
+)
 from mathforge.ui.algebra_fields import OPERATIONS as ALGEBRA_OPERATIONS
 from mathforge.ui.algebra_fields import AlgebraFields
 from mathforge.ui.calculation_worker import CalculationWorker
@@ -223,6 +229,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.calculus_fields)
         self.advanced_fields = AdvancedFields()
         self.advanced_fields.hide()
+        self.advanced_fields.operation_requested.connect(self._select_advanced_operation)
+        self.advanced_fields.example_requested.connect(self._load_advanced_example)
         layout.addWidget(self.advanced_fields)
         self.matrix_picker = MatrixOperationPicker()
         self.matrix_picker.hide()
@@ -270,6 +278,8 @@ class MainWindow(QMainWindow):
         card_layout.addLayout(input_row)
         self.math_input_tools = MathInputTools(self.expression_input, separate_keypad=True)
         card_layout.addWidget(self.math_input_tools)
+        card_layout.addWidget(self.advanced_fields.secondary_panel)
+        self.advanced_fields.secondary_panel.hide()
         card_layout.addWidget(self.equation_fields.system_editor)
         self.equation_fields.system_editor.hide()
         self.matrix_fields = MatrixFields()
@@ -282,6 +292,7 @@ class MainWindow(QMainWindow):
         self.calculate_button.setEnabled(False)
         self.calculate_button.clicked.connect(self._calculate)
         self.expression_input.returnPressed.connect(self._calculate)
+        self.advanced_fields.secondary.returnPressed.connect(self._calculate)
         action_row = QHBoxLayout()
         action_row.addWidget(self.calculate_button, 1)
         self.save_preset_button = QPushButton("Save preset")
@@ -406,12 +417,21 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.calculator_body)
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
-        self.algebra_fields.changed.connect(self._operation_changed)
-        self.calculus_fields.changed.connect(self._operation_changed)
-        self.advanced_fields.changed.connect(self._operation_changed)
-        self.equation_fields.changed.connect(self._operation_changed)
-        self.matrix_fields.changed.connect(self._operation_changed)
-        self.matrix_picker.changed.connect(self._operation_changed)
+        # A hidden editor can commit when a workspace is being switched.
+        # Only refresh controls for the workspace that owns the changed input.
+        for fields, owner in (
+            (self.algebra_fields, "algebra"),
+            (self.calculus_fields, "calculus"),
+            (self.advanced_fields, "advanced"),
+            (self.equation_fields, "equations"),
+            (self.matrix_fields, "linear algebra"),
+            (self.matrix_picker, "linear algebra"),
+        ):
+            fields.changed.connect(
+                lambda workspace=owner: self._operation_changed()
+                if self._workspace == workspace
+                else None
+            )
 
         layout.addStretch()
         return workspace
@@ -456,7 +476,8 @@ class MainWindow(QMainWindow):
         calculator_mode = workspace == "calculator"
         self.workspace_content.setMaximumWidth(
             CALCULATOR_MAX_WIDTH
-            if workspace in ("calculator", "algebra", "calculus", "equations", "linear algebra")
+            if workspace
+            in ("calculator", "algebra", "calculus", "equations", "linear algebra", "advanced")
             else 16777215
         )
         self.keypad_card.setVisible(calculator_mode)
@@ -468,13 +489,17 @@ class MainWindow(QMainWindow):
         self.matrix_fields.setVisible(workspace == "linear algebra")
         self.matrix_picker.setVisible(workspace == "linear algebra")
         self.operation_choice.setVisible(
-            workspace not in ("calculator", "algebra", "calculus", "equations", "linear algebra")
+            workspace
+            not in ("calculator", "algebra", "calculus", "equations", "linear algebra", "advanced")
         )
-        self.graph_input_button.setVisible(workspace in ("calculus", "equations"))
+        self.graph_input_button.setVisible(workspace in ("calculus", "equations", "advanced"))
         self.graph_input_button.setToolTip(
             "After solving, plot the real polynomial residual (zeros are solutions) "
             "or a real x,y system. Rational and complex solutions stay in the solver."
             if workspace == "equations"
+            else "Plot a Taylor approximation with its original function, "
+            "or an interpolating polynomial."
+            if workspace == "advanced"
             else "Add the original expression without replacing existing curves"
         )
         self.algebra_fields.setVisible(workspace == "algebra")
@@ -552,6 +577,49 @@ class MainWindow(QMainWindow):
             self.expression_input.setText(request.expression)
             self.expression_input.setFocus()
 
+    def _select_advanced_operation(self, operation: str) -> None:
+        if self._workspace == "advanced" and not self._worker.busy:
+            self.operation_choice.setCurrentIndex(self.operation_choice.findData(operation))
+
+    def _load_advanced_example(self, request: CalculationRequest) -> None:
+        if self._workspace == "advanced" and not self._worker.busy:
+            self.expression_input.setText(self.advanced_fields.restore(request))
+            self._focus_input()
+
+    def _advanced_graph_available(self):
+        return (
+            self._workspace == "advanced"
+            and self._result is not None
+            and self._result.status is CalculationStatus.EXACT
+            and self.operation_choice.currentData()
+            in (
+                CalculationOperation.TAYLOR.value,
+                CalculationOperation.POLYNOMIAL_INTERPOLATION.value,
+            )
+        )
+
+    def _send_advanced_to_graph(self):
+        if not self._advanced_graph_available() or self._worker.busy:
+            return
+        request = self._capture_math_request()
+        variable = request.variable if request.operation is CalculationOperation.TAYLOR else "x"
+        sources = (
+            (request.expression, self._result.text)
+            if request.operation is CalculationOperation.TAYLOR
+            else (self._result.text,)
+        )
+        try:
+            expressions = []
+            for source in sources:
+                source = re.sub(r"\bE\b", "e", source)
+                normalized = inspect_math_input(source, variables=frozenset((variable,))).normalized
+                expressions.append(
+                    re.sub(r"[A-Za-z]+", lambda m: "x" if m[0] == variable else m[0], normalized)
+                )
+            self._add_graph_expressions(tuple(expressions))
+        except (InvalidExpression, CalculationLimit) as error:
+            self.statusBar().showMessage(f"Cannot transfer polynomial: {error}")
+
     def _select_matrix_operation(self, operation: str) -> None:
         if self._workspace == "linear algebra" and not self._worker.busy:
             self.operation_choice.setCurrentIndex(self.operation_choice.findData(operation))
@@ -594,6 +662,8 @@ class MainWindow(QMainWindow):
     def _send_to_graph(self) -> None:
         if self._workspace == "calculus":
             self._send_calculus_to_graph()
+        elif self._workspace == "advanced":
+            self._send_advanced_to_graph()
         elif self._equation_graph_available() and not self._worker.busy:
             request = self._capture_math_request()
             names = frozenset(name.strip() for name in request.variables.split(","))
@@ -669,27 +739,44 @@ class MainWindow(QMainWindow):
         if self._workspace == "advanced" and operation:
             op = CalculationOperation(operation)
             self.advanced_fields.configure(op)
-            self.expression_input.setPlaceholderText(PLACEHOLDERS[op])
+            self.expression_input.setPlaceholderText(self.advanced_fields.primary_placeholder(op))
         if self._workspace == "equations" and operation:
             self.equation_fields.configure(CalculationOperation(operation))
         if self._workspace == "linear algebra" and operation:
             self.matrix_picker.configure(CalculationOperation(operation))
             self.matrix_fields.configure(CalculationOperation(operation))
         self.equation_fields.system_editor.setVisible(self._is_system())
+        advanced_op = (
+            CalculationOperation(operation) if self._workspace == "advanced" and operation else None
+        )
+        self.advanced_fields.secondary_panel.setVisible(advanced_op in PAIRED)
+        if advanced_op:
+            self.graph_input_button.setVisible(
+                advanced_op
+                in (CalculationOperation.TAYLOR, CalculationOperation.POLYNOMIAL_INTERPOLATION)
+            )
         expression_visible = self._workspace != "linear algebra" and not self._is_system()
         self.expression_label.setVisible(expression_visible)
         self.expression_input.setVisible(expression_visible)
         self.clear_button.setVisible(expression_visible)
         self.expression_label.setText(
-            "&Equation" if self._workspace == "equations" else "&Expression"
+            self.advanced_fields.input_label(advanced_op)
+            if advanced_op
+            else "&Equation"
+            if self._workspace == "equations"
+            else "&Expression"
         )
         self.calculate_button.setText("Solve" if self._workspace == "equations" else "Calculate")
         self.math_input_tools.configure(
             "equation"
             if self._workspace == "equations" and not self._is_system()
+            else "calculus"
+            if advanced_op in FUNCTION_INPUTS
             else self._workspace,
             self.equation_fields.variables.text().strip()
             if self._workspace == "equations"
+            else self.advanced_fields.variable.currentText()
+            if advanced_op in FUNCTION_INPUTS
             else self.calculus_fields.variable.currentText(),
         )
         self._update_draft_state(self.expression_input.text())
@@ -717,6 +804,11 @@ class MainWindow(QMainWindow):
     def _has_input(self) -> bool:
         if self._workspace == "linear algebra":
             return self.matrix_fields.dimension_state()[0]
+        if self._workspace == "advanced" and self.operation_choice.currentData():
+            return self.advanced_fields.has_required_inputs(
+                self.expression_input.text(),
+                CalculationOperation(self.operation_choice.currentData()),
+            )
         if self._workspace == "equations" and not self.equation_fields.has_required_inputs():
             return False
         if self._is_system():
@@ -737,7 +829,14 @@ class MainWindow(QMainWindow):
     def _update_draft_state(self, text: str) -> None:
         self._result = None
         self.matrix_result_actions.hide()
-        self.clear_button.setEnabled(bool(text))
+        self.clear_button.setEnabled(
+            bool(text)
+            or (
+                self._workspace == "advanced"
+                and self.advanced_fields.secondary_panel.isVisible()
+                and bool(self.advanced_fields.secondary.text())
+            )
+        )
         self.calculate_button.setEnabled(not self._worker.busy and self._has_input())
         self.save_preset_button.setEnabled(self.calculate_button.isEnabled())
         self.graph_input_button.setEnabled(
@@ -762,6 +861,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
     def _clear_expression(self) -> None:
+        if self._workspace == "advanced" and self.advanced_fields.secondary_panel.isVisible():
+            self.advanced_fields.secondary.clear()
         self.expression_input.clear()
         self.expression_input.setFocus()
 
@@ -867,7 +968,7 @@ class MainWindow(QMainWindow):
             elif workspace == "calculus":
                 self.calculus_fields.restore(request)
             elif workspace == "advanced":
-                self.advanced_fields.restore(request)
+                self.expression_input.setText(self.advanced_fields.restore(request))
             elif workspace == "equations":
                 self.equation_fields.restore(request)
             elif workspace == "linear algebra":
@@ -921,6 +1022,7 @@ class MainWindow(QMainWindow):
             self.algebra_fields,
             self.calculus_fields,
             self.advanced_fields,
+            self.advanced_fields.secondary_panel,
             self.equation_fields,
             self.equation_fields.system_editor,
             self.matrix_fields,
@@ -940,6 +1042,7 @@ class MainWindow(QMainWindow):
             and (
                 (self._workspace == "calculus" and bool(self.expression_input.text().strip()))
                 or self._equation_graph_available()
+                or self._advanced_graph_available()
             )
         )
         self.cancel_button.setVisible(busy)
@@ -998,6 +1101,8 @@ class MainWindow(QMainWindow):
         self._result = result
         if self._workspace == "equations":
             self.graph_input_button.setEnabled(self._equation_graph_available())
+        if self._workspace == "advanced":
+            self.graph_input_button.setEnabled(self._advanced_graph_available())
         is_exact = result.status is CalculationStatus.EXACT
         has_math = result.status in (
             CalculationStatus.EXACT,
@@ -1042,6 +1147,20 @@ class MainWindow(QMainWindow):
                 self.result_presentation.show()
                 self._matrix_formula_available = True
                 self._apply_result_presentation()
+        named_advanced = (
+            self._workspace == "advanced"
+            and is_exact
+            and result.formatted
+            and self.operation_choice.currentData() in {op.value for op in NAMED_OUTPUTS}
+        )
+        if named_advanced:
+            self.result_output.setFont(self._plain_font)
+            self.result_stack.setCurrentWidget(self.result_output)
+            self.result_stack.setFixedHeight(
+                max(self._result_base_height, 32 + 24 * len(result.formatted.splitlines()))
+            )
+            if self._matrix_formula_available:
+                self.result_presentation.setText("Formula")
         matrix_cells = self._workspace == "linear algebra" and bool(result.matrix_values)
         self.matrix_result_actions.setVisible(matrix_cells)
         if matrix_cells:
@@ -1182,6 +1301,24 @@ class MainWindow(QMainWindow):
                 self.result_presentation.setText("Grid")
             else:
                 self._show_matrix_grid()
+            return
+        if (
+            self._workspace == "advanced"
+            and self._result
+            and self.operation_choice.currentData() in {op.value for op in NAMED_OUTPUTS}
+        ):
+            if self.result_stack.currentWidget() is self.result_output:
+                self.result_stack.setCurrentWidget(self.math_view)
+                self.result_stack.setFixedHeight(self._formula_height)
+                self.result_presentation.setText("Details")
+            else:
+                self.result_stack.setCurrentWidget(self.result_output)
+                self.result_stack.setFixedHeight(
+                    max(
+                        self._result_base_height, 32 + 24 * len(self._result.formatted.splitlines())
+                    )
+                )
+                self.result_presentation.setText("Formula")
             return
         self._prefer_formula = not self._prefer_formula
         self._apply_result_presentation()

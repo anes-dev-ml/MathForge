@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from sympy import latex, pretty
 
-from mathforge.engine.advanced import AdvancedOperation, evaluate_advanced
+from mathforge.engine.advanced import NAMED_RESULTS, AdvancedOperation, evaluate_advanced
 from mathforge.engine.algebra import (
     AlgebraOperation,
     evaluate_algebra,
@@ -101,6 +101,16 @@ class CalculationOperation(StrEnum):
     STATISTICS = "statistics"
     NUMERIC_INTEGRAL = "numeric_integral"
     NUMERIC_ROOT = "numeric_root"
+    VECTOR_ANGLE = "vector_angle"
+    VECTOR_PROJECT = "vector_project"
+    VECTOR_UNIT = "vector_unit"
+    COMPLEX_CONJUGATE = "complex_conjugate"
+    COMPLEX_POLAR = "complex_polar"
+    SAMPLE_STATISTICS = "sample_statistics"
+    LINEAR_REGRESSION = "linear_regression"
+    BINOMIAL_PMF = "binomial_pmf"
+    BINOMIAL_CDF = "binomial_cdf"
+    POLYNOMIAL_INTERPOLATION = "polynomial_interpolation"
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +311,15 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             if len(text) <= 512
             else ""
         )
+        if request.operation.value in {op.value for op in NAMED_RESULTS}:
+            names = NAMED_RESULTS[AdvancedOperation(request.operation)]
+            formatted = _format_optional(
+                lambda: "\n".join(
+                    f"{name}: {'undefined' if str(value) == 'nan' else value}"
+                    for name, value in zip(names, exact, strict=True)
+                ),
+                MAX_FORMATTED,
+            )
         tex = _format_optional(lambda: latex(exact), MAX_LATEX)
         return CalculationResult(
             status,

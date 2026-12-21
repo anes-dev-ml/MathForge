@@ -156,3 +156,69 @@ def test_five_repeated_lhopital_applications():
     )
     assert (result.status, result.text) == (Status.EXACT, "1/120")
     assert "5, 5" in result.note
+
+
+@pytest.mark.parametrize(
+    ("expression", "operation", "expected"),
+    [
+        ("3,4", Op.VECTOR_UNIT, "Matrix([[3/5], [4/5]])"),
+        ("3,4;1,0", Op.VECTOR_PROJECT, "Matrix([[3], [0]])"),
+        ("1,0;0,1", Op.VECTOR_ANGLE, "pi/2"),
+        ("1,0;-1,0", Op.VECTOR_ANGLE, "pi"),
+        ("3+4i", Op.COMPLEX_CONJUGATE, "3 - 4*I"),
+        ("-1+i", Op.COMPLEX_POLAR, "(sqrt(2), 3*pi/4)"),
+        ("1,2,3", Op.SAMPLE_STATISTICS, "(3, 2, 2, 1, 1, 1, 3)"),
+        ("1,2,3;3,5,7", Op.LINEAR_REGRESSION, "(2, 1, 1)"),
+        ("4,2,1/2", Op.BINOMIAL_PMF, "3/8"),
+        ("4,2,1/2", Op.BINOMIAL_CDF, "11/16"),
+        ("0,1,0", Op.BINOMIAL_PMF, "Invalid"),  # checked below by status
+        ("0,0,0", Op.BINOMIAL_PMF, "1"),
+        ("5,4,1", Op.BINOMIAL_CDF, "0"),
+        ("5,0,0", Op.BINOMIAL_CDF, "1"),
+        ("0,1,2;1,2,5", Op.POLYNOMIAL_INTERPOLATION, "x**2 + 1"),
+    ],
+)
+def test_extended_advanced_operations(expression, operation, expected):
+    result = calculate(CalculationRequest(expression, operation))
+    if expected == "Invalid":
+        assert result.status is Status.INVALID
+    else:
+        assert (result.status, result.text) == (Status.EXACT, expected)
+        assert result == decode_result(encode_result(result))
+
+
+@pytest.mark.parametrize(
+    ("expression", "operation", "status"),
+    [
+        ("0,0", Op.VECTOR_UNIT, Status.UNDEFINED),
+        ("1,0;0,0", Op.VECTOR_PROJECT, Status.UNDEFINED),
+        ("0,0;1,0", Op.VECTOR_ANGLE, Status.UNDEFINED),
+        ("0", Op.COMPLEX_POLAR, Status.UNDEFINED),
+        ("1", Op.SAMPLE_STATISTICS, Status.INVALID),
+        ("1,1;2,3", Op.LINEAR_REGRESSION, Status.UNDEFINED),
+        ("1,2;3", Op.LINEAR_REGRESSION, Status.INVALID),
+        ("0,0;1,2", Op.POLYNOMIAL_INTERPOLATION, Status.INVALID),
+        ("4,2,2", Op.BINOMIAL_PMF, Status.INVALID),
+        ("201,3,1/2", Op.BINOMIAL_CDF, Status.INVALID),
+    ],
+)
+def test_extended_advanced_domain_errors(expression, operation, status):
+    assert calculate(CalculationRequest(expression, operation)).status is status
+
+
+def test_regression_constant_response_reports_undefined_r_squared():
+    result = calculate(CalculationRequest("1,2;3,3", Op.LINEAR_REGRESSION))
+    assert result.status is Status.EXACT
+    assert "R²: undefined" in result.formatted
+    assert "undefined for constant y" in result.note
+
+
+def test_statistics_named_result_fields():
+    result = calculate(CalculationRequest("1,2,3", Op.SAMPLE_STATISTICS))
+    assert "Sample variance: 1" in result.formatted
+    assert "Sample standard deviation: 1" in result.formatted
+
+
+def test_advanced_function_implicit_multiplication():
+    result = calculate(CalculationRequest("2x", Op.SUMMATION, lower="1", upper="3"))
+    assert (result.status, result.text) == (Status.EXACT, "12")
