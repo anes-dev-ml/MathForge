@@ -1,10 +1,5 @@
 """Independent, local 3D workspace using the shared calculation worker."""
 
-import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.figure import Figure
-from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -25,91 +20,15 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graphing import MAX_X, MAX_Y, validate_viewport, validate_y_viewport
-from mathforge.engine.surfaces import SURFACE_SIZE
-from mathforge.ui.theme import COLORS
-
-
-class SurfaceCanvas(FigureCanvasQTAgg):
-    def __init__(self):
-        figure = Figure(facecolor=COLORS["background"])
-        super().__init__(figure)
-        self.setMinimumSize(200, 180)
-        self.setAccessibleName("3D surface; drag to rotate, scroll to zoom")
-        figure.subplots_adjust(left=0.02, right=0.98, bottom=0.03, top=0.98)
-        self.axes = figure.add_subplot(projection="3d")
-        self.axes.set_facecolor(COLORS["background"])
-        self.axes.tick_params(colors=COLORS["muted"], labelsize=8)
-        for axis, label in zip(
-            (self.axes.xaxis, self.axes.yaxis, self.axes.zaxis), "xyz", strict=True
-        ):
-            axis.set_label_text(label, color=COLORS["text"])
-            axis.set_pane_color((0.10, 0.12, 0.16, 0.7))
-        self.palette = LinearSegmentedColormap.from_list(
-            "forge", ["#6257B8", "#A5A6FF", "#D4B16A", "#FFF0B2"]
-        )
-        self.mesh = None
-        self.artist = None
-        self._zoom = 1.0
-        self._fit_z = (-1.0, 1.0)
-        self.mpl_connect("scroll_event", lambda e: self.zoom(1.12 if e.step > 0 else 1 / 1.12))
-        self.reset_camera()
-
-    def reset_camera(self):
-        self._zoom = 1.0
-        self.axes.view_init(elev=27, azim=-55)
-        self.axes.set_box_aspect((1, 1, 0.8), zoom=self._zoom)
-        self.draw_idle()
-
-    def zoom(self, factor):
-        self._zoom = min(1.8, max(0.5, self._zoom * factor))
-        self.axes.set_box_aspect((1, 1, 0.8), zoom=self._zoom)
-        self.draw_idle()
-
-    def clear_mesh(self):
-        if self.artist is not None:
-            self.artist.remove()
-            self.artist = None
-        self.mesh = None
-        self.draw_idle()
-
-    def set_mesh(self, mesh, wireframe=False):
-        self.clear_mesh()
-        self.mesh = mesh
-        x0, x1, y0, y1 = mesh.bounds
-        x, y = np.meshgrid(np.linspace(x0, x1, SURFACE_SIZE), np.linspace(y0, y1, SURFACE_SIZE))
-        z = np.array(mesh.values, dtype=float)
-        points = np.stack((x, y, z), axis=-1)
-        faces = np.stack(
-            (points[:-1, :-1], points[:-1, 1:], points[1:, 1:], points[1:, :-1]), axis=2
-        )[np.array(mesh.cells)]
-        heights = faces[:, :, 2]
-        lo, hi = float(heights.min()), float(heights.max())
-        if hi - lo < 0.001:
-            center = (lo + hi) / 2
-            lo, hi = max(-MAX_Y, center - 1), min(MAX_Y, center + 1)
-        self._fit_z = (lo, hi)
-        self.artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
-        if wireframe:
-            self.artist.set_facecolor((0, 0, 0, 0))
-            self.artist.set_edgecolor(COLORS["accent"])
-        else:
-            self.artist.set_facecolor(self.palette((heights.mean(axis=1) - lo) / (hi - lo)))
-            self.artist.set_edgecolor((0.08, 0.09, 0.12, 0.35))
-        self.axes.add_collection3d(self.artist)
-        self.axes.set_xlim(x0, x1)
-        self.axes.set_ylim(y0, y1)
-        self.fit_z()
-
-    def fit_z(self):
-        self.axes.set_zlim(*self._fit_z)
-        self.draw_idle()
+from mathforge.ui.surface_canvas import SurfaceCanvas
+from mathforge.ui.surface_renderer import SurfaceRenderer
 
 
 class SurfaceWorkspace(QWidget):
     requested = Signal(object)
     cancel_requested = Signal()
 
-    def __init__(self):
+    def __init__(self, renderer: SurfaceRenderer | None = None):
         super().__init__()
         self.setObjectName("workspace")
         self._request = None
@@ -183,8 +102,8 @@ class SurfaceWorkspace(QWidget):
             tools.addWidget(button)
         tools.addStretch()
         right.addLayout(tools)
-        self.canvas = SurfaceCanvas()
-        right.addWidget(self.canvas, 1)
+        self.canvas: SurfaceRenderer = renderer if renderer is not None else SurfaceCanvas()
+        right.addWidget(self.canvas.widget, 1)
         z_tools = QHBoxLayout()
         self.z_min = self._bound("Z min", -1, MAX_Y)
         self.z_max = self._bound("Z max", 1, MAX_Y)
@@ -223,13 +142,11 @@ class SurfaceWorkspace(QWidget):
 
     def _restyle(self, *_):
         if self.canvas.mesh is not None:
-            zlim = self.canvas.axes.get_zlim()
-            self.canvas.set_mesh(self.canvas.mesh, self.style.currentIndex() == 1)
-            self.canvas.axes.set_zlim(*zlim)
+            self.canvas.set_wireframe(self.style.currentIndex() == 1)
             self._sync_z()
 
     def _sync_z(self):
-        lo, hi = self.canvas.axes.get_zlim()
+        lo, hi = self.canvas.get_z_limits()
         self.z_min.setValue(lo)
         self.z_max.setValue(hi)
 
@@ -239,8 +156,7 @@ class SurfaceWorkspace(QWidget):
         except ValueError as error:
             self.message.setText(str(error))
             return
-        self.canvas.axes.set_zlim(self.z_min.value(), self.z_max.value())
-        self.canvas.draw_idle()
+        self.canvas.set_z_limits(self.z_min.value(), self.z_max.value())
 
     def _fit_z(self):
         self.canvas.fit_z()

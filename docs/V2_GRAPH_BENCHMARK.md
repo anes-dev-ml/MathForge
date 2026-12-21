@@ -136,3 +136,28 @@ Headless tests check geometry and item lifecycle without a real GL context.
 A Windows hardware run is required to validate rendering and performance
 of the new canvas. No Windows CI or frozen package rebuild is required for
 this source-only preview.
+
+## GPU-03 — surface workspace renderer contract
+
+`SurfaceWorkspace` now consumes the `SurfaceRenderer` protocol rather than
+calling a Matplotlib axes object. The protocol is limited to a QWidget,
+the current SurfaceMesh, mesh installation/clearing, style, world-coordinate
+Z limits, fit, zoom and reset. The existing Matplotlib implementation lives
+in `ui/surface_canvas.py`; its old import through `surface_workspace.py`
+remains available. The workspace still defaults to Matplotlib.
+
+Style updates now reuse the existing polygon collection and cached face
+colors rather than rebuilding geometry and resetting the viewport. Camera,
+mesh identity, clipping limits and the original domain mask are preserved.
+The Matplotlib adapter derives grid dimensions from the mesh payload rather
+than from a fixed sampling constant. The sampling engine is unchanged.
+
+The renderer seam is covered by a workspace test with an ordinary QWidget
+and a recording renderer (no axes object), plus a retained-artist test using
+the real Matplotlib canvas. Existing worker, plotting, cancellation and
+local-history tests continue to exercise the default renderer.
+
+The optional GPU preview is unchanged and is **not** yet a complete
+implementation of the workspace contract: world-coordinate Z clipping,
+scientific labels, and a verified fallback still need implementation.
+No runtime dependencies or frozen-release packaging changed in GPU-03.
