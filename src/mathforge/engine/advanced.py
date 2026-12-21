@@ -14,8 +14,11 @@ from sympy import (
     S,
     Symbol,
     Tuple,
+    acos,
+    arg,
     binomial,
     factorial,
+    interpolate,
     series,
     simplify,
     sqrt,
@@ -27,6 +30,7 @@ from sympy.polys.polyerrors import PolynomialError
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import numeric_quadrature
 from mathforge.engine.functions import VARIABLES, parse_function, real_continuous_on_interval
+from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import (
     CalculationLimit,
     InvalidExpression,
@@ -50,6 +54,16 @@ class AdvancedOperation(StrEnum):
     STATISTICS = "statistics"
     NUMERIC_INTEGRAL = "numeric_integral"
     NUMERIC_ROOT = "numeric_root"
+    VECTOR_ANGLE = "vector_angle"
+    VECTOR_PROJECT = "vector_project"
+    VECTOR_UNIT = "vector_unit"
+    COMPLEX_CONJUGATE = "complex_conjugate"
+    COMPLEX_POLAR = "complex_polar"
+    SAMPLE_STATISTICS = "sample_statistics"
+    LINEAR_REGRESSION = "linear_regression"
+    BINOMIAL_PMF = "binomial_pmf"
+    BINOMIAL_CDF = "binomial_cdf"
+    POLYNOMIAL_INTERPOLATION = "polynomial_interpolation"
 
 
 PARAMETER_OPERATIONS = frozenset(
@@ -107,7 +121,10 @@ def _point_value(parsed, x, value):
 
 
 def _complex(source):
-    tree, text = parse_expression(source, symbolic=True)
+    normalized = inspect_math_input(
+        source, variables=frozenset(("i",)), functions=frozenset(), constants=frozenset()
+    ).normalized
+    tree, text = parse_expression(normalized, symbolic=True)
 
     def visit(node, depth=0):
         check_depth(depth)
@@ -191,22 +208,154 @@ def _numeric_root(parsed, x, lower, upper):
         fm = sign_at(mid)
         width = float(b - a)
         if fm == 0 or width <= 1e-10 * max(1.0, abs(float(mid))):
-            return mid.evalf(16), f"Approximate bisection root; final bracket width {width:.3g}."
+            return (
+                mid.evalf(16),
+                f"Approximate bisection root; final bracket width {width:.3g} "
+                "(numerically checked, not certified).",
+            )
         if fm == fa:
             a, fa = mid, fm
         else:
             b = mid
-    return ((a + b) / 2).evalf(
-        16
-    ), f"Approximate bisection root; final bracket width {float(b - a):.3g}."
+    return (
+        ((a + b) / 2).evalf(16),
+        f"Approximate bisection root; final bracket width {float(b - a):.3g} "
+        "(numerically checked, not certified).",
+    )
+
+
+NAMED_RESULTS = {
+    AdvancedOperation.STATISTICS: (
+        "Count",
+        "Mean",
+        "Median",
+        "Population variance",
+        "Population standard deviation",
+        "Minimum",
+        "Maximum",
+    ),
+    AdvancedOperation.SAMPLE_STATISTICS: (
+        "Count",
+        "Mean",
+        "Median",
+        "Sample variance",
+        "Sample standard deviation",
+        "Minimum",
+        "Maximum",
+    ),
+    AdvancedOperation.LINEAR_REGRESSION: ("Slope", "Intercept", "R²"),
+    AdvancedOperation.COMPLEX_POLAR: ("Magnitude", "Principal argument (radians)"),
+}
+
+
+def _paired_values(expression, maximum=64):
+    parts = expression.split(";")
+    if len(parts) != 2:
+        raise InvalidExpression("Enter two comma-separated lists separated by a semicolon.")
+    a, b = (_values(part, maximum) for part in parts)
+    if len(a) != len(b):
+        raise InvalidExpression("Both lists must contain the same number of values.")
+    if any(max(abs(int(v.p)).bit_length(), int(v.q).bit_length()) > 256 for v in (*a, *b)):
+        raise CalculationLimit("Paired data entries exceed the 256-bit rational limit.")
+    return a, b
+
+
+def _binomial_probability(expression, cumulative):
+    parts = expression.split(",")
+    if len(parts) != 3:
+        raise InvalidExpression("Enter n,k,p (trials, successes, probability).")
+    n, k = map(_integer, parts[:2])
+    p = evaluate_arithmetic(parts[2])
+    if not 0 <= k <= n <= 200 or not 0 <= p <= 1:
+        raise InvalidExpression("Require 0 ≤ k ≤ n ≤ 200 and 0 ≤ p ≤ 1.")
+    if n * max(abs(int(p.p)).bit_length(), int(p.q).bit_length()) > 12000:
+        raise CalculationLimit("Binomial probability exceeds the exact arithmetic budget.")
+    # Exact rational arithmetic, including the degenerate p=0 and p=1 cases.
+    if p == 0:
+        value = S.One if cumulative or k == 0 else S.Zero
+    elif p == 1:
+        value = S.One if k == n else S.Zero
+    else:
+        value = Add(
+            *(
+                binomial(n, j) * p**j * (1 - p) ** (n - j)
+                for j in (range(k + 1) if cumulative else (k,))
+            )
+        )
+    return (
+        value,
+        (
+            "Exact binomial probability P(X ≤ k)."
+            if cumulative
+            else "Exact binomial probability P(X = k)."
+        ),
+        False,
+    )
 
 
 def evaluate_advanced(
     expression, operation, *, variable="x", order=1, lower="", upper="", point=""
 ):
     """Return (mathematical object, note, approximate flag)."""
-    if operation is AdvancedOperation.COMPLEX:
-        return _complex(expression), "Exact complex arithmetic; i² = -1.", False
+    if operation in (
+        AdvancedOperation.COMPLEX,
+        AdvancedOperation.COMPLEX_CONJUGATE,
+        AdvancedOperation.COMPLEX_POLAR,
+    ):
+        value = _complex(expression)
+        if operation is AdvancedOperation.COMPLEX_CONJUGATE:
+            return value.conjugate(), "Exact complex conjugate.", False
+        if operation is AdvancedOperation.COMPLEX_POLAR:
+            if value == 0:
+                raise UndefinedExpression("The argument of zero is undefined.")
+            return (
+                Tuple(abs(value), arg(value)),
+                "Magnitude and principal argument in radians, in (−π, π].",
+                False,
+            )
+        return value, "Exact complex arithmetic; i² = -1.", False
+    if operation in (AdvancedOperation.BINOMIAL_PMF, AdvancedOperation.BINOMIAL_CDF):
+        return _binomial_probability(expression, operation is AdvancedOperation.BINOMIAL_CDF)
+    if operation is AdvancedOperation.POLYNOMIAL_INTERPOLATION:
+        xs, ys = _paired_values(expression, 10)
+        if any(max(abs(int(v.p)).bit_length(), int(v.q).bit_length()) > 128 for v in (*xs, *ys)):
+            raise CalculationLimit("Interpolation entries exceed the 128-bit rational limit.")
+        if len(set(xs)) != len(xs):
+            raise InvalidExpression("Interpolation abscissae must be distinct.")
+        x = Symbol("x", real=True)
+        polynomial = interpolate(list(zip(xs, ys, strict=True)), x).expand()
+        if any(polynomial.subs(x, a) != b for a, b in zip(xs, ys, strict=True)):
+            raise ArithmeticError("Interpolation failed exact verification.")
+        return (
+            polynomial,
+            f"Exact interpolating polynomial through {len(xs)} points; all points verified.",
+            False,
+        )
+    if operation is AdvancedOperation.LINEAR_REGRESSION:
+        xs, ys = _paired_values(expression)
+        n = len(xs)
+        if n < 2:
+            raise InvalidExpression("Regression requires at least two paired observations.")
+        mx, my = Add(*xs) / n, Add(*ys) / n
+        xx = Add(*((x - mx) ** 2 for x in xs))
+        yy = Add(*((y - my) ** 2 for y in ys))
+        xy = Add(*((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)))
+        if xx == 0:
+            raise UndefinedExpression("Regression requires nonconstant x values.")
+        slope = xy / xx
+        intercept = my - slope * mx
+        if yy == 0:
+            # A perfect constant fit has zero total variation; R² is undefined.
+            return (
+                Tuple(slope, intercept, S.NaN),
+                "Exact least-squares fit y = slope*x + intercept; R² undefined for constant y.",
+                False,
+            )
+        return (
+            Tuple(slope, intercept, xy**2 / (xx * yy)),
+            "Exact least-squares fit y = slope*x + intercept; coefficient of determination R².",
+            False,
+        )
     if operation in (AdvancedOperation.COMBINATIONS, AdvancedOperation.PERMUTATIONS):
         parts = expression.split(",")
         if len(parts) != 2:
@@ -220,17 +369,22 @@ def evaluate_advanced(
             else factorial(n) / factorial(n - r)
         )
         return value, "Exact integer count.", False
-    if operation is AdvancedOperation.STATISTICS:
+    if operation in (AdvancedOperation.STATISTICS, AdvancedOperation.SAMPLE_STATISTICS):
+        sample = operation is AdvancedOperation.SAMPLE_STATISTICS
         values = sorted(_values(expression))
         n = len(values)
         mean = Add(*values) / n
         median = (values[(n - 1) // 2] + values[n // 2]) / 2
-        variance = Add(*((v - mean) ** 2 for v in values)) / n
+        if sample and n < 2:
+            raise InvalidExpression("Sample variance requires at least two observations.")
+        variance = Add(*((v - mean) ** 2 for v in values)) / (n - 1 if sample else n)
         return (
             Tuple(n, mean, median, variance, sqrt(variance), values[0], values[-1]),
             (
-                "(Count, mean, median, population variance, population "
-                "standard deviation, min, max)."
+                "(Count, mean, median, sample variance, sample standard deviation, min, max)."
+                if sample
+                else "(Count, mean, median, population variance, "
+                "population standard deviation, min, max)."
             ),
             False,
         )
@@ -238,15 +392,24 @@ def evaluate_advanced(
         AdvancedOperation.VECTOR_DOT,
         AdvancedOperation.VECTOR_CROSS,
         AdvancedOperation.VECTOR_NORM,
+        AdvancedOperation.VECTOR_UNIT,
+        AdvancedOperation.VECTOR_ANGLE,
+        AdvancedOperation.VECTOR_PROJECT,
     ):
+        single = operation in (AdvancedOperation.VECTOR_NORM, AdvancedOperation.VECTOR_UNIT)
         parts = expression.split(";")
-        if len(parts) != (1 if operation is AdvancedOperation.VECTOR_NORM else 2):
+        if len(parts) != (1 if single else 2):
             raise InvalidExpression(
                 "Enter one vector, or two comma-separated vectors separated by ;."
             )
         a = Matrix(_values(parts[0], 6))
         if operation is AdvancedOperation.VECTOR_NORM:
             return sqrt(a.dot(a)), "Exact Euclidean norm.", False
+        if operation is AdvancedOperation.VECTOR_UNIT:
+            length = sqrt(a.dot(a))
+            if length == 0:
+                raise UndefinedExpression("The zero vector has no unit direction.")
+            return a / length, "Exact unit vector; Euclidean norm equals one.", False
         b = Matrix(_values(parts[1], 6))
         if len(a) != len(b):
             raise InvalidExpression("Vector dimensions must match.")
@@ -254,10 +417,27 @@ def evaluate_advanced(
             if len(a) != 3:
                 raise InvalidExpression("Cross product requires two 3D vectors.")
             return a.cross(b), "Exact cross product.", False
+        if operation is AdvancedOperation.VECTOR_PROJECT:
+            if b.dot(b) == 0:
+                raise UndefinedExpression("Cannot project onto the zero vector.")
+            return (
+                a.dot(b) / b.dot(b) * b,
+                "Orthogonal projection of vector A onto vector B.",
+                False,
+            )
+        if operation is AdvancedOperation.VECTOR_ANGLE:
+            if a.dot(a) == 0 or b.dot(b) == 0:
+                raise UndefinedExpression("The zero vector has no angle.")
+            return (
+                acos(a.dot(b) / sqrt(a.dot(a) * b.dot(b))),
+                "Exact angle in radians, between 0 and π.",
+                False,
+            )
         return a.dot(b), "Exact dot product.", False
     if operation not in PARAMETER_OPERATIONS or variable not in VARIABLES:
         raise InvalidExpression("Select a supported operation and variable.")
     x = Symbol(variable, real=True)
+    expression = inspect_math_input(expression, variables=frozenset((variable,))).normalized
     parsed = parse_function(expression, x)
     f = parsed.expression
     if operation is AdvancedOperation.TAYLOR:

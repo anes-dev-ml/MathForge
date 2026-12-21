@@ -28,7 +28,7 @@ from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh
 
-PROTOCOL_VERSION = 19
+PROTOCOL_VERSION = 20
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
