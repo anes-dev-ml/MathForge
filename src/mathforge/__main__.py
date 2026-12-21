@@ -1,6 +1,7 @@
 """Desktop entry point and isolated worker dispatch."""
 
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -80,7 +81,9 @@ def _launch_desktop(smoke_report: Path | None) -> int:
         warning = (
             "Local database unavailable. This session is temporary; existing data was not replaced."
         )
-    window = MainWindow(store, warning)
+    window = MainWindow(
+        store, warning, prefer_gpu=os.environ.get("MATHFORGE_SURFACE_RENDERER") == "gpu"
+    )
     window.show()
     return app.exec()
 

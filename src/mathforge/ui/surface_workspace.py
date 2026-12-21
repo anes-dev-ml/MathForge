@@ -28,7 +28,7 @@ class SurfaceWorkspace(QWidget):
     requested = Signal(object)
     cancel_requested = Signal()
 
-    def __init__(self, renderer: SurfaceRenderer | None = None):
+    def __init__(self, renderer: SurfaceRenderer | None = None, *, prefer_gpu: bool = False):
         super().__init__()
         self.setObjectName("workspace")
         self._request = None
@@ -102,7 +102,17 @@ class SurfaceWorkspace(QWidget):
             tools.addWidget(button)
         tools.addStretch()
         right.addLayout(tools)
-        self.canvas: SurfaceRenderer = renderer if renderer is not None else SurfaceCanvas()
+        self._gpu_active = False
+        self.renderer_status = QLabel()
+        self.renderer_status.setWordWrap(True)
+        self.renderer_status.setObjectName("muted")
+        self.renderer_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.renderer_status.hide()
+        right.addWidget(self.renderer_status)
+        self._renderer_layout = right
+        self.canvas: SurfaceRenderer = (
+            renderer if renderer is not None else self._choose_renderer(prefer_gpu)
+        )
         right.addWidget(self.canvas.widget, 1)
         z_tools = QHBoxLayout()
         self.z_min = self._bound("Z min", -1, MAX_Y)
@@ -123,6 +133,52 @@ class SurfaceWorkspace(QWidget):
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         right.addWidget(self.message)
         root.addLayout(right, 1)
+
+    def _choose_renderer(self, prefer_gpu: bool) -> SurfaceRenderer:
+        if prefer_gpu:
+            try:
+                from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+
+                canvas = GpuSurfaceCanvas()
+            except (ImportError, OSError, RuntimeError) as error:
+                self._show_renderer_status(f"Using Matplotlib: GPU unavailable ({error}).")
+            else:
+                self._gpu_active = True
+                canvas.rendering_failed.connect(
+                    self._fallback_to_matplotlib, Qt.ConnectionType.QueuedConnection
+                )
+                self._show_renderer_status(
+                    "Experimental GPU renderer · normalized grid (not world-unit ticks)"
+                )
+                return canvas
+        return SurfaceCanvas()
+
+    def _show_renderer_status(self, message: str):
+        self.renderer_status.setText(message)
+        self.renderer_status.show()
+
+    def _fallback_to_matplotlib(self, reason: str):
+        if not self._gpu_active:
+            return
+        old = self.canvas
+        mesh = old.mesh
+        limits = old.get_z_limits()
+        replacement = SurfaceCanvas()
+        if mesh is not None:
+            replacement.set_mesh(mesh, self.style.currentIndex() == 1)
+        replacement.set_z_limits(*limits)
+        self._gpu_active = False
+        self.canvas = replacement
+        was_visible = old.widget.isVisible()
+        self._renderer_layout.replaceWidget(old.widget, replacement.widget)
+        old.widget.hide()
+        if was_visible:
+            replacement.widget.show()
+        old.widget.deleteLater()
+        self._sync_z()
+        self._show_renderer_status(
+            f"Using Matplotlib: {reason} Camera reset; surface and Z limits retained."
+        )
 
     @staticmethod
     def _bound(name, value, limit):

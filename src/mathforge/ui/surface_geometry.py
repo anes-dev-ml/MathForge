@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from mathforge.engine.graphing import MAX_Y, validate_y_viewport
 from mathforge.engine.surfaces import SurfaceMesh
 
 
@@ -56,22 +57,47 @@ def triangulate_surface(
     return vertices, remapped.reshape(-1, 3).astype(np.uint32)
 
 
-def normalize_surface_vertices(
-    vertices: np.ndarray, bounds: tuple[float, float, float, float]
+def fit_surface_z_limits(vertices: np.ndarray) -> tuple[float, float]:
+    """Match the Matplotlib surface's fitted world-coordinate Z range."""
+    lo, hi = float(vertices[:, 2].min()), float(vertices[:, 2].max())
+    if hi - lo < 0.001:
+        center = (lo + hi) / 2
+        lo, hi = max(-MAX_Y, center - 1), min(MAX_Y, center + 1)
+    return lo, hi
+
+
+def clip_surface_faces(
+    vertices: np.ndarray, faces: np.ndarray, limits: tuple[float, float]
 ) -> np.ndarray:
-    """Map world coordinates to the preview's 10 × 10 × 8 display box.
+    """Hide entire quad cells with any corner outside the world Z limits.
+
+    The adapter emits two consecutive triangles per valid cell. Keep or
+    discard both together, matching the production Matplotlib clipping rule.
+    """
+    lower, upper = limits
+    validate_y_viewport(lower, upper)
+    pairs = faces.reshape(-1, 2, 3)
+    heights = vertices[pairs, 2]
+    visible = np.all((heights >= lower) & (heights <= upper), axis=(1, 2))
+    return np.ascontiguousarray(pairs[visible].reshape(-1, 3))
+
+
+def normalize_surface_vertices(
+    vertices: np.ndarray,
+    bounds: tuple[float, float, float, float],
+    z_limits: tuple[float, float] | None = None,
+) -> np.ndarray:
+    """Map world coordinates to a 10 × 10 × 8 display box.
 
     Subtract the world origin in float64 before converting to GPU float32.
     The source geometry remains unchanged.
     """
     x0, x1, y0, y1 = bounds
-    z0, z1 = vertices[:, 2].min(), vertices[:, 2].max()
+    z0, z1 = z_limits if z_limits is not None else fit_surface_z_limits(vertices)
+    validate_y_viewport(z0, z1)
     lower = np.array([x0, y0, z0], dtype=np.float64)
     spans = np.array([x1 - x0, y1 - y0, z1 - z0], dtype=np.float64)
-    if not np.isfinite(spans).all() or np.any(spans[:2] <= 0):
+    if not np.isfinite(spans).all() or np.any(spans <= 0):
         raise ValueError("Surface bounds must be finite and increasing.")
-    if spans[2] < 0.001:
-        lower[2] = (z0 + z1) / 2 - 1
-        spans[2] = 2
     normalized = ((vertices - lower) / spans - 0.5) * (10, 10, 8)
     return np.ascontiguousarray(normalized, dtype=np.float32)

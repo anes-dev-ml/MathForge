@@ -161,3 +161,47 @@ The optional GPU preview is unchanged and is **not** yet a complete
 implementation of the workspace contract: world-coordinate Z clipping,
 scientific labels, and a verified fallback still need implementation.
 No runtime dependencies or frozen-release packaging changed in GPU-03.
+
+## GPU-04 — explicitly opt-in desktop integration
+
+The normal desktop still uses Matplotlib. With the optional GPU extra
+installed, launch the source desktop from PowerShell with:
+
+```powershell
+python -m pip install -e ".[dev,gpu]"
+$env:MATHFORGE_SURFACE_RENDERER = "gpu"
+python -m mathforge
+```
+
+Open the Surface workspace and plot the wave, hemisphere, and
+`1/(x^2+y^2-1)`. Rotate, zoom, reset, switch styles, change world Z limits
+(including a range containing no complete cells), and Fit Z. Record the
+renderer status and benchmark the standalone preview if needed. To return
+to the default renderer for subsequent sessions:
+
+```powershell
+Remove-Item Env:MATHFORGE_SURFACE_RENDERER
+python -m mathforge
+```
+
+The GPU backend now implements the workspace contract. Z clipping filters
+both triangles of each quad together: a cell is visible only when every
+corner lies within the inclusive world Z limits, matching the existing
+Matplotlib whole-polygon rule. Domain masks remain authoritative. Changing
+Z limits reprojects cached data and does not evaluate the expression again;
+style, fit and clipping retain the camera and source mesh. GPU colors use
+the fitted range rather than the current clipping range.
+
+If optional imports or initialization fail, or the visible widget has no
+valid OpenGL context, the workspace uses Matplotlib and displays the reason.
+Python exceptions from mesh painting are also reported to the workspace
+rather than only logged by PyQtGraph. Runtime fallback retains the current
+mesh, world Z limits, style and outstanding calculation, but resets the
+camera. Native driver/process crashes cannot be recovered by a Python
+fallback; remove the opt-in environment setting if that occurs.
+
+The reference grid is normalized, **not** yet a scientific tick/label grid,
+and wireframe shows triangulation diagonals. These visual differences remain
+for GPU-05. Native Windows GPU visual/performance validation is required
+before making the GPU backend default. No dependency pins, frozen release
+packaging, sampling budget or 2D renderer changed in this slice.
