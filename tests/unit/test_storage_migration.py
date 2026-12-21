@@ -424,3 +424,29 @@ def test_polar_document_v6_roundtrip_and_older_readers_reject(tmp_path):
         assert store.entries("preset")[0].request == request
     finally:
         store.close()
+
+
+def test_piecewise_document_v7_roundtrip_and_old_readers_reject(tmp_path):
+    request = CalculationRequest(
+        "",
+        Op.GRAPH,
+        graph_functions=("piece(x,x<0;1,x>=0)", "polar(1,0,2*pi)", "x"),
+        graph_y_lower=-4,
+        graph_y_upper=4,
+    )
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 7
+    assert decode_saved_request(raw) == request
+    for version in (4, 5, 6):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":7', f'"document_version":{version}'.encode())
+            )
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    store = PreviewStore(tmp_path / "piecewise.sqlite3")
+    try:
+        store.save_preset("Jump", request, ("#A5A6FF", "#6ED6A0", "#F5BE76"))
+        assert store.entries("preset")[0].request == request
+    finally:
+        store.close()

@@ -187,6 +187,7 @@ def test_bad_graph_result_segments(segments):
             "underresolved": False,
             "relation": "function",
             "regions": [],
+            "endpoints": [],
         }
     ]
     with pytest.raises(ProtocolError):
@@ -210,6 +211,7 @@ def test_invalid_graph_resolution_flag():
             "underresolved": "false",
             "relation": "function",
             "regions": [],
+            "endpoints": [],
         }
     ]
     with pytest.raises(ProtocolError):

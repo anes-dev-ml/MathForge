@@ -169,12 +169,17 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 request.graph_y_upper,
             )
             note = "Numerical samples, not an exact or complete description of the function."
-            if any(curve.relation not in ("function", "parametric", "polar") for curve in series):
+            if any(
+                curve.relation not in ("function", "parametric", "polar", "piecewise")
+                for curve in series
+            ):
                 note = "Approximate relation grid; small features or isolated points may be missed."
             if any(curve.relation == "parametric" for curve in series):
                 note += " Parametric paths use their own t intervals."
             if any(curve.relation == "polar" for curve in series):
                 note += " Polar paths use their own angular intervals (radians)."
+            if any(curve.relation == "piecewise" for curve in series):
+                note += " Open circles are excluded endpoints; filled circles are included."
             if any(curve.error for curve in series):
                 note += " Some functions could not be plotted."
             if any(curve.underresolved for curve in series):

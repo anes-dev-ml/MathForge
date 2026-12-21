@@ -4,9 +4,14 @@ import math
 import re
 from dataclasses import dataclass, replace
 
-from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, sin, tan
+from sympy import FiniteSet, Interval, Rational, S, Symbol, Union, cos, lambdify, limit, sin, tan
 
-from mathforge.engine.functions import ParsedFunction, parse_function, real_continuous_domain
+from mathforge.engine.functions import (
+    ParsedFunction,
+    parse_function,
+    real_continuous_domain,
+    real_continuous_on_interval,
+)
 from mathforge.engine.graph_relations import Polygon, explicit_expression, sample_relation
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import (
@@ -15,6 +20,7 @@ from mathforge.engine.parsing import (
     InvalidExpression,
     UndefinedExpression,
 )
+from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES, is_piecewise, parse_piecewise
 
 MAX_GRAPH_FUNCTIONS = 10
 MAX_GRAPH_POINTS = 4096  # total per curve across all segments
@@ -42,6 +48,7 @@ class GraphSeries:
     error: str = ""
     relation: str = "function"
     regions: tuple[Polygon, ...] = ()
+    endpoints: tuple[tuple[float, float, bool], ...] = ()
 
 
 def validate_viewport(lower: float, upper: float) -> None:
@@ -77,6 +84,9 @@ def sample_graph(
     first_error = None
     for index, expression in enumerate(expressions, 1):
         try:
+            if is_piecewise(expression):
+                series.append(sample_piecewise(expression, lower, upper))
+                continue
             if is_polar(expression):
                 series.append(sample_polar(expression))
                 continue
@@ -284,6 +294,94 @@ def _sample_parameter_path(source, first, second, t, lo, hi, relation):
     return GraphSeries(source, segments, " ".join(notes), unresolved, relation=relation)
 
 
+def _finite_endpoint(value, at, closed):
+    if value.is_real is not True or value.is_finite is not True:
+        return None
+    try:
+        xf, yf = float(at), float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if -MAX_X <= xf <= MAX_X and -MAX_Y <= yf <= MAX_Y:
+        return xf, yf, closed
+    return None
+
+
+def _branch_endpoints(parsed, x, branch, domain, viewport):
+    """Only mark explicit finite boundaries with a valid value or a proven approach."""
+    if isinstance(branch, FiniteSet):
+        candidates = [(point, None) for point in branch]
+    else:
+        candidates = [(branch.start, "+"), (branch.end, "-")]
+    points = []
+    for at, direction in candidates:
+        if at.is_finite is not True or viewport.contains(at) is not S.true:
+            continue
+        closed = branch.contains(at) is S.true and real_continuous_on_interval(
+            parsed, x, FiniteSet(at)
+        )
+        if closed:
+            point = _finite_endpoint(parsed.expression.subs(x, at), at, True)
+        elif direction is not None and any(
+            isinstance(component, Interval)
+            and (component.start == at if direction == "+" else component.end == at)
+            for component in _components(domain)
+        ):
+            try:
+                point = _finite_endpoint(limit(parsed.expression, x, at, dir=direction), at, False)
+            except (NotImplementedError, ValueError, TypeError):
+                point = None
+        else:
+            point = None
+        if point is not None:
+            points.append(point)
+    return points
+
+
+def sample_piecewise(source, lower, upper):
+    x = Symbol("x", real=True)
+    branches = parse_piecewise(source, x)
+    viewport = Interval(Rational(str(lower)), Rational(str(upper)))
+    segments, endpoints, notes = [], {}, []
+    unresolved = False
+    budget = (MAX_GRAPH_POINTS - 2 * MAX_PIECEWISE_BRANCHES) // len(branches)
+    for parsed, branch in branches:
+        restricted = branch.intersect(viewport)
+        try:
+            domain = real_continuous_domain(parsed, x, viewport).intersect(restricted)
+        except (NotImplementedError, ValueError, TypeError) as error:
+            raise InvalidExpression("Could not verify a piecewise branch domain.") from error
+        # Point-only intervals need original conditions checked before evaluation.
+        if isinstance(restricted, FiniteSet):
+            domain = FiniteSet(
+                *(at for at in restricted if real_continuous_on_interval(parsed, x, FiniteSet(at)))
+            )
+        if domain.is_empty is True:
+            continue
+        sample = sample_parsed_function(
+            parsed, x, lower, upper, source, checked_domain=domain, point_budget=budget
+        )
+        segments.extend(sample.segments)
+        unresolved |= sample.underresolved
+        if sample.note:
+            notes.append(sample.note)
+        for xf, yf, closed in _branch_endpoints(parsed, x, branch, domain, viewport):
+            endpoints[(xf, yf)] = endpoints.get((xf, yf), False) or closed
+    segments.sort(key=lambda segment: segment[0][0])
+    if any(a[-1][0] >= b[0][0] for a, b in zip(segments, segments[1:], strict=False)):
+        raise CalculationLimit("Piecewise boundaries are too close to resolve at this precision.")
+    if not segments and not endpoints:
+        notes.append("No defined piecewise points in this x range.")
+    markers = tuple((xf, yf, closed) for (xf, yf), closed in sorted(endpoints.items()))
+    return GraphSeries(
+        source,
+        tuple(segments),
+        " ".join(dict.fromkeys(notes)),
+        unresolved,
+        relation="piecewise",
+        endpoints=markers,
+    )
+
+
 def _components(domain):
     if domain == S.EmptySet:
         return ()
@@ -311,11 +409,15 @@ def sample_parsed_function(
     *,
     interior_only: bool = False,
     base_steps: int = BASE_STEPS,
+    checked_domain=None,
+    point_budget: int = MAX_GRAPH_POINTS,
 ) -> GraphSeries:
     """Sample trusted symbolic expressions while retaining their original domain guards."""
     viewport = Interval(Rational(str(lower)), Rational(str(upper)))
     try:
-        if interior_only:
+        if checked_domain is not None:
+            domain = checked_domain
+        elif interior_only:
             expanded = Interval(viewport.start - 1, viewport.end + 1)
             domain = real_continuous_domain(parsed, x, expanded).interior.intersect(viewport)
         else:
@@ -335,7 +437,9 @@ def sample_parsed_function(
     isolated = sum(len(component) for component in components if isinstance(component, FiniteSet))
     total_width = sum(float(item.measure) for item in intervals)
     # Each interval receives endpoints, then a proportional share of the remaining budget.
-    available = MAX_GRAPH_POINTS - isolated - 2 * len(intervals)
+    available = point_budget - isolated - 2 * len(intervals)
+    if available < 0:
+        raise CalculationLimit("Too many domain components for the branch sampling budget.")
     phases = _phases(parsed.expression, x)
     sampler = _Sampler(evaluators, phases)
     segments = []
@@ -346,7 +450,7 @@ def sample_parsed_function(
                 y = sampler.value(point)
                 if y is not None:
                     segments.append(((point, y),))
-                continue
+            continue
         lo, hi = float(component.start), float(component.end)
         if lo >= hi:
             sampler.omitted = True
@@ -386,7 +490,7 @@ def sample_parsed_function(
         )
         segments.extend(sampler.interval(xs, budget))
     segments.sort(key=lambda segment: segment[0][0])
-    if sum(map(len, segments)) > MAX_GRAPH_POINTS:
+    if sum(map(len, segments)) > point_budget:
         raise CalculationLimit("Graph exceeds its point budget.")
     notes = []
     if not segments:

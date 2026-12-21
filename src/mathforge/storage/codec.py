@@ -12,6 +12,7 @@ from dataclasses import asdict
 from mathforge.application.calculator import CalculationOperation, CalculationRequest
 from mathforge.engine.graph_relations import is_relation
 from mathforge.engine.graphing import is_parametric, is_polar, validate_y_viewport
+from mathforge.engine.piecewise import is_piecewise
 
 MAX_LEGACY_BYTES = 16 * 1024
 MAX_SAVED_BYTES = MAX_LEGACY_BYTES + 64
@@ -21,6 +22,7 @@ EXTENDED_GRAPH_DOCUMENT_VERSION = 3
 RELATION_DOCUMENT_VERSION = 4
 PARAMETRIC_DOCUMENT_VERSION = 5
 POLAR_DOCUMENT_VERSION = 6
+PIECEWISE_DOCUMENT_VERSION = 7
 _Y_FIELDS = frozenset(("graph_y_lower", "graph_y_upper"))
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
@@ -86,7 +88,9 @@ def _request(
     relations: bool = False,
     parametric: bool = False,
     polar: bool = False,
+    piecewise: bool = False,
 ):
+    polar = polar or piecewise
     parametric = parametric or polar
     relations = relations or parametric
     if not isinstance(data, dict) or set(data) != (_FIELDS | _Y_FIELDS if relations else _FIELDS):
@@ -122,6 +126,8 @@ def _request(
         raise SavedRequestError("Invalid saved graph functions.")
     for function in functions:
         _text(function, 512)
+    if any(is_piecewise(function) for function in functions) and not piecewise:
+        raise SavedRequestError("Piecewise functions require graph document v7.")
     if any(is_polar(function) for function in functions) and not polar:
         raise SavedRequestError("Polar curves require graph document v6.")
     if any(is_parametric(function) for function in functions) and not parametric:
@@ -148,7 +154,10 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
     """Write an explicit document version, or the original V1 disk representation."""
     try:
         data = asdict(request)
-        polar = any(is_polar(f) for f in request.graph_functions)
+        piecewise = any(is_piecewise(f) for f in request.graph_functions)
+        if piecewise and (legacy or request.operation is not CalculationOperation.GRAPH):
+            raise SavedRequestError("Piecewise functions require graph document v7.")
+        polar = piecewise or any(is_polar(f) for f in request.graph_functions)
         if polar and (legacy or request.operation is not CalculationOperation.GRAPH):
             raise SavedRequestError("Polar curves require graph document v6.")
         parametric = polar or any(is_parametric(f) for f in request.graph_functions)
@@ -185,6 +194,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 relations=relations,
                 parametric=parametric,
                 polar=polar,
+                piecewise=piecewise,
             )
         )
         payload = {key: payload[key] for key in (_FIELDS | _Y_FIELDS if relations else _FIELDS)}
@@ -192,7 +202,9 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
             else {
-                "document_version": POLAR_DOCUMENT_VERSION
+                "document_version": PIECEWISE_DOCUMENT_VERSION
+                if piecewise
+                else POLAR_DOCUMENT_VERSION
                 if polar
                 else PARAMETRIC_DOCUMENT_VERSION
                 if parametric
@@ -244,6 +256,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     RELATION_DOCUMENT_VERSION,
                     PARAMETRIC_DOCUMENT_VERSION,
                     POLAR_DOCUMENT_VERSION,
+                    PIECEWISE_DOCUMENT_VERSION,
                 )
             )
         ):
@@ -255,6 +268,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             relations=not legacy and envelope[version_key] == RELATION_DOCUMENT_VERSION,
             parametric=not legacy and envelope[version_key] == PARAMETRIC_DOCUMENT_VERSION,
             polar=not legacy and envelope[version_key] == POLAR_DOCUMENT_VERSION,
+            piecewise=not legacy and envelope[version_key] == PIECEWISE_DOCUMENT_VERSION,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error

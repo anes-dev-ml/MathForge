@@ -1009,3 +1009,32 @@ def test_polar_template_and_viewport_trace_and_parameters(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.size().width() == 760
+
+
+def test_piecewise_template_endpoint_rendering_and_cleanup(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].clear()
+    graph.piecewise_button.click()
+    row = graph.rows[-1]
+    assert row.expression.text().startswith("piece(")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    curve = graph._result.graph_series[0]
+    assert curve.endpoints == ((0, 0, False), (0, 1, True))
+    open_marker, closed_marker = graph.canvas._endpoint_artists[row.key]
+    from mathforge.ui.theme import COLORS
+
+    assert open_marker.get_markerfacecolor() == COLORS["background"]
+    assert closed_marker.get_markerfacecolor() == row.color.currentData()
+    row.color.setCurrentIndex(2)
+    assert open_marker.get_markeredgecolor() == row.color.currentData()
+    assert closed_marker.get_markerfacecolor() == row.color.currentData()
+    graph.calculus_toggle.click()
+    assert graph.calculus_panel.source.count() == 0
+    row.visible_curve.setChecked(False)
+    assert row.key not in graph.canvas._endpoint_artists
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.size().width() == 760

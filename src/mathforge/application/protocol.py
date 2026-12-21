@@ -25,8 +25,9 @@ from mathforge.engine.graphing import (
     validate_y_viewport,
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE
+from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -224,6 +225,7 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
             "error",
             "relation",
             "regions",
+            "endpoints",
         }:
             raise ProtocolError("Invalid graph series.")
         _check_text(series["expression"], MAX_REQUEST_FIELD, "Graph expression")
@@ -232,15 +234,36 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         if type(series["underresolved"]) is not bool:
             raise ProtocolError("Graph resolution flag must be boolean.")
         relation = series["relation"]
-        if relation not in ("function", "parametric", "polar", "integral", *RELATIONS):
+        if relation not in ("function", "parametric", "polar", "piecewise", "integral", *RELATIONS):
             raise ProtocolError("Invalid graph relation kind.")
         regions = series["regions"]
         if not isinstance(regions, tuple | list) or (
-            regions and relation in ("function", "parametric", "polar", "=")
+            regions and relation in ("function", "parametric", "polar", "piecewise", "=")
         ):
             raise ProtocolError("Invalid graph regions.")
         if series["error"] and regions:
             raise ProtocolError("Failed graph rows cannot carry regions.")
+        endpoints = series["endpoints"]
+        if (
+            not isinstance(endpoints, tuple | list)
+            or len(endpoints) > 2 * MAX_PIECEWISE_BRANCHES
+            or (endpoints and (relation != "piecewise" or series["error"]))
+        ):
+            raise ProtocolError("Invalid piecewise endpoints.")
+        markers = []
+        for marker in endpoints:
+            if (
+                not isinstance(marker, tuple | list)
+                or len(marker) != 3
+                or type(marker[2]) is not bool
+            ):
+                raise ProtocolError("Invalid piecewise endpoint.")
+            for value, bound in zip(marker[:2], (MAX_X, MAX_Y), strict=True):
+                if type(value) not in (float, int) or not -bound <= value <= bound:
+                    raise ProtocolError("Invalid piecewise endpoint coordinate.")
+            markers.append(tuple(marker))
+        if len({marker[:2] for marker in markers}) != len(markers):
+            raise ProtocolError("Duplicate piecewise endpoint.")
         segments = series["segments"]
         if relation == "integral" and segments:
             raise ProtocolError("Integral overlays must contain only shaded regions.")
@@ -251,7 +274,7 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
         if len(segments) > MAX_GRAPH_POINTS:
             raise ProtocolLimit("Too many graph segments.")
         checked = []
-        count = 0
+        count = len(markers)
         for segment in segments:
             if not isinstance(segment, tuple | list) or not segment:
                 raise ProtocolError("Graph segment must be a nonempty array.")
@@ -265,10 +288,14 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
                 for value, limit in zip(point, (MAX_X, MAX_Y), strict=True):
                     if type(value) not in (float, int) or not -limit <= value <= limit:
                         raise ProtocolError("Graph coordinate is invalid or out of bounds.")
-                if relation == "function" and points and point[0] <= points[-1][0]:
+                if relation in ("function", "piecewise") and points and point[0] <= points[-1][0]:
                     raise ProtocolError("Graph segment x coordinates must increase.")
                 points.append(tuple(point))
-            if relation == "function" and checked and points[0][0] <= checked[-1][-1][0]:
+            if (
+                relation in ("function", "piecewise")
+                and checked
+                and points[0][0] <= checked[-1][-1][0]
+            ):
                 raise ProtocolError("Graph segments must be ordered and nonoverlapping.")
             checked.append(tuple(points))
         polygons = []
@@ -303,6 +330,7 @@ def _graph_series(raw: object) -> tuple[GraphSeries, ...]:
                 series["error"],
                 relation,
                 tuple(polygons),
+                tuple(markers),
             )
         )
     return tuple(result)

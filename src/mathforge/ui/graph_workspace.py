@@ -40,6 +40,7 @@ from mathforge.engine.graphing import (
     validate_viewport,
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.engine.piecewise import is_piecewise, normalize_piecewise
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
 from mathforge.ui.theme import COLORS
@@ -225,6 +226,12 @@ class GraphWorkspace(QWidget):
         path_actions = QHBoxLayout()
         path_actions.addWidget(self.parametric_button, 1)
         path_actions.addWidget(self.polar_button, 1)
+        self.piecewise_button = QPushButton("+ Piecewise")
+        self.piecewise_button.setToolTip(
+            "Insert piece(expression, condition; expression, condition)"
+        )
+        self.piecewise_button.clicked.connect(lambda: self.add_row("piece(x^2,x<0;x+1,x>=0)"))
+        path_actions.addWidget(self.piecewise_button, 1)
         left.addLayout(path_actions)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
@@ -402,6 +409,7 @@ class GraphWorkspace(QWidget):
         self.add_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         self.parametric_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         self.polar_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
+        self.piecewise_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         for index, row in enumerate(self.rows, 1):
             row.expression.setAccessibleName(f"Expression {index}")
         has_input = any(
@@ -438,7 +446,9 @@ class GraphWorkspace(QWidget):
 
     def _expression(self, text):
         try:
-            if is_polar(text):
+            if is_piecewise(text):
+                normalized = normalize_piecewise(text, parameters=True)
+            elif is_polar(text):
                 normalized = normalize_polar(text, parameters=True)
             elif is_parametric(text):
                 normalized = normalize_parametric(text, parameters=True)
@@ -599,7 +609,9 @@ class GraphWorkspace(QWidget):
         relations = [
             row
             for row in self.rows
-            if row.visible_curve.isChecked() and is_relation(row.expression.text())
+            if row.visible_curve.isChecked()
+            and is_relation(row.expression.text())
+            and not is_piecewise(row.expression.text())
         ]
         viewport_dependent = any(
             row.visible_curve.isChecked()
@@ -846,6 +858,7 @@ class GraphWorkspace(QWidget):
                         row.color.currentData(),
                         relation=curve.relation,
                         regions=curve.regions,
+                        endpoints=curve.endpoints,
                     )
                     row.set_note(curve.error or curve.note, error=bool(curve.error))
             self.message.setStyleSheet(

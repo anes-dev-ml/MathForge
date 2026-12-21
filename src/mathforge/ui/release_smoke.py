@@ -178,6 +178,17 @@ def run_smoke(app: QApplication, report: Path) -> int:
             "Polar worker or negative-radius canvas failed.",
         )
         checks.append("polar curve worker and canvas")
+        graph.inputs[0].setText("piece(x^2,x<0;x+1,x>=0)")
+        graph.plot_button.click()
+        _wait(app, lambda: graph._result is not None)
+        curve = graph._result.graph_series[0]
+        _require(
+            curve.relation == "piecewise"
+            and curve.endpoints == ((0, 0, False), (0, 1, True))
+            and len(graph.canvas._endpoint_artists[graph.rows[0].key]) == 2,
+            "Piecewise branch or endpoint rendering failed.",
+        )
+        checks.append("piecewise graph worker and endpoints")
         _require(len(window._store.entries("history")) >= 2, "Local history not retained.")
         checks.append("local SQLite history")
     except Exception as exc:

@@ -208,6 +208,18 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   interval; they do not yet provide a polar grid or polar calculus.
   Preview document v6 stores polar paths alongside earlier graph types
   without changing V1 storage.
+- Select **+ Piecewise** to insert `piece(x^2,x<0;x+1,x>=0)`.
+  Use up to eight disjoint branches with one expression and one condition
+  each, separated by semicolons. Conditions support direct comparisons to
+  finite constants (`x<0`, `x>=1`, `x=2`) and chained intervals
+  (`0<=x<1`); Unicode ≤/≥ and a/b/c slider values are supported.
+  Overlaps, including shared included endpoints, are rejected. Gaps remain
+  undefined; separate paths prevent false connections at jumps. Finite
+  branch limits use open circles, included values use filled circles, and
+  isolated values are supported. Intrinsic holes inside branches are
+  sampled with gaps, but only explicit branch boundaries get markers.
+  Piecewise rows use preview document v7 and are not yet included in
+  symbolic graph analysis or visual calculus.
 - Turn on **Trace** and drag along a curve to follow its approximate sampled
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
   Analysis is transient, cleared by expression/viewport changes and never
