@@ -6,6 +6,7 @@ No benchmark timing assertions enter unit tests.
 """
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import math
@@ -14,6 +15,7 @@ import platform
 import statistics
 import subprocess
 import sys
+from dataclasses import asdict
 from time import perf_counter
 
 import numpy as np
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import QApplication
 
 from mathforge.application.calculator import CalculationOperation, CalculationRequest, calculate
 from mathforge.application.protocol import decode_result, encode_request, encode_result
+from mathforge.engine.graphing import sample_graph
 
 WIDTH, HEIGHT = 960, 600
 
@@ -133,6 +136,24 @@ def production_canvas_benchmark(frames):
         canvas.close()
 
 
+def engine_sampling_benchmark(frames):
+    """Repeated real-function sampling without Qt rendering or process startup."""
+    expressions = ("sin(x)", "cos(x)", "tan(x)", "exp(x)", "(x^2-1)/(x-1)")
+    result = sample_graph(expressions, -10, 10)
+    payload = json.dumps([asdict(series) for series in result], sort_keys=True)
+    return {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "sympy": importlib.metadata.version("sympy"),
+        "expressions": expressions,
+        "range": [-10, 10],
+        "frames": frames,
+        "points": [sum(map(len, series.segments)) for series in result],
+        "geometry_sha256": hashlib.sha256(payload.encode()).hexdigest(),
+        "sampling": timings(lambda _: sample_graph(expressions, -10, 10), frames),
+    }
+
+
 def sample_benchmark(expressions, lower, upper):
     request = CalculationRequest(
         "",
@@ -172,10 +193,15 @@ def sample_benchmark(expressions, lower, upper):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=12)
-    parser.add_argument("--production-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--production-only", action="store_true")
+    modes.add_argument("--sampling-only", action="store_true")
     args = parser.parse_args()
     if args.frames < 3:
         parser.error("At least three measured frames are required.")
+    if args.sampling_only:
+        print(json.dumps(engine_sampling_benchmark(args.frames), indent=2))
+        return
     app = QApplication.instance() or QApplication([])
     if args.production_only:
         print(json.dumps(production_canvas_benchmark(args.frames), indent=2))

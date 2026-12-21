@@ -1149,3 +1149,29 @@ def test_surface_worker_camera_styles_and_local_history(window):
     assert window.graph_workspace.isVisible()
     window.surface_nav.click()
     assert surface.expression.text() == "x+y"
+
+
+def test_graph_analysis_multiple_visible_rows_and_numeric_intersections(window):
+    window.graph_nav.click()
+    graph = window.graph_workspace
+    graph.live.setChecked(False)
+    graph.inputs[0].setText("y=sin(x)")
+    hidden = graph.add_row("x^2")
+    hidden.visible_curve.setChecked(False)
+    graph.add_row("cos(x)")
+    graph.add_row("x")
+    graph.plot()
+    _wait_until(lambda: graph._result is not None)
+    original = graph.canvas._artists[graph.rows[0].key][0]
+    graph.canvas.set_view(graph.axes.get_xlim(), (-4, 4))
+    assert graph.canvas._artists[graph.rows[0].key][0] is original
+    assert graph.analyze_button.isEnabled()
+    graph.analyze_button.click()
+    _wait_until(lambda: not graph._busy)
+    entries = [graph.landmark_list.itemText(i) for i in range(graph.landmark_list.count())]
+    assert any("Intersection · f1, 3:" in label and "≈" in label for label in entries)
+    assert any("Intersection · f3, 4:" in label and "≈" in label for label in entries)
+    assert not any("f2:" in label or "f2," in label or ", 2:" in label for label in entries)
+    index = next(i for i, label in enumerate(entries) if "Intersection · f1, 3:" in label)
+    graph.landmark_list.setCurrentIndex(index)
+    assert "≈" in graph.canvas.annotation.get_text()

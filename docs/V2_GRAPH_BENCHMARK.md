@@ -321,3 +321,46 @@ offscreen run, but still requires native Windows measurement, including
 multiple DPI settings and sustained viewport/worker interaction. The
 next step is measuring the remaining sampler/worker cost separately
 from rendering before selecting a different 2D backend.
+
+## 2D-02 — checked-domain sampling and expanded Analyze
+
+The user-reported Windows 11 2D-01 production benchmark at device pixel
+ratio 1.25 (60 measured frames, 4 × 2,000 points) recorded pan p50/p95
+30.35/32.69 ms and trace 6.28/7.40 ms. Pan met the prior 33 ms p95 target,
+but these widget-grab timings are not equivalent to the 60 Hz 3D frame
+swap measurement or the eventual 16.7 ms 2D frame target.
+
+Profiling five real functions (sin, cos, tan, exp and a rational function
+with a removable hole) in the engine showed repeated symbolic continuity
+set computation and intersection dominating sampling. Deduplicate
+symbolically identical guards and avoid intersecting a set with itself or
+its original base domain. Also deduplicate scalar evaluators without
+changing which expression supplies the final ordinate. This does not
+remove original domain restrictions or reduce the adaptive sampling budget.
+
+A matched warm Linux source-mode benchmark (seven executions after warmup,
+Python 3.12.16, NumPy 2.2.6) of those five curves over [-10, 10] measured
+219.53 ms before and 77.81 ms after (median); output point counts remained
+129, 129, 208, 129, 131, with identical serialized geometry SHA-256.
+Use `python benchmarks/graph_render.py --sampling-only --frames 7` to
+repeat the engine-only benchmark, which also reports the geometry digest.
+These are calculation-only measurements, not
+end-to-end worker/IPC or interaction timings. No renderer change in this
+slice.
+
+Analyze now retains its exact symbolic path and falls back for supported
+explicit functions to a bounded numerical crossing search. It evaluates
+the actual equation after sampling, refines sign-changing brackets, checks
+the original domain over the bracket and rejects large residuals.
+Approximate roots, intersections and smooth derivative sign-changing
+extrema carry a boolean estimate flag through worker protocol v15 and
+are marked ≈ in the selector and graph annotation. Separate budgets for
+individual and pairwise numerical searches avoid consuming the entire
+intersection allowance on per-curve analysis. Numerical analysis remains
+partial: tangencies, unresolved features, nonsmooth extrema and general
+implicit/piecewise/parametric/polar analysis are not guaranteed/supported.
+The existing 24-solution-per-equation and 128-landmark result limits remain.
+
+Viewport-dependent implicit relations still require both x/y resampling.
+Explicit y=f(x) is now correctly treated like f(x); y-only viewport
+changes retain its curve and Analyze result rather than clearing them.

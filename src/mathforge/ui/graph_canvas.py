@@ -294,7 +294,10 @@ class GraphCanvas(FigureCanvasQTAgg):
                 half = (hi - lo) / 2
                 self.set_view(self.axes.get_xlim(), (point.y - half, point.y + half), notify=False)
         # Full exact coordinates remain in the accessible selector.
-        text = label if len(label) <= 65 else f"{point.kind.title()} · see selector for exact point"
+        approx = "≈ " if point.approximate else ""
+        text = (
+            label if len(label) <= 65 else f"{approx}{point.kind.title()} · see selector for point"
+        )
         self._show_pin(point.x, point.y, COLORS["accent"], text)
 
     def _show_pin(self, x, y, color, text):

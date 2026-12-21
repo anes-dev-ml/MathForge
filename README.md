@@ -179,15 +179,17 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 - Use Reset, Fit Y (robust percentile fit), 1:1 (equal units), and Bounds
   for explicit x/y limits. X bounds are limited to ±10000; minimum width
   is 0.001. Collapse Expressions to maximize the canvas.
-- **Analyze** runs a separate cancellable symbolic job on the current visible
-  expressions and x range. Gold landmarks and a keyboard-accessible selector
-  show exact roots, two-curve intersections and strict interior extrema.
-  Supported equations are bounded rational-polynomial equations (numerator
-  and denominator degree at most four) and single affine trigonometric terms.
-  The solver checks original domain guards before accepting a point; coincident
-  curves, unsupported equations, unproved candidates and over-budget sets are
-  omitted with a partial-analysis note. Endpoints and nonsmooth extrema are
-  not included. At most 24 solutions per equation and 128 landmarks overall.
+- **Analyze** runs a separate cancellable job on all current visible plotted
+  explicit functions and the x range. Gold landmarks and a keyboard-accessible
+  selector show roots, pairwise intersections and strict interior extrema.
+  Bounded rational-polynomial and single affine trigonometric equations retain
+  exact solutions. Other supported real functions can use a bounded numerical
+  crossing search with domain checks and direct equation evaluation; estimates
+  are marked ≈. Numerical search may miss tangencies or unresolved intervals.
+  Coincident curves, unsupported equations, unproved candidates and budget
+  omissions produce a partial-analysis note. Nonsmooth extrema and general
+  implicit, piecewise and parameter-path analysis are not covered. At most 24
+  solutions per equation and 128 landmarks overall.
 - Select **+ Parametric** to insert an editable curve
   `param(cos(t), sin(t), 0, 2*pi)`. The four arguments are x(t), y(t),
   lower t and upper t. Both coordinates accept the real function grammar

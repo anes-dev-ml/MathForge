@@ -277,3 +277,23 @@ def test_maximum_ten_curve_payload_fits_transport_budget():
     payload = encode_result(result)
     assert len(payload) < MAX_RESPONSE_BYTES
     assert decode_result(payload) == result
+
+
+def test_repeated_continuity_guards_are_checked_once(monkeypatch):
+    from sympy import Symbol, tan
+
+    from mathforge.engine import functions
+
+    x = Symbol("x", real=True)
+    parsed = functions.ParsedFunction(tan(x), (tan(x), tan(x)))
+    original = functions.continuous_domain
+    calls = []
+
+    def tracked(expression, variable, domain):
+        calls.append(expression)
+        return original(expression, variable, domain)
+
+    monkeypatch.setattr(functions, "continuous_domain", tracked)
+    domain = functions.real_continuous_domain(parsed, x, Interval(-4, 4))
+    assert calls == [tan(x)]
+    assert domain == original(tan(x), x, Interval(-4, 4))

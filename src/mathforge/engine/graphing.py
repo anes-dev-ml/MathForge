@@ -430,7 +430,10 @@ def sample_parsed_function(
     # never raw user code. Whitelisted functions use the scalar math backend.
     evaluators = tuple(
         lambdify(x, expr, modules="math", docstring_limit=0)
-        for expr in (*parsed.guards, parsed.expression)
+        for expr in (
+            *dict.fromkeys(g for g in parsed.guards if g != parsed.expression),
+            parsed.expression,
+        )
     )
     components = _components(domain)
     intervals = [component for component in components if isinstance(component, Interval)]

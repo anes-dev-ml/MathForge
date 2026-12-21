@@ -80,10 +80,15 @@ def parse_function(
 def real_continuous_domain(parsed: ParsedFunction, variable: Symbol, base_domain=S.Reals):
     """Intersect continuity sets for the expression and original domain guards."""
     domain = base_domain
-    for expression in (*parsed.guards, parsed.expression):
+    # Identical symbolic guards have identical continuity sets. Avoid expensive
+    # repeated periodic-set intersections, especially for standalone tan(x).
+    for expression in dict.fromkeys((*parsed.guards, parsed.expression)):
         if domain.is_empty is True:
             return S.EmptySet
-        domain = domain.intersect(continuous_domain(expression, variable, base_domain))
+        allowed = continuous_domain(expression, variable, base_domain)
+        if allowed == base_domain or allowed == domain:
+            continue
+        domain = allowed if domain == base_domain else domain.intersect(allowed)
     return domain
 
 

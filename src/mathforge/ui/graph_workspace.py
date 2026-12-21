@@ -28,7 +28,12 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
-from mathforge.engine.graph_relations import is_relation, normalize_graph_side, split_relation
+from mathforge.engine.graph_relations import (
+    explicit_expression,
+    is_relation,
+    normalize_graph_side,
+    split_relation,
+)
 from mathforge.engine.graphing import (
     MAX_GRAPH_FUNCTIONS,
     MAX_X,
@@ -182,7 +187,9 @@ class GraphWorkspace(QWidget):
         self.live.toggled.connect(self._live_toggled)
         top.addWidget(self.live)
         self.analyze_button = QPushButton("Analyze")
-        self.analyze_button.setToolTip("Find exact roots, intersections and interior extrema")
+        self.analyze_button.setToolTip(
+            "Find roots, intersections and interior extrema of all visible plotted functions"
+        )
         self.analyze_button.clicked.connect(self.analyze)
         top.addWidget(self.analyze_button)
         self.trace = QCheckBox("Trace")
@@ -721,13 +728,17 @@ class GraphWorkspace(QWidget):
     def _view_changed(self):
         self._sync_bounds()
         new_x, new_y = self.axes.get_xlim(), self.axes.get_ylim()
-        relations = [
-            row
-            for row in self.rows
-            if row.visible_curve.isChecked()
-            and is_relation(row.expression.text())
-            and not is_piecewise(row.expression.text())
-        ]
+        relations = []
+        for row in self.rows:
+            source = row.expression.text()
+            if not row.visible_curve.isChecked() or not is_relation(source) or is_piecewise(source):
+                continue
+            try:
+                if explicit_expression(source) is None:
+                    relations.append(row)
+            except InvalidExpression:
+                # An unfinished relation has no valid geometry to preserve.
+                continue
         viewport_dependent = any(
             row.visible_curve.isChecked()
             and row.expression.text().strip()
@@ -897,7 +908,8 @@ class GraphWorkspace(QWidget):
             numbers = ", ".join(
                 str(self.rows.index(self._row(job.keys[i])) + 1) for i in point.rows
             )
-            label = f"{point.kind.title()} · f{numbers}: ({point.exact_x}, {point.exact_y})"
+            prefix = "≈ " if point.approximate else ""
+            label = f"{point.kind.title()} · f{numbers}: {prefix}({point.exact_x}, {point.exact_y})"
             points.append((point, label))
         self.canvas.set_landmarks(points)
         if points:
