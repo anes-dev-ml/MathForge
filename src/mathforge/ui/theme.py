@@ -261,7 +261,7 @@ def stylesheet() -> str:
     QScrollArea#mathView QWidget {{
         background: {COLORS["input"]};
     }}
-    QPlainTextEdit#resultOutput, QPlainTextEdit#libraryDetails {{
+    QPlainTextEdit#resultOutput, QPlainTextEdit#libraryDetails, QPlainTextEdit#systemInput {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};
@@ -270,7 +270,10 @@ def stylesheet() -> str:
         selection-background-color: {COLORS["accent"]};
         selection-color: {COLORS["background"]};
     }}
-    QPlainTextEdit#resultOutput:focus {{
+    QPlainTextEdit#systemInput {{
+        font-size: 16px;
+    }}
+    QPlainTextEdit#resultOutput:focus, QPlainTextEdit#systemInput:focus {{
         border: 1px solid {COLORS["accent"]};
     }}
     QTabWidget::pane {{

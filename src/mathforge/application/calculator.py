@@ -62,6 +62,7 @@ class CalculationOperation(StrEnum):
     LIMIT = "limit"
     LIMIT_LHOPITAL = "limit_lhopital"
     SOLVE = "solve"
+    SOLVE_RATIONAL = "solve_rational"
     LINEAR_SYSTEM = "linear_system"
     MATRIX_ADD = "matrix_add"
     MATRIX_SUBTRACT = "matrix_subtract"

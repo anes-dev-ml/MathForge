@@ -275,6 +275,7 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.CANCEL_RATIONAL,
             Op.SUBSTITUTE,
             Op.DERIVATIVE_AT,
+            Op.SOLVE_RATIONAL,
             Op.NUMERIC_DEFINITE_INTEGRAL,
             Op.GRAPH_ANALYSIS,
             Op.GRAPH_DERIVATIVE,
@@ -499,4 +500,19 @@ def test_new_calculus_document_roundtrip_and_legacy_isolation(operation):
         with pytest.raises(SavedRequestError):
             decode_saved_request(
                 raw.replace(b'"document_version":9', f'"document_version":{version}'.encode())
+            )
+
+
+def test_rational_equation_document_roundtrip_and_legacy_isolation():
+    request = CalculationRequest("1/x=2", Op.SOLVE_RATIONAL)
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 10
+    assert decode_saved_request(raw) == request
+    assert protocol.decode_request(protocol.encode_request(request)) == request
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    for version in range(1, 10):
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(
+                raw.replace(b'"document_version":10', f'"document_version":{version}'.encode())
             )

@@ -150,23 +150,29 @@ class _RationalValue:
     denominator: Poly
 
 
-def simplify_rational(expression: str) -> tuple[Expr, str]:
-    """Cancel bounded rational functions while retaining original domain conditions."""
+def parse_rational(
+    expression: str, symbols: tuple[Symbol, ...] | None = None
+) -> tuple[_RationalValue, tuple[Poly, ...]]:
+    """Parse bounded rational arithmetic and retain original nonzero guards."""
     tree, source = parse_expression(expression, symbolic=True)
     names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     if not names <= ALLOWED_SYMBOLS:
         raise InvalidExpression("Supported variables: a, b, c, t, x, y and z.")
     if len(names) > MAX_VARIABLES:
         raise CalculationLimit(f"Use at most {MAX_VARIABLES} distinct variables.")
-    symbols = tuple(Symbol(name) for name in sorted(names or {"x"}))
+    if symbols is None:
+        symbols = tuple(Symbol(name) for name in sorted(names or {"x"}))
+    elif not names <= {str(symbol) for symbol in symbols}:
+        raise InvalidExpression("Expression contains an undeclared variable.")
     one = Poly(1, *symbols, domain=QQ)
-    restrictions: dict[str, None] = {}
+    restrictions: dict[str, Poly] = {}
 
     def require_nonzero(poly: Poly) -> None:
         if poly.is_zero:
             raise UndefinedExpression("Division by zero or an undefined power.")
         if poly.total_degree():
-            restrictions[str(poly.monic().as_expr())] = None
+            guard = _bounded(poly.monic())
+            restrictions[str(guard.as_expr())] = guard
             if sum(len(item) + 10 for item in restrictions) > 850:
                 raise CalculationLimit("Original domain conditions exceed the display limit.")
 
@@ -227,9 +233,14 @@ def simplify_rational(expression: str) -> tuple[Expr, str]:
                     return reduced(_power(a, p, symbols), _power(b, p, symbols))
         raise InvalidExpression("Use rational arithmetic with integer powers.")
 
-    result = visit(tree)
+    return visit(tree), tuple(restrictions.values())
+
+
+def simplify_rational(expression: str) -> tuple[Expr, str]:
+    """Cancel bounded rational functions while retaining original domain conditions."""
+    result, restrictions = parse_rational(expression)
     note = (
-        "Valid only where " + "; ".join(f"({item}) != 0" for item in restrictions) + "."
+        "Valid only where " + "; ".join(f"({item.as_expr()}) != 0" for item in restrictions) + "."
         if restrictions
         else ""
     )
