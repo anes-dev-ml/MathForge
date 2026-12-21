@@ -1961,3 +1961,101 @@ def test_equation_system_graph_transfer_is_atomic_when_capacity_is_insufficient(
     assert window._workspace == "equations"
     assert [row.expression.text() for row in graph.rows] == before
     assert "Graph is full" in window.statusBar().currentMessage()
+
+
+def test_matrix_workspace_dimensions_and_examples(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.matrices_nav.click()
+    picker = window.matrix_picker
+    fields = window.matrix_fields
+    assert not window.operation_choice.isVisible()
+    assert picker.buttons[Op.MATRIX_ADD].isChecked()
+    fields.a.columns.setValue(3)
+    assert not window.calculate_button.isEnabled()
+    assert "identical dimensions" in fields.compatibility.text()
+    picker.buttons[Op.MATRIX_MULTIPLY].click()
+    assert not window.calculate_button.isEnabled()
+    fields.b.rows.setValue(3)
+    assert window.calculate_button.isEnabled()
+    assert "2 × 2" in fields.compatibility.text()
+    picker.category_buttons[1].click()
+    assert picker.buttons[Op.DETERMINANT].isChecked()
+    assert not fields.b.isVisible()
+    assert not window.calculate_button.isEnabled()
+    picker.example.click()
+    assert window.calculate_button.isEnabled()
+    picker.category_buttons[2].click()
+    assert picker.buttons[Op.MATRIX_NULLSPACE].isChecked()
+    picker.example.click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.matrix_values
+    assert "Dimension 2" in window.result_note.text()
+
+
+def test_matrix_clipboard_and_result_reuse(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.matrices_nav.click()
+    fields = window.matrix_fields
+    QApplication.clipboard().setText("1\t2\n3\t4")
+    fields.a.paste()
+    assert fields.a.values() == (("1", "2"), ("3", "4"))
+    QApplication.clipboard().setText("1,2\n3")
+    fields.a.paste()
+    assert fields.a.values() == (("1", "2"), ("3", "4"))
+    assert "same number" in fields.a.message.text()
+    fields.a.transpose()
+    assert fields.a.values() == (("1", "3"), ("2", "4"))
+    fields.a.transpose()
+    window.matrix_picker.category_buttons[1].click()
+    window.matrix_picker.buttons[Op.INVERSE].click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window.result_stack.currentWidget() is window.matrix_result_table
+    assert window.matrix_result_table.item(1, 0).text() == "3/2"
+    window.matrix_copy_cells.click()
+    assert QApplication.clipboard().text() == "-2\t1\n3/2\t-1/2"
+    window.matrix_use_b.click()
+    assert fields.b.values() == (("-2", "1"), ("3/2", "-1/2"))
+    assert not window.copy_button.isEnabled()
+    window.matrix_picker.category_buttons[0].click()
+    window.matrix_picker.buttons[Op.MATRIX_MULTIPLY].click()
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.matrix_values == (("1", "0"), ("0", "1"))
+    window.matrix_use_a.click()
+    assert fields.a.values() == (("1", "0"), ("0", "1"))
+
+
+def test_matrix_power_history_and_narrow_layout(window):
+    from PySide6.QtWidgets import QBoxLayout
+
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.matrices_nav.click()
+    picker = window.matrix_picker
+    fields = window.matrix_fields
+    picker.buttons[Op.MATRIX_POWER].click()
+    picker.example.click()
+    picker.power.setValue(3)
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    entry = window._store.entries("history")[0]
+    assert entry.request.order == 3
+    assert window._result.matrix_values == (("37", "54"), ("81", "118"))
+    picker.power.setValue(4)
+    assert not window.copy_button.isEnabled()
+    window._restore_entry(entry)
+    assert picker.power.value() == 3
+    assert picker.buttons[Op.MATRIX_POWER].isChecked()
+    picker.buttons[Op.MATRIX_ADD].click()
+    fields.a.rows.setValue(6)
+    fields.a.columns.setValue(6)
+    fields.b.rows.setValue(6)
+    fields.b.columns.setValue(6)
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert fields.editors.direction() == QBoxLayout.Direction.TopToBottom
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0

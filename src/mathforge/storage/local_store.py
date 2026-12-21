@@ -104,6 +104,8 @@ def request_summary(request: CalculationRequest) -> str:
         )
     if workspace_for(operation) == "linear algebra":
         summary = f"A = {request.matrix_a}"
+        if operation is CalculationOperation.MATRIX_POWER:
+            summary += f"; power: {request.order}"
         return f"{summary}\nB = {request.matrix_b}" if request.matrix_b else summary
     summary = request.expression
     if operation is CalculationOperation.SUBSTITUTE:

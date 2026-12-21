@@ -19,7 +19,7 @@ from mathforge.engine.equations import EquationOperation, solve_equations
 from mathforge.engine.graph_analysis import GraphLandmark, analyze_graph
 from mathforge.engine.graph_calculus import GraphCalculusOperation, visual_calculus
 from mathforge.engine.graphing import GraphSeries, sample_graph
-from mathforge.engine.matrices import MatrixOperation, calculate_matrix
+from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
 from mathforge.engine.surfaces import SurfaceMesh, sample_surface
@@ -74,6 +74,14 @@ class CalculationOperation(StrEnum):
     RREF = "rref"
     EIGENVALUES = "eigenvalues"
     EIGENVECTORS = "eigenvectors"
+    MATRIX_TRACE = "matrix_trace"
+    MATRIX_POWER = "matrix_power"
+    MATRIX_CHARACTERISTIC = "matrix_characteristic"
+    MATRIX_NULLSPACE = "matrix_nullspace"
+    MATRIX_COLUMNSPACE = "matrix_columnspace"
+    MATRIX_ROWSPACE = "matrix_rowspace"
+    MATRIX_SOLVE = "matrix_solve"
+    MATRIX_LU = "matrix_lu"
     GRAPH = "graph"
     SURFACE = "surface"
     GRAPH_ANALYSIS = "graph_analysis"
@@ -126,6 +134,7 @@ class CalculationResult:
     graph_series: tuple[GraphSeries, ...] = ()
     graph_landmarks: tuple[GraphLandmark, ...] = ()
     surface: SurfaceMesh | None = None
+    matrix_values: tuple[tuple[str, ...], ...] = ()
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -262,7 +271,10 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             )
         elif request.operation.value in {operation.value for operation in MatrixOperation}:
             exact, note = calculate_matrix(
-                MatrixOperation(request.operation), request.matrix_a, request.matrix_b
+                MatrixOperation(request.operation),
+                request.matrix_a,
+                request.matrix_b,
+                order=request.order,
             )
         else:
             outcome = evaluate_calculus(
@@ -290,7 +302,16 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             else ""
         )
         tex = _format_optional(lambda: latex(exact), MAX_LATEX)
-        return CalculationResult(status, text, formatted, tex, note)
+        return CalculationResult(
+            status,
+            text,
+            formatted,
+            tex,
+            note,
+            matrix_values=rational_matrix_values(exact)
+            if request.operation.value in {op.value for op in MatrixOperation}
+            else (),
+        )
     except InvalidExpression as error:
         return CalculationResult(CalculationStatus.INVALID, str(error))
     except UndefinedExpression as error:

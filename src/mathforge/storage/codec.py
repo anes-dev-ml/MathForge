@@ -26,6 +26,7 @@ PIECEWISE_DOCUMENT_VERSION = 7
 ALGEBRA_DOCUMENT_VERSION = 8
 CALCULUS_DOCUMENT_VERSION = 9
 EQUATIONS_DOCUMENT_VERSION = 10
+MATRIX_DOCUMENT_VERSION = 11
 _Y_FIELDS = frozenset(("graph_y_lower", "graph_y_upper"))
 LEGACY_VERSION = 3
 _TEXT_FIELDS = (
@@ -95,6 +96,7 @@ def _request(
     algebra: bool = False,
     calculus: bool = False,
     equations: bool = False,
+    matrix: bool = False,
 ):
     polar = polar or piecewise
     parametric = parametric or polar
@@ -112,6 +114,19 @@ def _request(
         if calculus
         else frozenset(("solve_rational",))
         if equations
+        else frozenset(
+            (
+                "matrix_trace",
+                "matrix_power",
+                "matrix_characteristic",
+                "matrix_nullspace",
+                "matrix_columnspace",
+                "matrix_rowspace",
+                "matrix_solve",
+                "matrix_lu",
+            )
+        )
+        if matrix
         else frozenset(("graph",))
         if extended_graph or relations
         else _OPERATIONS
@@ -202,6 +217,16 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             CalculationOperation.NUMERIC_DEFINITE_INTEGRAL,
         )
         equations = not legacy and request.operation is CalculationOperation.SOLVE_RATIONAL
+        matrix = not legacy and request.operation.value in (
+            "matrix_trace",
+            "matrix_power",
+            "matrix_characteristic",
+            "matrix_nullspace",
+            "matrix_columnspace",
+            "matrix_rowspace",
+            "matrix_solve",
+            "matrix_lu",
+        )
         extended_graph = (
             not legacy
             and request.operation is CalculationOperation.GRAPH
@@ -219,6 +244,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 algebra=algebra,
                 calculus=calculus,
                 equations=equations,
+                matrix=matrix,
             )
         )
         payload = {key: payload[key] for key in (_FIELDS | _Y_FIELDS if relations else _FIELDS)}
@@ -234,6 +260,8 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 if calculus
                 else EQUATIONS_DOCUMENT_VERSION
                 if equations
+                else MATRIX_DOCUMENT_VERSION
+                if matrix
                 else POLAR_DOCUMENT_VERSION
                 if polar
                 else PARAMETRIC_DOCUMENT_VERSION
@@ -290,6 +318,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     ALGEBRA_DOCUMENT_VERSION,
                     CALCULUS_DOCUMENT_VERSION,
                     EQUATIONS_DOCUMENT_VERSION,
+                    MATRIX_DOCUMENT_VERSION,
                 )
             )
         ):
@@ -305,6 +334,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             algebra=not legacy and envelope[version_key] == ALGEBRA_DOCUMENT_VERSION,
             calculus=not legacy and envelope[version_key] == CALCULUS_DOCUMENT_VERSION,
             equations=not legacy and envelope[version_key] == EQUATIONS_DOCUMENT_VERSION,
+            matrix=not legacy and envelope[version_key] == MATRIX_DOCUMENT_VERSION,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise SavedRequestError("Invalid saved request.") from error

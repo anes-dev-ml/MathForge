@@ -8,7 +8,12 @@ from mathforge.application.calculator import (
 )
 from mathforge.application.calculator import CalculationRequest, calculate
 from mathforge.application.calculator import CalculationStatus as Status
-from mathforge.application.protocol import decode_request, encode_request
+from mathforge.application.protocol import (
+    decode_request,
+    decode_result,
+    encode_request,
+    encode_result,
+)
 from mathforge.engine.equations import EquationOperation, solve_equations
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix
 
@@ -245,3 +250,106 @@ def test_linear_solution_classification(expression, note):
     assert note in result.note
     if "Inconsistent" not in note:
         assert "exact substitution" in result.note
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected"),
+    [
+        (Op.MATRIX_TRACE, "5"),
+        (Op.MATRIX_POWER, "Matrix([[7, 10], [15, 22]])"),
+        (Op.MATRIX_CHARACTERISTIC, "lambda**2 - 5*lambda - 2"),
+        (Op.MATRIX_SOLVE, "Matrix([[1], [2]])"),
+    ],
+)
+def test_extended_matrix_operations(operation, expected):
+    result = calculate(
+        CalculationRequest("", operation, matrix_a=A, matrix_b=(("5",), ("11",)), order=2)
+    )
+    assert result.status is Status.EXACT
+    assert result.text == expected
+    assert result.note
+    assert result == decode_result(encode_result(result))
+
+
+def test_matrix_subspace_bases():
+    a = (("1", "2", "3"), ("2", "4", "6"))
+    exact = Matrix(a)
+    null, note = calculate_matrix(MatrixOperation.NULLSPACE, a)
+    assert null.shape == (3, 2)
+    assert exact * null == Matrix.zeros(2, 2)
+    assert null.rank() == 2
+    assert "Dimension 2" in note
+    column, _ = calculate_matrix(MatrixOperation.COLUMNSPACE, a)
+    assert column == Matrix([[1], [2]])
+    row, _ = calculate_matrix(MatrixOperation.ROWSPACE, a)
+    assert row.shape == (1, 3)
+    assert row.col_join(exact).rank() == 1
+    null, note = calculate_matrix(MatrixOperation.NULLSPACE, A)
+    assert null == Tuple()
+    assert "Dimension 0" in note
+
+
+def test_matrix_solve_rectangular_parametric_and_inconsistent():
+    solution, note = calculate_matrix(MatrixOperation.SOLVE, (("1", "2"),), (("3", "6"),))
+    assert solution.shape == (2, 2)
+    assert Matrix([[1, 2]]) * solution == Matrix([[3, 6]])
+    assert "Infinitely many" in note
+    assert len(solution.free_symbols) == 2
+    unique, note = calculate_matrix(MatrixOperation.SOLVE, (("1",), ("2",)), (("3",), ("6",)))
+    assert unique == Matrix([[3]])
+    assert "Unique solution" in note
+    inconsistent, note = calculate_matrix(MatrixOperation.SOLVE, (("1",), ("2",)), (("3",), ("7",)))
+    assert inconsistent == S.EmptySet
+    assert "Inconsistent" in note
+
+
+def test_lu_requires_pivoting_and_verifies_decomposition():
+    a = (("0", "2"), ("1", "3"))
+    (p, lower, upper), note = calculate_matrix(MatrixOperation.LU, a)
+    assert p != Matrix.eye(2)
+    assert p * Matrix(a) == lower * upper
+    assert lower.is_lower and upper.is_upper
+    assert "verified" in note
+
+
+def test_matrix_result_reuse_limits():
+    from mathforge.engine.matrices import reusable_matrix
+
+    result = calculate(CalculationRequest("", Op.INVERSE, matrix_a=A))
+    assert result.matrix_values == (("-2", "1"), ("3/2", "-1/2"))
+    assert reusable_matrix(result.matrix_values)
+    assert not reusable_matrix((("1/" + "9" * 65,),))
+    assert not reusable_matrix((("tau0",),))
+    assert not reusable_matrix((("1",), ("2", "3")))
+    large = calculate(CalculationRequest("", Op.MATRIX_POWER, matrix_a=(("10^60",),), order=2))
+    assert large.status is Status.EXACT
+    assert large.matrix_values
+    assert not reusable_matrix(large.matrix_values)
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "order"),
+    [
+        (Op.MATRIX_TRACE, (("1", "2"),), (), 1),
+        (Op.MATRIX_POWER, A, (), 0),
+        (Op.MATRIX_SOLVE, A, (("1",),), 1),
+        (Op.MATRIX_LU, (("1", "2"),), (), 1),
+    ],
+)
+def test_extended_matrix_invalid_dimensions(op, a, b, order):
+    assert (
+        calculate(CalculationRequest("", op, matrix_a=a, matrix_b=b, order=order)).status
+        is Status.INVALID
+    )
+
+
+def test_matrix_clipboard_rectangular_exact_cells():
+    from mathforge.engine.parsing import InvalidExpression, UndefinedExpression
+    from mathforge.ui.matrix_fields import parse_matrix_clipboard
+
+    assert parse_matrix_clipboard("1/3\t2\n3\t0.25") == (("1/3", "2"), ("3", "0.25"))
+    assert parse_matrix_clipboard("1,2\n3,4") == (("1", "2"), ("3", "4"))
+    with pytest.raises(InvalidExpression):
+        parse_matrix_clipboard("1,2\n3")
+    with pytest.raises(UndefinedExpression):
+        parse_matrix_clipboard("1/0")

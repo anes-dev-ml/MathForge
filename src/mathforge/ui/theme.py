@@ -180,6 +180,34 @@ def stylesheet() -> str:
         border: 1px solid {COLORS["border"]};
         border-radius: 12px;
     }}
+    QFrame#matrixEditor {{
+        background: {COLORS["panel"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 10px;
+    }}
+    QTableWidget#matrixInput, QTableWidget#matrixResult {{
+        background: {COLORS["input"]};
+        color: {COLORS["text"]};
+        border: 1px solid {COLORS["border"]};
+        gridline-color: {COLORS["border"]};
+        selection-background-color: {COLORS["selected"]};
+        selection-color: {COLORS["accent"]};
+        font-size: 16px;
+    }}
+    QTableWidget#matrixInput QHeaderView::section,
+    QTableWidget#matrixResult QHeaderView::section {{
+        background: {COLORS["sidebar"]};
+        color: {COLORS["muted"]};
+        border: 1px solid {COLORS["border"]};
+        padding: 3px;
+    }}
+    QLabel#matrixCompatibility {{
+        color: {COLORS["muted"]};
+    }}
+    QLabel#matrixCompatibility[compatible="false"] {{
+        color: {COLORS["accent"]};
+        font-weight: 600;
+    }}
     QLabel#fieldLabel {{
         font-weight: 600;
         color: {COLORS["text"]};
