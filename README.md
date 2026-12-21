@@ -511,3 +511,31 @@ Ambiguous concatenation such as `xy` or scientific-notation text `1e3`
 is rejected; use explicit multiplication or powers of ten.
 
 For graph renderer and sampling measurements, see [V2 graph benchmark](docs/V2_GRAPH_BENCHMARK.md).
+
+### Experimental fast 2D graph renderer
+
+Matplotlib remains the default. To try the integrated one-pixel Qt raster
+renderer in the normal Graph workspace, install the optional extra and set
+the startup environment variable in PowerShell:
+
+```powershell
+python -m pip install -e ".[gpu]"
+$env:MATHFORGE_GRAPH_RENDERER = "fast"
+python -m mathforge
+```
+
+The graph toolbar identifies the experimental backend. The graph calculation
+worker, sampled geometry, parameters, analysis and visual calculus are shared
+with the default backend. The 3D renderer is configured separately. Return to
+Matplotlib by closing the app and running:
+
+```powershell
+Remove-Item Env:MATHFORGE_GRAPH_RENDERER -ErrorAction SilentlyContinue
+python -m mathforge
+```
+
+Missing optional imports or renderer initialization runtime errors fall back to
+Matplotlib with an explanatory message. Fast rendering uses thinner,
+non-antialiased lines and different axis-label placement. It is opt-in while
+native Windows interaction, accuracy of inspection and visual quality are
+validated.

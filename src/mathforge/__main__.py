@@ -82,7 +82,10 @@ def _launch_desktop(smoke_report: Path | None) -> int:
             "Local database unavailable. This session is temporary; existing data was not replaced."
         )
     window = MainWindow(
-        store, warning, prefer_gpu=os.environ.get("MATHFORGE_SURFACE_RENDERER") == "gpu"
+        store,
+        warning,
+        prefer_gpu=os.environ.get("MATHFORGE_SURFACE_RENDERER") == "gpu",
+        prefer_fast_graph=os.environ.get("MATHFORGE_GRAPH_RENDERER") == "fast",
     )
     window.show()
     return app.exec()
