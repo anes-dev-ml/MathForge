@@ -247,3 +247,53 @@ def test_invalid_graph_landmark(field, value):
     data["graph_landmarks"] = [item]
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+def test_graph_session_cli_framing_operation_allowlist_and_eof():
+    from mathforge.application.calculator import calculate
+    from mathforge.application.protocol import (
+        MAX_REQUEST_BYTES,
+        MAX_RESPONSE_BYTES,
+        decode_graph_frame,
+        encode_graph_frame,
+    )
+
+    requests = (
+        CalculationRequest("", CalculationOperation.GRAPH, graph_functions=("x",)),
+        CalculationRequest("x^2", CalculationOperation.GRAPH_DERIVATIVE),
+        CalculationRequest("2+3"),
+    )
+    input_bytes = b"".join(
+        encode_graph_frame(i, encode_request(request), MAX_REQUEST_BYTES)
+        for i, request in enumerate(requests, 1)
+    )
+    process = subprocess.run(
+        [sys.executable, "-I", "-m", "mathforge", "--graph-worker"],
+        input=input_bytes,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    frames = process.stdout.splitlines(keepends=True)
+    assert len(frames) == 3
+    results = [
+        decode_result(decode_graph_frame(frame, i, MAX_RESPONSE_BYTES))
+        for i, frame in enumerate(frames, 1)
+    ]
+    assert results[:2] == [calculate(request) for request in requests[:2]]
+    assert results[2].status is Status.INVALID
+    assert not process.stderr
+
+
+def test_graph_session_rejects_invalid_sequence_and_oversized_frame():
+    from mathforge.application.protocol import MAX_REQUEST_BYTES
+
+    for bad in (b"2:{}\n", b"1:" + b"x" * (MAX_REQUEST_BYTES + 1) + b"\n"):
+        process = subprocess.run(
+            [sys.executable, "-I", "-m", "mathforge", "--graph-worker"],
+            input=bad,
+            capture_output=True,
+            timeout=10,
+        )
+        assert process.returncode == 2
+        assert not process.stdout

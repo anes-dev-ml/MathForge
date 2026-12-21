@@ -7,8 +7,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from mathforge.application.calculator import CalculationOperation, CalculationRequest
-from mathforge.application.protocol import decode_result, encode_request
+from mathforge.application.calculator import CalculationOperation, CalculationRequest, calculate
+from mathforge.application.protocol import (
+    MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
+    decode_graph_frame,
+    decode_result,
+    encode_graph_frame,
+    encode_request,
+)
 
 
 def main() -> None:
@@ -47,6 +54,35 @@ def main() -> None:
             if result.text != expected:
                 raise RuntimeError(f"Standalone worker {request.operation} failed: {result}")
             print(f"Standalone worker {request.operation}: passed", flush=True)
+
+        graph_requests = (
+            CalculationRequest(
+                "",
+                CalculationOperation.GRAPH,
+                graph_functions=("sin(x)", "x^2+y^2=5"),
+            ),
+            CalculationRequest("sin(x)", CalculationOperation.GRAPH_DERIVATIVE),
+        )
+        graph_response = subprocess.run(
+            [str(worker), "--graph-worker"],
+            input=b"".join(
+                encode_graph_frame(i, encode_request(request), MAX_REQUEST_BYTES)
+                for i, request in enumerate(graph_requests, 1)
+            ),
+            capture_output=True,
+            timeout=40,
+            cwd=directory,
+            env=env,
+            check=True,
+        )
+        frames = graph_response.stdout.splitlines(keepends=True)
+        if len(frames) != len(graph_requests):
+            raise RuntimeError("Frozen graph worker returned an unexpected frame count.")
+        for i, (frame, request) in enumerate(zip(frames, graph_requests, strict=True), 1):
+            result = decode_result(decode_graph_frame(frame, i, MAX_RESPONSE_BYTES))
+            if result != calculate(request):
+                raise RuntimeError("Frozen graph worker returned an unexpected result.")
+        print("Reusable frozen graph worker: passed", flush=True)
 
         verify_gui(executable, report, version, env)
 

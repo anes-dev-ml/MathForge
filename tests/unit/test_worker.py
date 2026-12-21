@@ -230,3 +230,199 @@ def test_explicit_worker_timeout_overrides_extended_budget(app, monkeypatch):
         assert results[0].status is Status.TIMEOUT
     finally:
         worker.shutdown()
+
+
+def graph_request(lo=-10, hi=10):
+    from mathforge.application.calculator import CalculationOperation
+
+    return CalculationRequest(
+        "",
+        CalculationOperation.GRAPH,
+        graph_functions=("sin(x)", "x^2+y^2=5"),
+        graph_lower=lo,
+        graph_upper=hi,
+    )
+
+
+def inject_graph(monkeypatch, program):
+    monkeypatch.setattr(module, "graph_worker_command", lambda: (sys.executable, ["-c", program]))
+
+
+def test_graph_reuses_child_for_changed_requests_then_releases_for_calculator(app):
+    from mathforge.application.calculator import CalculationOperation, calculate
+
+    worker = CalculationWorker(reuse_graph=True)
+    results = []
+    worker.finished.connect(results.append)
+    requests = [
+        graph_request(),
+        graph_request(13, 25),
+        CalculationRequest("sin(x)", CalculationOperation.GRAPH_DERIVATIVE),
+        CalculationRequest("", CalculationOperation.GRAPH_ANALYSIS, graph_functions=("x", "x^2")),
+    ]
+    try:
+        for index, request in enumerate(requests, 1):
+            assert worker.start(request)
+            assert not worker.start(request)
+            wait_for_result(results, index)
+            assert results[-1] == calculate(request)
+            assert not worker.busy
+            if index == 1:
+                child = worker._process
+                pid = child.processId()
+            else:
+                assert worker._process is child
+                assert worker._process.processId() == pid
+        assert worker.start(CalculationRequest("2+3"))
+        wait_for_result(results, 5)
+        assert results[-1].text == "5"
+        assert worker._process is None
+    finally:
+        worker.shutdown()
+
+
+def test_graph_worker_recycles_after_bounded_jobs_and_idle(app, monkeypatch):
+    monkeypatch.setattr(module, "GRAPH_WORKER_MAX_JOBS", 2)
+    worker = CalculationWorker(reuse_graph=True)
+    worker._idle.setInterval(100)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(graph_request())
+        wait_for_result(results)
+        child = worker._process
+        assert child is not None and not worker.busy
+        worker.start(graph_request(0, 20))
+        wait_for_result(results, 2)
+        assert worker._process is None
+        worker.start(graph_request())
+        wait_for_result(results, 3)
+        assert worker._process is not child
+        QTest.qWait(180)
+        assert worker._process is None and not worker.busy
+        assert len(results) == 3
+    finally:
+        worker.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("program", "status"),
+    [
+        ("import sys; sys.stdin.buffer.readline(); print('2:{}', flush=True)", Status.FAILED),
+        (
+            "import sys; sys.stdin.buffer.readline(); print('1:{}'.format('{}'), flush=True)",
+            Status.FAILED,
+        ),
+        ("import sys; sys.stdin.buffer.readline(); sys.stdout.write('1:partial')", Status.FAILED),
+        (
+            f"import sys; sys.stdin.buffer.readline(); print('x'*{MAX_RESPONSE_BYTES + 5})",
+            Status.LIMIT,
+        ),
+        (
+            "import sys; sys.stdin.buffer.readline(); "
+            f"sys.stderr.write('x'*{MAX_STDERR_BYTES + 1})",
+            Status.LIMIT,
+        ),
+    ],
+)
+def test_graph_worker_fault_retires_and_recovers(app, monkeypatch, program, status):
+    original = module.graph_worker_command
+    inject_graph(monkeypatch, program)
+    worker = CalculationWorker(reuse_graph=True)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(graph_request())
+        wait_for_result(results)
+        assert results[0].status is status
+        assert worker._process is None and not worker.busy
+        monkeypatch.setattr(module, "graph_worker_command", original)
+        worker.start(graph_request())
+        wait_for_result(results, 2)
+        assert results[-1].status is Status.APPROXIMATE
+    finally:
+        worker.shutdown()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_graph_worker_second_job_cancel_or_timeout_restarts(app, monkeypatch, cancel):
+    from mathforge.application.calculator import calculate
+    from mathforge.application.protocol import encode_graph_frame, encode_result
+
+    first = encode_graph_frame(1, encode_result(calculate(graph_request())), MAX_RESPONSE_BYTES)
+    original = module.graph_worker_command
+    program = (
+        "import sys,time; sys.stdin.buffer.readline(); "
+        f"sys.stdout.buffer.write({first!r}); sys.stdout.buffer.flush(); "
+        "sys.stdin.buffer.readline(); time.sleep(5)"
+    )
+    inject_graph(monkeypatch, program)
+    worker = CalculationWorker(reuse_graph=True, timeout_ms=1500)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(graph_request())
+        wait_for_result(results)
+        assert results[0].status is Status.APPROXIMATE
+        child = worker._process
+        worker.start(graph_request(20, 30))
+        assert worker._process is child
+        if cancel:
+            worker.cancel()
+            worker.cancel()
+        wait_for_result(results, 2)
+        assert results[-1].status is (Status.CANCELLED if cancel else Status.TIMEOUT)
+        assert worker._process is None
+        monkeypatch.setattr(module, "graph_worker_command", original)
+        worker.start(graph_request())
+        wait_for_result(results, 3)
+        assert results[-1].status is Status.APPROXIMATE
+        assert worker._process is not child
+    finally:
+        worker.shutdown()
+
+
+def test_graph_idle_crash_and_shutdown_do_not_emit_results(app):
+    worker = CalculationWorker(reuse_graph=True)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(graph_request())
+        wait_for_result(results)
+        worker._process.kill()
+        QTest.qWait(150)
+        assert worker._process is None and not worker.busy
+        assert len(results) == 1
+        worker.start(graph_request())
+        wait_for_result(results, 2)
+        assert worker._process is not None
+        worker.shutdown()
+        QTest.qWait(100)
+        assert worker._process is None and not worker.busy
+        assert len(results) == 2
+        assert not worker.start(graph_request())
+    finally:
+        worker.shutdown()
+
+
+def test_graph_memory_budget(app):
+    worker = CalculationWorker(reuse_graph=True, memory_bytes=1)
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        worker.start(graph_request())
+        wait_for_result(results)
+        assert results[0].status is Status.LIMIT
+        assert worker._process is None
+    finally:
+        worker.shutdown()
+
+
+def test_graph_worker_dispatch_commands(monkeypatch):
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert module.graph_worker_command() == (
+        sys.executable,
+        ["-I", "-m", "mathforge", "--graph-worker"],
+    )
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert module.graph_worker_command() == (module.worker_command()[0], ["--graph-worker"])

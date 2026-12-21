@@ -81,7 +81,7 @@ class MainWindow(QMainWindow):
         self._workspace = ""
         self._drafts: dict[str, WorkspaceDraft] = {}
         self._result: CalculationResult | None = None
-        self._worker = CalculationWorker(self)
+        self._worker = CalculationWorker(self, reuse_graph=True)
         self._worker.finished.connect(self._show_result)
         self.setWindowTitle("MathForge")
         self.resize(
@@ -342,6 +342,8 @@ class MainWindow(QMainWindow):
                 self._result,
                 self.expression_input.cursorPosition(),
             )
+        if workspace != "graphing":
+            self._worker.release_idle()
         self._workspace = workspace
         self.graph_workspace.set_active(workspace == "graphing")
         self.navigation.focus_workspace(workspace)
