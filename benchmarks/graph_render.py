@@ -1,8 +1,8 @@
 """Reproducible source-mode graph sampling and renderer benchmark.
 
 Run with QT_QPA_PLATFORM=offscreen on Linux or on a desktop session on Windows.
-PyQtGraph is optional and must be installed separately in a benchmark environment;
-it is not a MathForge dependency. No GUI or timing assertions enter unit tests.
+PyQtGraph comparison is optional (install the GPU extra to include it).
+No benchmark timing assertions enter unit tests.
 """
 
 import argparse
@@ -88,6 +88,51 @@ def pyqtgraph_benchmark(pg, xs, ys, frames):
     return result
 
 
+def production_canvas_benchmark(frames):
+    """Measure actual GraphCanvas pan, trace and viewport-independent draws."""
+    from mathforge.ui.graph_canvas import GraphCanvas
+
+    canvas = GraphCanvas()
+    canvas.resize(WIDTH, HEIGHT)
+    xs = np.linspace(-12, 12, 2000)
+    for index, color in enumerate(("#A5A6FF", "#6ED6A0", "#75C9F0", "#F5BE76")):
+        points = tuple(zip(xs, np.sin((index + 1) * xs), strict=True))
+        canvas.set_curve(index, (points,), color)
+    canvas.set_view((-5, 5), (-2, 2), notify=False)
+    canvas.show()
+    QApplication.processEvents()
+
+    def pan(index):
+        shift = (index % 10) * 0.1
+        canvas.set_view((-5 + shift, 5 + shift), (-2, 2), notify=False)
+        canvas.grab()
+
+    def trace(index):
+        canvas.trace_at(0, -3 + (index % 10) * 0.6)
+        canvas.grab()
+
+    try:
+        return {
+            "environment": {
+                "platform": platform.platform(),
+                "python": platform.python_version(),
+                "qt": importlib.metadata.version("PySide6"),
+                "matplotlib": importlib.metadata.version("matplotlib"),
+                "numpy": np.__version__,
+                "qt_platform": QApplication.platformName(),
+                "canvas_logical_pixels": [canvas.width(), canvas.height()],
+                "device_pixel_ratio": canvas.device_pixel_ratio,
+                "frames": frames,
+            },
+            "curves": 4,
+            "points_per_curve": len(xs),
+            "pan": timings(pan, frames),
+            "trace": timings(trace, frames),
+        }
+    finally:
+        canvas.close()
+
+
 def sample_benchmark(expressions, lower, upper):
     request = CalculationRequest(
         "",
@@ -127,10 +172,14 @@ def sample_benchmark(expressions, lower, upper):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=12)
+    parser.add_argument("--production-only", action="store_true")
     args = parser.parse_args()
     if args.frames < 3:
         parser.error("At least three measured frames are required.")
     app = QApplication.instance() or QApplication([])
+    if args.production_only:
+        print(json.dumps(production_canvas_benchmark(args.frames), indent=2))
+        return
     try:
         import pyqtgraph as pg
     except ImportError:
@@ -164,6 +213,7 @@ def main():
             "frames": args.frames,
         },
         "render": rows,
+        "production_canvas": production_canvas_benchmark(args.frames),
         "sample": [
             sample_benchmark(("sin(x)",), -10, 10),
             sample_benchmark(("sin(x)", "cos(x)", "tan(x)", "exp(x)"), -10, 10),

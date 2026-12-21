@@ -71,6 +71,11 @@ class GraphCanvas(FigureCanvasQTAgg):
             bbox={"boxstyle": "round,pad=0.45", "fc": COLORS["panel"], "ec": COLORS["border"]},
         )
         self.annotation.set_visible(False)
+        # Pins are composited over a clean static graph after every full draw.
+        self.marker.set_animated(True)
+        self.annotation.set_animated(True)
+        self._pin_background = None
+        self.mpl_connect("draw_event", self._cache_pin_background)
         self._position_axes()
         ax.callbacks.connect("xlim_changed", self._view_changed)
         ax.callbacks.connect("ylim_changed", self._view_changed)
@@ -78,16 +83,15 @@ class GraphCanvas(FigureCanvasQTAgg):
         self.mpl_connect("button_release_event", self._release)
         self.mpl_connect("motion_notify_event", self._move)
         self.mpl_connect("scroll_event", self._scroll)
-        self.mpl_connect("resize_event", lambda _: self.clear_pin())
+        self.mpl_connect("resize_event", self._resize_pin_background)
 
     def _position_axes(self):
         ax = self.axes
-        ax.spines["left"].set_position(
-            ("data", 0) if ax.get_xlim()[0] < 0 < ax.get_xlim()[1] else ("outward", 0)
-        )
-        ax.spines["bottom"].set_position(
-            ("data", 0) if ax.get_ylim()[0] < 0 < ax.get_ylim()[1] else ("outward", 0)
-        )
+        for name, limits in (("left", ax.get_xlim()), ("bottom", ax.get_ylim())):
+            position = ("data", 0) if limits[0] < 0 < limits[1] else ("outward", 0)
+            # set_position resets axis ticks, even for an identical position.
+            if ax.spines[name].get_position() != position:
+                ax.spines[name].set_position(position)
 
     def _view_changed(self, _axes):
         if not self._changing:
@@ -113,8 +117,10 @@ class GraphCanvas(FigureCanvasQTAgg):
             return
         self._changing = True
         try:
-            self.axes.set_xlim(*xlim)
-            self.axes.set_ylim(*ylim)
+            if xlim != self.axes.get_xlim():
+                self.axes.set_xlim(*xlim)
+            if ylim != self.axes.get_ylim():
+                self.axes.set_ylim(*ylim)
             self._position_axes()
             self.clear_pin()
             self.draw_idle()
@@ -238,9 +244,37 @@ class GraphCanvas(FigureCanvasQTAgg):
         for key in list(self._artists):
             self.remove_curve(key)
 
+    def _resize_pin_background(self, _event):
+        self._pin_background = None
+        self.clear_pin()
+
+    def _draw_pin_artists(self):
+        if self.annotation.get_visible():
+            self.axes.draw_artist(self.marker)
+            self.axes.draw_artist(self.annotation)
+
+    def _cache_pin_background(self, _event):
+        # A save can draw at a different DPI and includes animated artists.
+        if self.is_saving():
+            self._pin_background = None
+            return
+        self._pin_background = self.copy_from_bbox(self.figure.bbox)
+        self._draw_pin_artists()
+
+    def _redraw_pin(self):
+        # A pending static change must be rendered before reusing the background.
+        if self._pin_background is None or self.figure.stale or self._draw_pending:
+            self.draw_idle()
+            return
+        self.restore_region(self._pin_background)
+        self._draw_pin_artists()
+        # Annotation can extend beyond the axes; repaint the full figure.
+        self.blit(self.figure.bbox)
+
     def clear_pin(self):
-        self.marker.set_data([], [])
-        self.annotation.set_visible(False)
+        if self.annotation.get_visible():
+            self.marker.set_data([], [])
+            self.annotation.set_visible(False)
 
     def set_landmarks(self, points):
         self.clear_pin()
@@ -275,7 +309,7 @@ class GraphCanvas(FigureCanvasQTAgg):
         self.annotation.set_ha("right" if right else "left")
         self.annotation.set_va("top" if top else "bottom")
         self.annotation.set_visible(True)
-        self.draw_idle()
+        self._redraw_pin()
 
     def pin_nearest(self, px, py, radius=12, *, landmarks=True, selected_key=None):
         """Project a click onto a returned polyline, never across separate segments."""
@@ -323,7 +357,7 @@ class GraphCanvas(FigureCanvasQTAgg):
             )
             self._show_pin(x, y, color, f"{label} ({x:.6g}, {y:.6g})")
             return key, x, y
-        self.draw_idle()
+        self._redraw_pin()
         return None
 
     def trace_at(self, key, x):
@@ -337,7 +371,7 @@ class GraphCanvas(FigureCanvasQTAgg):
                 self._show_pin(x, y, line.get_color(), f"≈ ({x:.6g}, {y:.6g})")
                 return x, y
         self.clear_pin()
-        self.draw_idle()
+        self._redraw_pin()
         return None
 
     def _press(self, event):

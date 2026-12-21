@@ -270,3 +270,54 @@ with these expressions, including `(x-y)/(x-y)`, `tan(x)`,
 clip/fit, scroll to both zoom limits, try Ctrl+wheel, and reset.
 Check native GPU memory and completed frame rates before considering a
 default-renderer change. No frozen-build or CI workflow change was made.
+
+## 2D-01 — remove redundant axis work and cache trace overlays
+
+The actual production GraphCanvas was added to the benchmark, rather than
+relying solely on a generic retained-artist prototype. It pans four
+2,000-point sine curves and moves a pin along a sampled curve; each
+measured frame ends with a synchronous widget grab.
+
+```powershell
+python benchmarks/graph_render.py --production-only --frames 30
+```
+
+On the Linux Qt offscreen source-mode environment (Python 3.12,
+Matplotlib 3.10.3, PySide6 6.8.3, NumPy 2.2.6; 960 × 600 logical pixels,
+two warmups and 30 measured frames), the matched before/after run gave:
+
+| Interaction | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+|---|---:|---:|
+| Pan | 45.47 / 77.48 | 25.30 / 27.72 |
+| Trace | 23.08 / 25.38 | 2.09 / 3.69 |
+
+These are exploratory measurements, not native display frame rates.
+A second 60-frame run while the full test suite was starting also showed
+improvement, but shared CPU load makes those measurements unsuitable for
+a precise speedup claim.
+
+Two renderer changes explain the improvement:
+
+- A spine position change resets Matplotlib ticks. Keep the current
+  spine position unless the viewport crosses zero; skip identical axis
+  limit updates. Real viewport changes still redraw all labels and grid
+  lines and notify the workspace as before.
+- Keep a single clean full-figure raster background after a normal draw.
+  Trace and pin updates restore that background and draw only the marker
+  and annotation. Full-figure repaint avoids clipping a label that
+  extends beyond the axes. The cache is refreshed after scene/viewport
+  changes and invalidated on resize or saving; pending redraws take
+  precedence. The tradeoff is one additional RGBA buffer at current
+  physical-pixel resolution.
+
+Tests verify pixel-for-pixel agreement between the cached and full draw
+paths, removal of the overlay at a discontinuity, and cache refresh on
+curve recolor, viewport changes and resize. They also verify that
+spines move only when their origin visibility changes.
+
+Sampling, worker scheduling, region/endpoint geometry and the 3D
+renderer are unchanged. The 33 ms p95 pan goal was met in the initial
+offscreen run, but still requires native Windows measurement, including
+multiple DPI settings and sustained viewport/worker interaction. The
+next step is measuring the remaining sampler/worker cost separately
+from rendering before selecting a different 2D backend.
