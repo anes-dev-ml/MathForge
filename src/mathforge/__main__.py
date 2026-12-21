@@ -14,6 +14,11 @@ def application_icon_path() -> Path:
     return Path(mathforge.__file__).resolve().parent / "assets" / "mathforge.ico"
 
 
+def prefer_fast_graph() -> bool:
+    """Use the qualified Qt raster backend unless Matplotlib is explicitly requested."""
+    return os.environ.get("MATHFORGE_GRAPH_RENDERER", "fast").strip().lower() != "matplotlib"
+
+
 def main() -> int:
     """Dispatch worker mode before importing Qt; otherwise launch the desktop."""
     if sys.argv[1:] in (["--worker"], ["--graph-worker"]):
@@ -66,7 +71,7 @@ def _launch_desktop(smoke_report: Path | None) -> int:
     if smoke_report is not None:
         from mathforge.ui.release_smoke import run_smoke
 
-        return run_smoke(app, smoke_report)
+        return run_smoke(app, smoke_report, prefer_fast_graph=prefer_fast_graph())
 
     warning = ""
     try:
@@ -85,7 +90,7 @@ def _launch_desktop(smoke_report: Path | None) -> int:
         store,
         warning,
         prefer_gpu=os.environ.get("MATHFORGE_SURFACE_RENDERER") == "gpu",
-        prefer_fast_graph=os.environ.get("MATHFORGE_GRAPH_RENDERER") == "fast",
+        prefer_fast_graph=prefer_fast_graph(),
     )
     window.show()
     return app.exec()

@@ -367,12 +367,13 @@ class GraphWorkspace(QWidget):
 
                 self.canvas = PyQtGraphPreview(fast=True)
                 self._buffer_navigation = True
-                renderer_message = "Experimental fast 2D renderer · Qt raster"
+                renderer_message = "Fast 2D renderer · Qt raster"
             except (ImportError, RuntimeError) as error:
                 self.canvas = GraphCanvas()
                 renderer_message = f"Using Matplotlib: fast renderer unavailable ({error})."
         else:
             self.canvas = GraphCanvas()
+            renderer_message = "Matplotlib 2D renderer"
         # Legacy Matplotlib inspection attributes; workspace logic uses get_view.
         self.axes = getattr(self.canvas, "axes", None)
         self.figure = getattr(self.canvas, "figure", None)

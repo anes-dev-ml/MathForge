@@ -5,7 +5,8 @@ import time
 import traceback
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QGraphicsPathItem
 
 from mathforge.storage.local_store import PreviewStore
 from mathforge.ui.main_window import MainWindow
@@ -26,14 +27,14 @@ def _require(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-def run_smoke(app: QApplication, report: Path) -> int:
+def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True) -> int:
     """Exercise the actual GUI, Qt rendering, worker pipes and local storage."""
     window = None
     checks = []
     error = None
     failure_traceback = None
     try:
-        window = MainWindow(PreviewStore(":memory:"))
+        window = MainWindow(PreviewStore(":memory:"), prefer_fast_graph=prefer_fast_graph)
         window.show()
         app.processEvents()
         _require(not app.windowIcon().pixmap(32, 32).isNull(), "Application icon missing.")
@@ -64,11 +65,48 @@ def run_smoke(app: QApplication, report: Path) -> int:
 
         window.graph_nav.click()
         graph = window.graph_workspace
+        # A silent fallback is fine for normal startup, never for a packaging gate.
+        _require(
+            graph._buffer_navigation == prefer_fast_graph, "Requested 2D renderer unavailable."
+        )
+        fast = prefer_fast_graph
+
+        def has_curve(key):
+            return bool(graph.canvas._items.get(key) if fast else graph.canvas._artists.get(key))
+
+        def has_region(key):
+            if fast:
+                return any(
+                    isinstance(item, QGraphicsPathItem) for item in graph.canvas._items.get(key, ())
+                )
+            return bool(graph.canvas._region_artists.get(key))
+
+        def dashed(key):
+            if fast:
+                from pyqtgraph import PlotDataItem
+
+                return any(
+                    isinstance(item, PlotDataItem)
+                    and item.opts["pen"].style() == Qt.PenStyle.DashLine
+                    for item in graph.canvas._items.get(key, ())
+                )
+            return graph.canvas._artists[key][0].get_linestyle() == "--"
+
+        def endpoint_count(key):
+            if fast:
+                from pyqtgraph import ScatterPlotItem
+
+                return sum(
+                    isinstance(item, ScatterPlotItem) for item in graph.canvas._items.get(key, ())
+                )
+            return len(graph.canvas._endpoint_artists[key])
+
         graph.inputs[0].setText("1/x")
         graph.plot_button.click()
         _wait(app, lambda: graph._result is not None)
         _require(len(graph._result.graph_series[0].segments) == 2, "Graph discontinuity lost.")
-        checks.append("graph worker and QtAgg")
+        checks.append("graph worker and " + ("Qt raster" if fast else "QtAgg"))
+        graph.live.setChecked(False)
         graph.inputs[0].setText("sin(192*pi*x)")
         graph.lower.setValue(-1)
         graph.upper.setValue(1)
@@ -109,7 +147,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
             half_plane.relation == ">" and half_plane.regions, "Strict inequality region missing."
         )
         _require(
-            graph.canvas._artists[graph.rows[1].key][0].get_linestyle() == "--",
+            dashed(graph.rows[1].key),
             "Strict inequality boundary must be dashed.",
         )
         checks.append("implicit relation and inequality worker")
@@ -133,7 +171,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
         panel.run.click()
         _wait(app, lambda: not graph._busy)
         _require(
-            "8/3" in panel.output.text() and graph.canvas._region_artists[-1],
+            "8/3" in panel.output.text() and has_region(-1),
             "Visual integral result or region missing.",
         )
         graph.inputs[0].setText("x")
@@ -149,7 +187,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
         panel.run.click()
         _wait(app, lambda: not graph._busy)
         _require(
-            panel.output.text() == "Area between curves: 1/6" and graph.canvas._region_artists[-1],
+            panel.output.text() == "Area between curves: 1/6" and has_region(-1),
             "Area between curves result or region missing.",
         )
         checks.append("visual calculus worker and overlays")
@@ -174,7 +212,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
             curve.relation == "polar"
             and curve.segments[0][0] == (-2, 0)
             and abs(curve.segments[0][-1][0] - 2) < 1e-9
-            and graph.canvas._artists[graph.rows[0].key],
+            and has_curve(graph.rows[0].key),
             "Polar worker or negative-radius canvas failed.",
         )
         checks.append("polar curve worker and canvas")
@@ -185,7 +223,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
         _require(
             curve.relation == "piecewise"
             and curve.endpoints == ((0, 0, False), (0, 1, True))
-            and len(graph.canvas._endpoint_artists[graph.rows[0].key]) == 2,
+            and endpoint_count(graph.rows[0].key) == 2,
             "Piecewise branch or endpoint rendering failed.",
         )
         checks.append("piecewise graph worker and endpoints")
@@ -201,7 +239,7 @@ def run_smoke(app: QApplication, report: Path) -> int:
         _require(
             graph.parameters["a"].value() == 10
             and graph._result is not None
-            and graph.canvas._artists[graph.rows[0].key]
+            and has_curve(graph.rows[0].key)
             and len(window._store.entries("history")) == history_count,
             "Parameter animation or history isolation failed.",
         )
