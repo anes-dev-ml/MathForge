@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from itertools import count
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
@@ -48,7 +49,7 @@ from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.engine.piecewise import is_piecewise, normalize_piecewise
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS, GraphCalculusPanel
 from mathforge.ui.graph_canvas import GraphCanvas
-from mathforge.ui.parameter_animation import AnimationDialog, AnimationSettings
+from mathforge.ui.parameter_animation import AnimationDialog, ParameterState
 from mathforge.ui.theme import COLORS
 
 CURVE_COLORS = (
@@ -74,6 +75,7 @@ class GraphRow(QFrame):
     def __init__(self, key, index, text=""):
         super().__init__()
         self.key = key
+        self.parameter_state: ParameterState | None = None
         self.setObjectName("card")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
@@ -92,6 +94,8 @@ class GraphRow(QFrame):
         self.remove_button.setObjectName("graphSmallButton")
         self.remove_button.setAccessibleName("Remove function")
         self.remove_button.setToolTip("Remove function")
+        self.row_label = QLabel(f"f{index + 1}")
+        header.addWidget(self.row_label)
         header.addWidget(self.visible_curve)
         header.addWidget(self.color, 1)
         header.addWidget(self.remove_button)
@@ -156,6 +160,12 @@ class GraphWorkspace(QWidget):
         self._request: CalculationRequest | None = None
         self._result: CalculationResult | None = None
         self._queued_manual = False
+        self._superseding = False
+        self._analysis_cache = None
+        self._analysis_pending = False
+        self._analysis_view_only = False
+        self._analysis_inputs_valid = False
+        self._displayed_landmarks = ()
         self._calculus_keys = []
         self._cancelled = False
         self._keys = count()
@@ -169,7 +179,7 @@ class GraphWorkspace(QWidget):
         self._playing = False
         self._animation_advancing = False
         self._animation_direction = 1
-        self.animation_settings = {name: AnimationSettings() for name in "abc"}
+        self._shared_parameters = ParameterState()
         self.animation_timer = QTimer(self)
         self.animation_timer.setSingleShot(True)
         self.animation_timer.timeout.connect(self._advance_animation)
@@ -187,6 +197,7 @@ class GraphWorkspace(QWidget):
         self.live.toggled.connect(self._live_toggled)
         top.addWidget(self.live)
         self.analyze_button = QPushButton("Analyze")
+        self.analyze_button.setCheckable(True)
         self.analyze_button.setToolTip(
             "Find roots, intersections and interior extrema of all visible plotted functions"
         )
@@ -262,24 +273,51 @@ class GraphWorkspace(QWidget):
 
         self.parameter_toggle = QPushButton("Parameters  a, b, c")
         self.parameter_toggle.setCheckable(True)
+        self.parameter_toggle.setToolTip(
+            "Default values: a=1, b=1, c=0; choose shared or independent scope"
+        )
         left.addWidget(self.parameter_toggle)
         self.parameter_panel = QFrame()
         self.parameter_panel.hide()
         parameter_layout = QGridLayout(self.parameter_panel)
         parameter_layout.setContentsMargins(2, 2, 2, 2)
+        self.parameter_scope = QComboBox()
+        self.parameter_scope.addItem("Shared parameters", None)
+        self.parameter_scope.setAccessibleName("Parameter scope")
+        self.parameter_scope.currentIndexChanged.connect(self._parameter_scope_changed)
+        parameter_layout.addWidget(self.parameter_scope, 0, 0, 1, 3)
+        self.parameter_independent = QCheckBox("Independent values")
+        self.parameter_independent.setToolTip("Give this expression its own a, b and c")
+        self.parameter_independent.toggled.connect(self._set_parameter_independent)
+        self.parameter_independent.hide()
+        parameter_layout.addWidget(self.parameter_independent, 1, 0, 1, 3)
         self.parameters = {}
-        for index, (name, value) in enumerate((("a", 1), ("b", 1), ("c", 0))):
+        self.parameter_values = {}
+        for index, (name, value) in enumerate((("a", 1), ("b", 1), ("c", 0)), 2):
             slider = QSlider(Qt.Orientation.Horizontal)
             slider.setRange(-100, 100)
             slider.setValue(value * 10)
             slider.setAccessibleName(f"Parameter {name}")
-            value_label = QLabel(f"{value:g}")
+            value_box = QDoubleSpinBox()
+            value_box.setDecimals(1)
+            value_box.setRange(-10, 10)
+            value_box.setSingleStep(0.1)
+            value_box.setValue(value)
+            value_box.setKeyboardTracking(False)
+            value_box.setAccessibleName(f"Parameter {name} value")
             parameter_layout.addWidget(QLabel(name), index, 0)
             parameter_layout.addWidget(slider, index, 1)
-            parameter_layout.addWidget(value_label, index, 2)
-            slider.valueChanged.connect(lambda v, label=value_label: label.setText(f"{v / 10:g}"))
-            slider.valueChanged.connect(self._parameter_changed)
+            parameter_layout.addWidget(value_box, index, 2)
+            slider.valueChanged.connect(lambda v, n=name: self._parameter_changed(n, v))
+            value_box.valueChanged.connect(
+                lambda v, control=slider: control.setValue(round(v * 10))
+            )
             self.parameters[name] = slider
+            self.parameter_values[name] = value_box
+        self.parameter_reset = QPushButton("Reset a, b, c")
+        self.parameter_reset.setToolTip("Restore a=1, b=1, c=0 and default ranges and playback")
+        self.parameter_reset.clicked.connect(self._reset_parameters)
+        parameter_layout.addWidget(self.parameter_reset, 5, 0, 1, 3)
         playback = QHBoxLayout()
         self.animation_target = QComboBox()
         self.animation_target.addItems(list("abc"))
@@ -294,7 +332,7 @@ class GraphWorkspace(QWidget):
         playback.addWidget(self.animation_target)
         playback.addWidget(self.animation_config, 1)
         playback.addWidget(self.animation_play, 1)
-        parameter_layout.addLayout(playback, 3, 0, 1, 3)
+        parameter_layout.addLayout(playback, 6, 0, 1, 3)
         self.parameter_toggle.toggled.connect(self.parameter_panel.setVisible)
         self.parameter_toggle.toggled.connect(self._pause_if_hidden)
         left.addWidget(self.parameter_panel)
@@ -401,7 +439,7 @@ class GraphWorkspace(QWidget):
         if not active:
             self._stop_animation()
             self.timer.stop()
-        elif self._result is None:
+        else:
             self._schedule()
 
     def add_row(self, text=""):
@@ -413,6 +451,7 @@ class GraphWorkspace(QWidget):
         row.removed.connect(self.remove_row)
         row.submitted.connect(self.plot)
         self.rows.append(row)
+        self._refresh_parameter_scopes()
         self.row_layout.insertWidget(len(self.rows) - 1, row)
         self._buttons()
         if not self._suppress:
@@ -427,6 +466,7 @@ class GraphWorkspace(QWidget):
             return
         self.canvas.remove_curve(key)
         self.rows.remove(row)
+        self._refresh_parameter_scopes()
         self.row_layout.removeWidget(row)
         row.deleteLater()
         if not self.rows:
@@ -445,17 +485,27 @@ class GraphWorkspace(QWidget):
         self.polar_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         self.piecewise_button.setEnabled(len(self.rows) < MAX_GRAPH_FUNCTIONS)
         for index, row in enumerate(self.rows, 1):
+            row.row_label.setText(f"f{index}*" if row.parameter_state is not None else f"f{index}")
+            row.row_label.setToolTip(
+                "Independent a, b, c" if row.parameter_state is not None else "Shared a, b, c"
+            )
             row.expression.setAccessibleName(f"Expression {index}")
         has_input = any(
             row.visible_curve.isChecked() and row.expression.text().strip() for row in self.rows
         )
-        self.animation_play.setEnabled(self._playing or (has_input and not self._busy))
-        self.animation_config.setEnabled(not self._busy and not self._playing)
+        editable = self._parameter_editable()
+        self.animation_play.setEnabled(self._playing or (editable and has_input and not self._busy))
+        self.animation_config.setEnabled(editable and not self._busy and not self._playing)
+        self.parameter_scope.setEnabled(not self._playing)
+        self.parameter_independent.setEnabled(not self._playing)
         self.animation_target.setEnabled(not self._playing)
         self.plot_button.setEnabled(has_input)
         self.save_button.setEnabled(has_input)
         self.resample_button.setEnabled(has_input)
-        self.analyze_button.setEnabled(has_input and not self._busy and self._result is not None)
+        self.analyze_button.setEnabled(
+            self.analyze_button.isChecked()
+            or (has_input and not self._busy and self._analysis_inputs_valid)
+        )
         sources = []
         if self._result is not None:
             active = [
@@ -482,6 +532,7 @@ class GraphWorkspace(QWidget):
         return box
 
     @staticmethod
+    @lru_cache(maxsize=128)
     def _normalized_expression(text):
         if is_piecewise(text):
             return normalize_piecewise(text, parameters=True)
@@ -498,14 +549,17 @@ class GraphWorkspace(QWidget):
             + normalize_graph_side(relation[2], parameters=True)
         )
 
-    def _expression(self, text):
+    def _expression(self, text, row=None):
         try:
             normalized = self._normalized_expression(text)
         except (CalculationLimit, InvalidExpression):
             return text  # Worker supplies authoritative errors for invalid rows.
-        substituted = re.sub(
-            r"\b[abc]\b", lambda m: f"({self.parameters[m[0]].value() / 10:g})", normalized
+        state = (
+            row.parameter_state
+            if row is not None and row.parameter_state
+            else self._shared_parameters
         )
+        substituted = re.sub(r"\b[abc]\b", lambda m: f"({state.values[m[0]] / 10:g})", normalized)
         return substituted if len(substituted) <= 512 else text
 
     def _capture(self):
@@ -520,7 +574,7 @@ class GraphWorkspace(QWidget):
             "",
             CalculationOperation.GRAPH,
             graph_functions=tuple(
-                self._expression(row.expression.text().strip()) for row in active
+                self._expression(row.expression.text().strip(), row) for row in active
             ),
             graph_lower=float(xl[0]),
             graph_upper=float(xl[1]),
@@ -542,13 +596,14 @@ class GraphWorkspace(QWidget):
         self._suppress = True
         self.timer.stop()
         try:
-            self._clear_landmarks()
+            self._disable_analysis()
             self._clear_calculus()
             self.canvas.clear_curves()
             for row in self.rows:
                 self.row_layout.removeWidget(row)
                 row.deleteLater()
             self.rows.clear()
+            self._refresh_parameter_scopes()
             for expression, color in zip(request.graph_functions, colors, strict=True):
                 row = self.add_row(expression)
                 index = row.color.findData(color)
@@ -565,6 +620,7 @@ class GraphWorkspace(QWidget):
             self._last_x = self.canvas.axes.get_xlim()
             self._last_y = self.canvas.axes.get_ylim()
             self._result = self._request = None
+            self._analysis_inputs_valid = False
             self.message.setText("Preset restored. Select Plot now to calculate.")
         finally:
             self._suppress = False
@@ -584,12 +640,118 @@ class GraphWorkspace(QWidget):
         self.canvas.remove_curve(key)
         self._changed()
 
-    def _parameter_changed(self, _value):
-        if self._animation_advancing:
-            # Keep the last accepted curve visible while its replacement is sampled.
+    def _scope_row(self):
+        return self._row(self.parameter_scope.currentData())
+
+    def _parameter_state(self):
+        row = self._scope_row()
+        return (
+            row.parameter_state
+            if row is not None and row.parameter_state
+            else self._shared_parameters
+        )
+
+    def _parameter_editable(self):
+        row = self._scope_row()
+        return row is None or row.parameter_state is not None
+
+    def _refresh_parameter_scopes(self):
+        key = self.parameter_scope.currentData()
+        with QSignalBlocker(self.parameter_scope):
+            self.parameter_scope.clear()
+            self.parameter_scope.addItem("Shared parameters", None)
+            for index, row in enumerate(self.rows, 1):
+                self.parameter_scope.addItem(f"f{index} parameters", row.key)
+            index = self.parameter_scope.findData(key)
+            self.parameter_scope.setCurrentIndex(max(index, 0))
+        self._refresh_parameter_controls()
+
+    def _parameter_scope_changed(self, _index):
+        self._stop_animation()
+        self._refresh_parameter_controls()
+        self._buttons()
+
+    def _refresh_parameter_controls(self):
+        row = self._scope_row()
+        state = self._parameter_state()
+        editable = self._parameter_editable()
+        with QSignalBlocker(self.parameter_independent):
+            self.parameter_independent.setVisible(row is not None)
+            self.parameter_independent.setChecked(
+                row is not None and row.parameter_state is not None
+            )
+        for name, slider in self.parameters.items():
+            box = self.parameter_values[name]
+            settings = state.settings[name]
+            with QSignalBlocker(slider), QSignalBlocker(box):
+                slider.setRange(settings.minimum, settings.maximum)
+                slider.setValue(state.values[name])
+                box.setRange(settings.minimum / 10, settings.maximum / 10)
+                box.setValue(state.values[name] / 10)
+            slider.setEnabled(editable)
+            box.setEnabled(editable)
+        self.parameter_reset.setEnabled(editable)
+
+    def _set_parameter_independent(self, checked):
+        row = self._scope_row()
+        if row is None or checked == (row.parameter_state is not None):
+            return
+        self._stop_animation()
+        before = self._expression(row.expression.text(), row)
+        row.parameter_state = self._shared_parameters.copy() if checked else None
+        self._refresh_parameter_controls()
+        if before != self._expression(row.expression.text(), row):
+            self._invalidate_row(row.key)
+        self._buttons()
+
+    def _parameter_rows(self):
+        row = self._scope_row()
+        if row is not None:
+            return [row] if row.parameter_state is not None else []
+        return [row for row in self.rows if row.parameter_state is None]
+
+    def _uses_parameter(self, row, names):
+        try:
+            normalized = self._normalized_expression(row.expression.text().strip())
+        except (CalculationLimit, InvalidExpression):
+            return False
+        return any(re.search(rf"\b{name}\b", normalized) for name in names)
+
+    def _parameters_updated(self, names):
+        affected = [
+            row
+            for row in self._parameter_rows()
+            if row.visible_curve.isChecked() and self._uses_parameter(row, names)
+        ]
+        if affected:
+            if not self._animation_advancing:
+                for row in affected:
+                    self.canvas.remove_curve(row.key)
             self._changed()
-        else:
-            self._invalidate_all()
+
+    def _parameter_changed(self, name, value):
+        if not self._parameter_editable():
+            return
+        state = self._parameter_state()
+        if state.values[name] == value:
+            return
+        state.values[name] = value
+        with QSignalBlocker(self.parameter_values[name]):
+            self.parameter_values[name].setValue(value / 10)
+        self._parameters_updated((name,))
+
+    def _reset_parameters(self):
+        if not self._parameter_editable():
+            return
+        self._stop_animation()
+        state = self._parameter_state()
+        defaults = ParameterState()
+        changed = [name for name in state.values if state.values[name] != defaults.values[name]]
+        state.values.update(defaults.values)
+        state.settings.update(defaults.settings)
+        self._refresh_parameter_controls()
+        if changed:
+            self._parameters_updated(changed)
 
     def _pause_if_hidden(self, shown):
         if not shown:
@@ -598,14 +760,19 @@ class GraphWorkspace(QWidget):
     def _configure_animation(self):
         self._stop_animation()
         name = self.animation_target.currentText()
-        dialog = AnimationDialog(name, self.animation_settings[name], self)
+        dialog = AnimationDialog(name, self._parameter_state().settings[name], self)
         if dialog.exec():
             self._apply_animation_settings(name, dialog.settings)
 
     def _apply_animation_settings(self, name, settings):
         self._stop_animation()
-        self.animation_settings[name] = settings
-        self.parameters[name].setRange(settings.minimum, settings.maximum)
+        state = self._parameter_state()
+        state.settings[name] = settings
+        previous = state.values[name]
+        state.values[name] = max(settings.minimum, min(settings.maximum, previous))
+        self._refresh_parameter_controls()
+        if state.values[name] != previous:
+            self._parameters_updated((name,))
 
     def _stop_animation(self, *_):
         self.animation_timer.stop()
@@ -613,22 +780,23 @@ class GraphWorkspace(QWidget):
             self._playing = False
             self.animation_play.setText("Play")
             self._buttons()
+            if self._can_refresh_analysis():
+                self._schedule()
 
     def _toggle_animation(self):
         if self._playing:
             self._stop_animation()
             return
-        if not self._active or self._busy or not self.plot_button.isEnabled():
+        if (
+            not self._active
+            or self._busy
+            or not self.plot_button.isEnabled()
+            or not self._parameter_editable()
+        ):
             return
         name = self.animation_target.currentText()
-        for row in self.rows:
-            if not row.visible_curve.isChecked():
-                continue
-            try:
-                normalized = self._normalized_expression(row.expression.text().strip())
-            except (CalculationLimit, InvalidExpression):
-                continue
-            if re.search(rf"\b{name}\b", normalized):
+        for row in self._parameter_rows():
+            if row.visible_curve.isChecked() and self._uses_parameter(row, (name,)):
                 break
         else:
             self.message.setText(f"Use parameter {name} in a visible expression before playing.")
@@ -644,8 +812,10 @@ class GraphWorkspace(QWidget):
             return
         name = self.animation_target.currentText()
         slider = self.parameters[name]
-        next_frame = self.animation_settings[name].advance(
-            slider.value(), self._animation_direction
+        next_frame = (
+            self._parameter_state()
+            .settings[name]
+            .advance(slider.value(), self._animation_direction)
         )
         if next_frame is None:
             self._stop_animation()
@@ -658,34 +828,41 @@ class GraphWorkspace(QWidget):
             self._animation_advancing = False
         self._start(False)
 
-    def _invalidate_all(self):
-        if not self._suppress:
-            self.canvas.clear_curves()
-            self._changed()
-
-    def _changed(self):
+    def _changed(self, *, viewport=False):
         if self._suppress:
             return
         if not self._animation_advancing:
             self._stop_animation()
-        self._clear_landmarks()
+        if viewport:
+            self._update_analysis_view()
+        else:
+            self._analysis_cache = None
+            self._analysis_pending = self.analyze_button.isChecked()
+            self._analysis_view_only = False
+            self._analysis_inputs_valid = False
+            self._clear_landmarks()
         self._clear_calculus()
         self._revision += 1
         self._result = None
         self._cancelled = False
         self.message.setStyleSheet("")
         self.message.setText(
-            "Updating graph…" if self.live.isChecked() else "Inputs changed; plot when ready."
+            "Updating graph…"
+            if self.live.isChecked()
+            else "Viewport changed; plot to refresh samples."
+            if viewport
+            else "Inputs changed; plot when ready."
         )
         self._buttons()
-        if self._busy:
+        if self._busy and not self._superseding:
+            self._superseding = True
             self.superseded.emit()
         self._schedule()
 
     def _schedule(self):
         if (
             self._active
-            and self.live.isChecked()
+            and ((self.live.isChecked() and self._result is None) or self._can_refresh_analysis())
             and not self._suppress
             and not self._busy
             and not self._playing
@@ -695,20 +872,31 @@ class GraphWorkspace(QWidget):
     def _live_toggled(self, checked):
         self._stop_animation()
         self.timer.stop()
-        if checked:
-            self._schedule()
+        self._schedule()
+
+    def _can_refresh_analysis(self):
+        return (
+            self.analyze_button.isChecked()
+            and self._analysis_pending
+            and (self._result is not None or self._analysis_view_only)
+        )
 
     def _launch_live(self):
-        if self._active and self.live.isChecked() and not self._playing:
+        if not self._active or self._playing or self._busy:
+            return
+        if self.live.isChecked() and self._result is None:
             self._start(False)
+        elif self._can_refresh_analysis():
+            self._start_analysis()
 
     def _sync_bounds(self):
         bounds = (*self.axes.get_xlim(), *self.axes.get_ylim())
         for box, value in zip(
             (self.lower, self.upper, self.y_lower, self.y_upper), bounds, strict=True
         ):
-            with QSignalBlocker(box):
-                box.setValue(value)
+            if box.value() != round(value, box.decimals()):
+                with QSignalBlocker(box):
+                    box.setValue(value)
 
     def _bounds_changed(self):
         if self._suppress:
@@ -728,6 +916,8 @@ class GraphWorkspace(QWidget):
     def _view_changed(self):
         self._sync_bounds()
         new_x, new_y = self.axes.get_xlim(), self.axes.get_ylim()
+        if (new_x, new_y) == (self._last_x, self._last_y):
+            return
         relations = []
         for row in self.rows:
             source = row.expression.text()
@@ -752,7 +942,7 @@ class GraphWorkspace(QWidget):
         if changed:
             for row in relations:
                 self.canvas.remove_curve(row.key)
-            self._changed()
+            self._changed(viewport=True)
 
     def _trace_toggled(self, checked):
         self.canvas.trace_enabled = checked
@@ -763,6 +953,7 @@ class GraphWorkspace(QWidget):
         )
 
     def _clear_landmarks(self):
+        self._displayed_landmarks = ()
         self.canvas.set_landmarks(())
         with QSignalBlocker(self.landmark_list):
             self.landmark_list.clear()
@@ -826,8 +1017,8 @@ class GraphWorkspace(QWidget):
         request = replace(
             request,
             operation=panel.operation,
-            expression=self._expression(row.expression.text()),
-            graph_functions=(self._expression(second.expression.text()),) if second else (),
+            expression=self._expression(row.expression.text(), row),
+            graph_functions=(self._expression(second.expression.text(), second),) if second else (),
             order=panel.order.value(),
             point=panel.point.text(),
             lower=panel.lower.text(),
@@ -874,12 +1065,39 @@ class GraphWorkspace(QWidget):
             self._calculus_keys.append(key)
         self.canvas.draw_idle()
 
-    def analyze(self):
-        if not self._active or self._busy or self._result is None:
+    def _disable_analysis(self):
+        with QSignalBlocker(self.analyze_button):
+            self.analyze_button.setChecked(False)
+        self.analyze_button.setText("Analyze")
+        self._analysis_cache = None
+        self._analysis_pending = False
+        self._analysis_view_only = False
+        self._clear_landmarks()
+
+    def analyze(self, checked=True):
+        if not checked:
+            self._disable_analysis()
+            if self._job and self._job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
+                self.cancel_requested.emit()
+            self._buttons()
+            return
+        if not self._active or self._busy or not self._analysis_inputs_valid:
+            self._disable_analysis()
+            return
+        with QSignalBlocker(self.analyze_button):
+            self.analyze_button.setChecked(True)
+        self.analyze_button.setText("Analyze on")
+        self._analysis_pending = True
+        self._start_analysis()
+
+    def _start_analysis(self):
+        if not self._active or self._busy or not self.analyze_button.isChecked():
             return
         self._stop_animation()
         self.timer.stop()
         keys, request, colors = self._capture()
+        if not keys:
+            return
         request = replace(request, operation=CalculationOperation.GRAPH_ANALYSIS)
         self._job = GraphJob(self._revision, keys, request, colors, False)
         self._busy = True
@@ -890,8 +1108,50 @@ class GraphWorkspace(QWidget):
         self.message.setText("Solving for graph landmarks locally…")
         self.requested.emit(request)
 
+    def _show_analysis_points(self, points):
+        points = tuple(points)
+        if points == self._displayed_landmarks:
+            return
+        self._displayed_landmarks = points
+        self.canvas.set_landmarks(points)
+        with QSignalBlocker(self.landmark_list):
+            self.landmark_list.clear()
+            self.landmark_list.setToolTip("")
+            if points:
+                self.landmark_list.addItem(f"{len(points)} landmarks · select to inspect")
+                for _, label in points:
+                    self.landmark_list.addItem(label)
+        self.landmark_list.setVisible(bool(points))
+
+    def _update_analysis_view(self):
+        if not self.analyze_button.isChecked():
+            return
+        lo, hi = self.axes.get_xlim()
+        if self._analysis_cache is not None:
+            cached_lo, cached_hi, points, partial = self._analysis_cache
+            self._show_analysis_points(
+                (point, label)
+                for point, label in points
+                if (
+                    lo < point.x < hi
+                    if point.kind in ("minimum", "maximum")
+                    else lo <= point.x <= hi
+                )
+            )
+            self._analysis_pending = (
+                (lo, hi) != (cached_lo, cached_hi)
+                if partial
+                else not (cached_lo <= lo and hi <= cached_hi)
+            )
+        else:
+            self._analysis_pending = True
+        self._analysis_view_only = self._analysis_inputs_valid
+
     def _finish_analysis(self, job, result):
-        self._clear_landmarks()
+        if not self.analyze_button.isChecked():
+            return
+        self._analysis_pending = False
+        self._analysis_view_only = False
         if result.status is not CalculationStatus.APPROXIMATE or result.graph_series:
             self.message.setText(result.text)
             return
@@ -911,13 +1171,13 @@ class GraphWorkspace(QWidget):
             prefix = "≈ " if point.approximate else ""
             label = f"{point.kind.title()} · f{numbers}: {prefix}({point.exact_x}, {point.exact_y})"
             points.append((point, label))
-        self.canvas.set_landmarks(points)
-        if points:
-            with QSignalBlocker(self.landmark_list):
-                self.landmark_list.addItem(f"{len(points)} landmarks · select to inspect")
-                for _, label in points:
-                    self.landmark_list.addItem(label)
-            self.landmark_list.show()
+        self._analysis_cache = (
+            job.request.graph_lower,
+            job.request.graph_upper,
+            tuple(points),
+            "Partial analysis" in result.note,
+        )
+        self._show_analysis_points(points)
         self.message.setText(f"{result.text}. {result.note}")
 
     def plot(self):
@@ -941,7 +1201,6 @@ class GraphWorkspace(QWidget):
         if not keys:
             self.message.setText("Add or show a function to plot.")
             return
-        self._clear_landmarks()
         self._clear_calculus()
         self._result = None
         self._job = GraphJob(self._revision, keys, request, colors, record, self._playing)
@@ -959,6 +1218,8 @@ class GraphWorkspace(QWidget):
         self.requested.emit(request)
 
     def mark_cancelled(self):
+        if self._job and self._job.request.operation is CalculationOperation.GRAPH_ANALYSIS:
+            self._disable_analysis()
         self._stop_animation()
         self.timer.stop()
         self._queued_manual = False
@@ -968,6 +1229,7 @@ class GraphWorkspace(QWidget):
     def finish(self, result: CalculationResult) -> bool:
         job, self._job = self._job, None
         self._busy = False
+        self._superseding = False
         self.cancel_button.hide()
         self._buttons()
         if job is None:
@@ -985,6 +1247,7 @@ class GraphWorkspace(QWidget):
             == job.request.graph_functions
         ):
             self._result = result
+            self._analysis_inputs_valid = True
             for key, curve in zip(job.keys, result.graph_series, strict=True):
                 row = self._row(key)
                 if row is not None:
@@ -1024,14 +1287,14 @@ class GraphWorkspace(QWidget):
                 self._stop_animation()
             elif self._playing:
                 self.animation_timer.start(
-                    self.animation_settings[self.animation_target.currentText()].delay
+                    self._parameter_state().settings[self.animation_target.currentText()].delay
                 )
         if self._cancelled:
             self.message.setText("Calculation cancelled.")
         elif self._queued_manual:
             self._queued_manual = False
             QTimer.singleShot(0, self.plot)
-        elif stale:
+        elif stale or (accepted and self._can_refresh_analysis()):
             self._schedule()
         self._buttons()
         return accepted and job.record

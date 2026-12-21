@@ -364,3 +364,40 @@ The existing 24-solution-per-equation and 128-landmark result limits remain.
 Viewport-dependent implicit relations still require both x/y resampling.
 Explicit y=f(x) is now correctly treated like f(x); y-only viewport
 changes retain its curve and Analyze result rather than clearing them.
+
+## 2D-03 — interaction scheduling and persistent analysis
+
+Analyze is now a toggle rather than a one-shot overlay. Mathematical
+landmarks remain valid when only viewport bounds change. Complete
+analysis is cached for its original x interval; subranges filter the
+existing landmarks, while expansion and changes to partial-analysis
+ranges queue a refresh. Existing valid markers remain visible while
+a refresh is pending. Input edits invalidate the cache and the next
+successful plot resumes analysis. With Live off, unchanged plotted
+expressions can still refresh analysis after viewport movement. Animation
+defers analysis until playback stops to avoid an extra job per frame.
+
+Sampling and analysis share the existing debounce timer and one worker
+slot. A superseded in-flight job receives at most one cancellation
+request; the latest viewport is sampled after cancellation completion
+and settling. Repeated inputs reuse bounded normalized expression
+cache entries. Parameter changes only remove the affected curve artists;
+unrelated curves remain visible. The worker still samples the full set
+of visible expressions for a replacement job.
+
+Parameter state now separates shared and optional per-expression
+values/settings. Sliders and direct numerical entry use the same integer
+tenths as animation. Defaults are a=1, b=1, c=0; reset also restores the
+default range and animation settings. A local parameter set begins as a
+copy of the shared set. Rejoining shared values discards the local copy.
+Plot, Analyze, visual calculus, local animation and preset capture all
+use the same resolved row values. Presets intentionally remain evaluated
+snapshots, not editable parameter recipes.
+
+New integration tests verify exact-range reuse, partial refresh, manual
+mode, stale-input invalidation, shared/local values, independent
+animation, and one cancellation/latest viewport under a burst of
+gestures. No renderer, sampling budget, worker transport or dependency
+change. This removes redundant scheduling and normalization work, but
+does not establish native frame-rate improvement; a dedicated renderer
+comparison remains the next milestone.

@@ -179,8 +179,14 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 - Use Reset, Fit Y (robust percentile fit), 1:1 (equal units), and Bounds
   for explicit x/y limits. X bounds are limited to ±10000; minimum width
   is 0.001. Collapse Expressions to maximize the canvas.
-- **Analyze** runs a separate cancellable job on all current visible plotted
-  explicit functions and the x range. Gold landmarks and a keyboard-accessible
+- **Analyze** toggles persistent analysis of all current visible plotted
+  explicit functions and the x range. Zooming or panning keeps known valid
+  landmarks; completed exact results are reused inside their analyzed range.
+  Expanding the range or moving a partial numerical analysis schedules a
+  cancellable refresh after the gesture settles. This also works with Live off
+  for unchanged plotted expressions. Editing inputs clears obsolete landmarks;
+  analysis resumes after the next successful plot. Click **Analyze on** to
+  switch it off. Gold landmarks and a keyboard-accessible
   selector show roots, pairwise intersections and strict interior extrema.
   Bounded rational-polynomial and single affine trigonometric equations retain
   exact solutions. Other supported real functions can use a bounded numerical
@@ -247,18 +253,27 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   approximate region clipped to the view; it is omitted if the intersections
   or samples cannot be verified within the budget. If symbolic integration
   fails, the app explicitly reports that the exact area was not evaluated.
-- Optional a, b, c sliders initially range from -10 to 10 in steps of 0.1.
-  Open **Parameters**, select a parameter, then **Settings** to change its
-  range (within ±1000), frame step, delay (50–2000 ms) and playback mode
+- Parameters start at a=1, b=1, c=0. Open **Parameters** for sliders and
+  editable numeric inputs (0.1 increments). By default, expressions share
+  one parameter set. Select an expression (f1, f2, etc.) in the scope
+  selector and enable **Independent values** to copy the shared values
+  and settings and edit them separately. Turning the option off rejoins
+  the shared set. **Reset a, b, c** restores default values, ranges and
+  playback settings for the selected editable scope only.
+  Select a parameter, then **Settings** to change its range (within ±1000),
+  frame step, delay (50–2000 ms) and playback mode
   (Once, Loop, Ping-pong). Play starts from the current slider value and
   moves toward its upper bound; Pause keeps the current frame, or lets an
   in-flight frame finish. Playback requires the selected parameter in a
-  visible expression and works even when Live is off. Each frame waits for
+  visible expression within the selected scope and works even when Live is off.
+  Independent parameters animate only their own expression. Each frame waits for
   the previous worker result, so actual speed depends on sampling cost.
   Expression/manual slider edits, resampling, navigation, cancellation or
   worker errors stop playback. Sampling retains the last completed curve
   while the next frame is calculated; failed frames clear obsolete curves.
-  Animation does not create history entries; settings last for the session.
+  Animation does not create history entries; parameter values and settings
+  last for the session. Persistent analysis is refreshed after playback stops,
+  not on every animation frame.
   Saved presets/history retain visible evaluated expressions, colors and
   x/y limits, not hidden rows or parameter recipes. New relation or nondefault
   y-bound presets use preview document v4; historical V1 readers stay independent.
