@@ -539,3 +539,19 @@ Matplotlib with an explanatory message. Fast rendering uses thinner,
 non-antialiased lines and different axis-label placement. It is opt-in while
 native Windows interaction, accuracy of inspection and visual quality are
 validated.
+
+With the fast renderer and **Live** enabled, graph sampling now includes a
+small offscreen margin. Ordinary pans reuse those samples instead of revealing
+an empty strip, and the next refresh starts before the buffer is exhausted.
+The isolated worker retains its original limits; if a buffered request is
+underresolved or fails, the app retries the visible range once. Analysis,
+calculus, history and the bounds controls continue to use actual visible
+coordinates. Manual mode, parameter animation and the Matplotlib default
+retain their existing sampling behavior. Large jumps, extreme zooms and
+slow computations can still uncover unsampled space.
+
+Sampling overhead and idealized buffer coverage can be checked with:
+
+```powershell
+python benchmarks/graph_render.py --navigation-buffer --frames 12
+```

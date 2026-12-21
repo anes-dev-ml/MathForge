@@ -220,3 +220,160 @@ def test_fast_main_window_real_worker(app):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_fast_live_buffer_reuses_samples_and_refills_without_debounce_starvation(app):
+    pytest.importorskip("pyqtgraph")
+    from PySide6.QtTest import QTest
+
+    from mathforge.application.calculator import calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.inputs[0].setText("1/x")
+        relation = graph.add_row("x^2+y^2<=4")
+        requests = []
+        cancellations = []
+        graph.requested.connect(requests.append)
+        graph.superseded.connect(lambda: cancellations.append(True))
+        graph.plot()
+        first = requests[-1]
+        assert (first.graph_lower, first.graph_upper) == (-15, 15)
+        assert (first.graph_y_lower, first.graph_y_upper) == (-15, 15)
+        assert graph.job_history_request.graph_lower == -10
+        assert graph.finish(calculate(first))
+        key = graph.rows[0].key
+        paths = graph.canvas._items[key]
+        region = graph.canvas._items[relation.key]
+        assert graph.canvas.trace_at(key, 12) is not None
+        assert graph.canvas.trace_at(key, 0) is None
+        graph.canvas.set_view((-8, 12), (-9, 11))
+        assert graph._result is not None
+        assert graph.canvas._items[key] is paths
+        assert graph.canvas._items[relation.key] is region
+        assert not graph.timer.isActive()
+        assert len(requests) == 1
+        for shift in (4.5, 5, 5.5, 6, 6.5, 7):
+            graph.canvas.set_view((-10 + shift, 10 + shift), (-9, 11))
+            QTest.qWait(25)
+        assert len(requests) == 2
+        assert graph.canvas._items[relation.key] is region
+        assert not cancellations
+        graph.finish(calculate(requests[-1]))
+        assert graph._result is not None
+        assert graph.canvas.trace_at(key, 18) is not None
+        assert graph.capture()[0].graph_upper == 17
+    finally:
+        graph.set_active(False)
+        graph.close()
+
+
+def test_fast_buffer_rejects_outdated_results_and_falls_back_to_exact_range(app):
+    pytest.importorskip("pyqtgraph")
+    from PySide6.QtTest import QTest
+
+    from mathforge.application.calculator import CalculationStatus, calculate
+    from mathforge.ui.graph_workspace import GraphWorkspace
+
+    graph = GraphWorkspace(prefer_fast=True)
+    try:
+        graph.set_active(True)
+        graph.inputs[0].setText("sin(600*x)")
+        graph.canvas.set_view((-1, 1), (-2, 2))
+        requests = []
+        graph.requested.connect(requests.append)
+        graph.plot()
+        padded = requests[-1]
+        result = calculate(padded)
+        assert result.status == CalculationStatus.APPROXIMATE
+        assert result.graph_series[0].underresolved
+        assert not graph.finish(result)
+        QTest.qWait(10)
+        exact = requests[-1]
+        assert (exact.graph_lower, exact.graph_upper) == (-1, 1)
+        result = calculate(exact)
+        assert result.graph_series[0].segments
+        assert not result.graph_series[0].underresolved
+        assert graph.finish(result)
+        graph.canvas.set_view((20, 22), (-2, 2))
+        graph.resample()
+        outdated = requests[-1]
+        old = graph.canvas._items[graph.rows[0].key]
+        graph.canvas.set_view((40, 42), (-2, 2))
+        assert not graph.finish(calculate(outdated))
+        assert graph.canvas._items[graph.rows[0].key] is old
+        QTest.qWait(130)
+        assert requests[-1].graph_lower < 40 < requests[-1].graph_upper
+        graph.inputs[0].setText("x")
+        assert graph._coverage is None
+        assert graph.rows[0].key not in graph.canvas._items
+        assert not graph.finish(calculate(requests[-1]))
+    finally:
+        graph.set_active(False)
+        graph.close()
+
+
+def test_fast_buffer_history_and_analysis_use_visible_not_padded_bounds(app):
+    pytest.importorskip("pyqtgraph")
+    from PySide6.QtTest import QTest
+
+    from mathforge.application.calculator import CalculationOperation as Op
+    from mathforge.ui.main_window import MainWindow
+
+    window = MainWindow(prefer_fast_graph=True)
+    window.show()
+    app.processEvents()
+    try:
+        window.graph_nav.click()
+        graph = window.graph_workspace
+        graph.inputs[0].setText("x^2-4")
+        graph.canvas.set_view((-5, 5), (-8, 8))
+        requests = []
+        graph.requested.connect(requests.append)
+
+        def wait(predicate):
+            for _ in range(500):
+                if predicate():
+                    return
+                QTest.qWait(20)
+            pytest.fail("Worker did not finish")
+
+        graph.plot()
+        wait(lambda: graph._result is not None and not graph._busy)
+        assert requests[0].graph_lower == -7.5
+        entry = window._store.entries("history")[0]
+        assert entry.request.graph_lower == -5 and entry.request.graph_upper == 5
+        graph.analyze_button.click()
+        wait(lambda: graph._analysis_cache is not None and not graph._busy)
+        analysis = requests[-1]
+        assert analysis.operation == Op.GRAPH_ANALYSIS
+        assert (analysis.graph_lower, analysis.graph_upper) == (-5, 5)
+        graph.calculus_toggle.click()
+        graph.calculus_panel.run.click()
+        wait(lambda: graph._calculus_coverage is not None and not graph._busy)
+        assert graph.calculus_panel.output.text().endswith("2*x")
+        graph.canvas.set_view((-4, 5.5), (-8, 8))
+        assert graph._result is not None
+        assert graph.analyze_button.isChecked()
+        assert graph.canvas._landmarks
+        wait(lambda: graph._calculus_coverage[:2] == (-4, 5.5) and not graph._busy)
+        assert graph.calculus_panel.output.text().endswith("2*x")
+        assert len(window._store.entries("history")) == 1
+        assert [r.operation for r in requests].count(Op.GRAPH) == 1
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_buffer_bounds_and_zoom_threshold():
+    from mathforge.ui.graph_geometry import covers_view, padded_bounds
+
+    assert padded_bounds((-10, 10), 100) == (-15, 15)
+    assert padded_bounds((90, 100), 100) == (87.5, 100)
+    assert covers_view((-15, 15), (-8, 12), 100, headroom=True)
+    assert not covers_view((-15, 15), (-5.5, 14.5), 100, headroom=True)
+    assert covers_view((-15, 15), (-5.5, 14.5), 100)
+    assert not covers_view((-15, 15), (-2, 2), 100)
+    assert covers_view((87.5, 100), (90, 100), 100, headroom=True)

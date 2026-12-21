@@ -523,3 +523,62 @@ The fast renderer retains its pan advantage after interaction support
 was integrated, but the Matplotlib trace blit remains substantially faster.
 The automated suite passed 808 tests, including real mouse interaction and
 an isolated worker round trip in the opt-in backend.
+
+## 2D-06 — buffered navigation (fast raster, Live mode)
+
+The user reported a smooth 2D renderer but visible blank strips during
+panning, because the previous sampling range stopped at the viewport edge
+and the 280 ms settling timer restarted on every movement.
+
+For the opt-in fast renderer with Live on, sample 25% of the visible span
+beyond each x edge, clamped to the existing coordinate limits. For grid
+relations/inequalities, pad y as well. Reuse the last completed buffer while
+the visible span remains covered and the sample span is no more than twice
+the visible span (a bounded zoom-refinement rule). Begin refilling with a
+90 ms non-resetting timer when less than 5% of the visible span remains
+before an unclamped buffer edge, or when zoom/coverage requires it. This
+lets a request start during sustained movement instead of requiring a pause.
+
+Keep previous valid geometry, including region paths, until a replacement
+is ready. A graph request can finish during navigation when the inputs and
+coverage still match; stale input revisions are discarded/cancelled. If
+the viewport has moved beyond the in-flight coverage, discard that result
+and schedule against the latest viewport. There is still just one isolated
+worker. The sampler and IPC limits are unchanged; padded results that fail,
+contain row errors, or flag underresolution retry once on the actual current
+viewport. Existing valid geometry remains visible while waiting. No
+extrapolation or artificial connection across discontinuities.
+
+History and presets retain the visible request bounds, not padded worker
+bounds. Analyze and calculus continue to refresh on actual viewport ranges
+with the existing exact/numerical semantics. Matplotlib, Live-off plotting
+and parameter animation retain existing sampling behavior.
+
+The modest buffer trades some resolution for interaction (the implicit
+fixed grid covers a wider area, not a denser grid); the existing domain
+checks and warnings still apply. Fast panning beyond the coverage, a large
+jump, a computation slower than the remaining buffer, or extreme zoom may
+still expose blank areas temporarily. Native Windows QA is needed; this
+is not a claim of unlimited precomputation or constant FPS.
+
+```powershell
+python benchmarks/graph_render.py --navigation-buffer --frames 12
+```
+
+This reports exact vs padded in-process engine timing, sample/region
+counts, and a deterministic idealized 100-step pan coverage model that
+assumes immediate refills; it is not a real-time interaction benchmark.
+
+Linux in-process results (Python 3.12.16, NumPy 2.2.6, 12 measured
+iterations, no worker startup or rendering):
+
+| Workload | Visible p50 / p95 | Buffered p50 / p95 | Visible / buffered sample points |
+|---|---:|---:|---:|
+| Four explicit curves | 14.40 / 16.37 ms | 14.71 / 18.62 ms | 547 / 547 |
+| Two explicit curves and inequality | 13.25 / 16.67 ms | 11.80 / 15.93 ms | 422 / 374 |
+
+The inequality polygon used 133 vs 85 vertices, illustrating the grid
+resolution tradeoff rather than a quality-equivalent speedup. The idealized
+coverage model gave 95 reused steps and five refills after the initial
+plot. All 812 tests passed (including optional PyQtGraph tests), as did
+Ruff lint and formatting.
