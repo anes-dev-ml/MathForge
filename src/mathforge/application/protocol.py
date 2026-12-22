@@ -324,6 +324,12 @@ def _result(data: dict) -> CalculationResult:
         raise ProtocolError("Unexpected derivation alongside another payload.")
     if (
         derivation is not None
+        and derivation.status == "approximate"
+        and status != CalculationStatus.APPROXIMATE
+    ):
+        raise ProtocolError("Approximate derivation requires an approximate result.")
+    if (
+        derivation is not None
         and derivation.status == "complete"
         and status
         not in (
@@ -352,13 +358,13 @@ def _derivation(raw):
         return None
     if not isinstance(raw, dict) or set(raw) != {"status", "steps", "note"}:
         raise ProtocolError("Invalid derivation payload.")
-    if raw["status"] not in ("complete", "unsupported"):
+    if raw["status"] not in ("complete", "approximate", "unsupported"):
         raise ProtocolError("Invalid derivation status.")
     _check_text(raw["note"], MAX_STEP_TEXT, "Derivation note")
     steps = raw["steps"]
     if not isinstance(steps, tuple | list) or len(steps) > MAX_STEPS:
         raise ProtocolLimit("Invalid step count.")
-    if bool(steps) != (raw["status"] == "complete"):
+    if bool(steps) != (raw["status"] in ("complete", "approximate")):
         raise ProtocolError("Derivation status does not match its steps.")
     result = []
     for item in steps:

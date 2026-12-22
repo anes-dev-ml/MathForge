@@ -35,6 +35,8 @@ SUPPORTED_OPERATIONS = frozenset(
         "matrix_multiply",
         "transpose",
         "determinant",
+        "eigenvalues",
+        "eigenvectors",
         "matrix_trace",
         "matrix_power",
         "matrix_characteristic",
@@ -43,6 +45,9 @@ SUPPORTED_OPERATIONS = frozenset(
         "matrix_rowspace",
         "matrix_solve",
         "matrix_lu",
+        "numeric_root",
+        "numeric_integral",
+        "numeric_definite_integral",
         "vector_dot",
         "vector_cross",
         "vector_norm",
@@ -98,6 +103,7 @@ class Builder:
             r"\Longleftrightarrow": "⇔",
             r"\Longrightarrow": "⇒",
             r"\ne": "≠",
+            r"\approx": "≈",
             r"\longrightarrow": "→",
         }.get(relation, relation)
         if isinstance(left, MatrixBase) or isinstance(right, MatrixBase):

@@ -122,7 +122,8 @@ Open **Calculus** and select the operation with its relevant parameters.
 
 ### Solution steps (preview)
 
-After calculating an exact or supported conditional result, click **Show steps**.
+After calculating an exact, supported conditional or supported numerical result,
+click **Show steps**.
 The separate, cancellable worker generates a checked explanation without changing
 the answer or creating a second history entry. Use Previous/Next or the step
 selector, choose Concise or Detailed, and copy the derivation. Choose **Show text**
@@ -146,6 +147,11 @@ Supported examples:
   independently checked against the existing solver.
 - Matrix arithmetic, transpose, trace, powers, determinants, characteristic
   polynomials, row/column/nullspace bases, AX = B and supported LU traces.
+- Eigenvalues and eigenspaces: characteristic polynomial, verified factors,
+  multiplicities, and basis verification (row reduction for rational systems).
+- Numerical root finding: recorded bisection brackets, midpoint signs and
+  stopping condition. Numerical integration: actual quadrature setup and
+  precision, without claiming access to internal quadrature nodes or a certified error bound.
 - Advanced mathematics: vector operations, population/sample statistics,
   permutations and combinations, binomial probabilities, Taylor polynomials,
   finite sequences/sums, polynomial interpolation and complex conjugate/polar form.
@@ -155,8 +161,8 @@ A complete explanation means the supported rules and final result passed symboli
 checks under the stated conditions; it does not prove the full real domain.
 Unsupported rules, unresolved domain checks and over-budget derivations are
 reported as unavailable; the original calculation remains. General higher-degree
-equations, rational identities, special-function integrals, eigenvalue/eigenvector
-explanations, numerical methods and linear regression are not yet covered. Large
+equations, rational identities, special-function integrals and linear regression
+are not yet covered. Complex spectral expressions can exceed verification budgets. Large
 finite sums, complicated Taylor rules and some LU pivot patterns can exceed scope. Up to 64 bounded steps are
 generated, with at most 12 nesting levels. No model, internet or new dependencies.
 
