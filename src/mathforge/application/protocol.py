@@ -330,6 +330,7 @@ def _result(data: dict) -> CalculationResult:
             CalculationStatus.EXACT,
             CalculationStatus.CONDITIONAL,
         )
+        and not (status is CalculationStatus.DIVERGENT and data["text"] in ("oo", "-oo"))
     ):
         raise ProtocolError("Complete derivation requires a symbolic result.")
     return CalculationResult(
