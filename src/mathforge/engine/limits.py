@@ -115,7 +115,7 @@ def _valid_value(value):
     )
 
 
-def lhopital_limit(expression, variable, target, side, *, max_steps=5):
+def lhopital_limit(expression, variable, target, side, *, max_steps=5, trace=None):
     """Differentiate a verified 0/0 or infinity/infinity quotient.
 
     Return a result only when a derivative quotient has a recognized limit and
@@ -124,6 +124,7 @@ def lhopital_limit(expression, variable, target, side, *, max_steps=5):
     t = Symbol("_approach", positive=True)
     # Keep quotient structure before replacing the approach variable.
     n, d = expression.as_numer_denom()
+    checked = []
     for step in range(1, max_steps + 1):
         if not _indeterminate(n, d, variable, target, side):
             break
@@ -136,6 +137,7 @@ def lhopital_limit(expression, variable, target, side, *, max_steps=5):
             or not _continuous_near_zero(dd_near, t)
         ):
             break
+        checked.append((n, d, dn, dd))
         # Repeat differentiation while the new quotient remains indeterminate.
         # This makes the actual repeated rule applications visible in the note.
         if _indeterminate(dn, dd, variable, target, side) and step < max_steps:
@@ -146,6 +148,8 @@ def lhopital_limit(expression, variable, target, side, *, max_steps=5):
         except (NotImplementedError, ValueError, TypeError, PoleError):
             break
         if _valid_value(value):
+            if trace is not None:
+                trace.extend(checked)
             return value, step
         n, d = dn, dd
     return None

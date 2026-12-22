@@ -344,6 +344,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         ):
             raise SavedRequestError("Only complete surface scenes can be saved.")
         data = asdict(request)
+        data.pop("explain")  # Transient educational action, not a saved input.
         data.pop("surface_size")
         data.pop("surface_scene")
         data.pop("surface_parameters")

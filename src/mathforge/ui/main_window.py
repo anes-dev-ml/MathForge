@@ -1,7 +1,7 @@
 """Calculator workspace and presentation of application results."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
@@ -35,6 +35,7 @@ from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
 from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.matrices import reusable_matrix
 from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, InvalidExpression
+from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.storage.local_store import (
     Entry,
     LocalStore,
@@ -73,6 +74,7 @@ from mathforge.ui.matrix_fields import (
     matrix_tsv,
 )
 from mathforge.ui.navigation import WorkspaceNavigation
+from mathforge.ui.step_viewer import StepViewer
 from mathforge.ui.surface_workspace import SurfaceWorkspace
 
 
@@ -99,6 +101,7 @@ class MainWindow(QMainWindow):
         self._store = store if store is not None else PreviewStore(":memory:")
         self._preferences = self._store.load_preferences()
         self._pending_request: CalculationRequest | None = None
+        self._explaining = False
         self._pending_colors: tuple[str, ...] = ()
         self._storage_warning = storage_warning
         self._workspace = ""
@@ -335,6 +338,11 @@ class MainWindow(QMainWindow):
         self.result_presentation.clicked.connect(self._toggle_result_presentation)
         self.result_presentation.hide()
         result_header.addWidget(self.result_presentation)
+        self.steps_button = QPushButton("Show steps")
+        self.steps_button.setToolTip("Generate a checked symbolic derivation")
+        self.steps_button.clicked.connect(self._show_steps)
+        self.steps_button.hide()
+        result_header.addWidget(self.steps_button)
         self.copy_button = QPushButton("Copy")
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self._copy_result)
@@ -408,6 +416,8 @@ class MainWindow(QMainWindow):
         self.result_note.hide()
         result_layout.addWidget(self.result_note)
         self.calculator_body.workbench_layout.addWidget(result_card)
+        self.step_viewer = StepViewer()
+        self.calculator_body.workbench_layout.addWidget(self.step_viewer)
         self.keypad_card = QFrame()
         self.keypad_card.setObjectName("card")
         keypad_layout = QVBoxLayout(self.keypad_card)
@@ -830,6 +840,8 @@ class MainWindow(QMainWindow):
 
     def _update_draft_state(self, text: str) -> None:
         self._result = None
+        self.steps_button.hide()
+        self.step_viewer.reset()
         self.matrix_result_actions.hide()
         self.clear_button.setEnabled(
             bool(text)
@@ -1055,6 +1067,7 @@ class MainWindow(QMainWindow):
                 or self._advanced_graph_available()
             )
         )
+        self.steps_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         if busy:
@@ -1071,7 +1084,50 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Stopping…")
             self._worker.cancel()
 
+    def _show_steps(self) -> None:
+        if self._worker.busy or self._result is None:
+            return
+        if self._result.derivation is not None:
+            self.step_viewer.show_derivation(self._result.derivation)
+            self.workspace_scroll.ensureWidgetVisible(self.step_viewer)
+            return
+        request = self._capture_math_request()
+        if request.operation not in SUPPORTED_OPERATIONS:
+            return
+        self._explaining = True
+        self._set_busy(True)
+        self.statusBar().showMessage("Generating solution steps…")
+        self._worker.start(replace(request, explain=True))
+
+    def _finish_steps(self, result: CalculationResult) -> None:
+        self._explaining = False
+        self._set_busy(False)
+        if self._result is None:
+            return
+        if (
+            result.derivation is not None
+            and result.text == self._result.text
+            and result.status == self._result.status
+        ):
+            self._result = replace(self._result, derivation=result.derivation)
+            derivation = result.derivation
+        else:
+            derivation = Derivation(
+                "unsupported",
+                note=(
+                    "Steps were not generated: " + result.text[:256]
+                    if result.derivation is None
+                    else "The computed result changed; recalculate first."
+                ),
+            )
+        self.step_viewer.show_derivation(derivation)
+        self.workspace_scroll.ensureWidgetVisible(self.step_viewer)
+        self.statusBar().showMessage("Solution steps" if derivation.steps else "Steps unavailable")
+
     def _show_result(self, result: CalculationResult) -> None:
+        if self._explaining:
+            self._finish_steps(result)
+            return
         if self._workspace == "surface":
             self.surface_workspace.finish(result)
             if not self.surface_workspace._busy:
@@ -1110,6 +1166,11 @@ class MainWindow(QMainWindow):
     def _render_math_result(self, result: CalculationResult) -> None:
         """Render cached or fresh output without recording it a second time."""
         self._result = result
+        self.step_viewer.reset()
+        self.steps_button.setVisible(
+            self.operation_choice.currentData() in SUPPORTED_OPERATIONS
+            and result.status in (CalculationStatus.EXACT, CalculationStatus.CONDITIONAL)
+        )
         if self._workspace == "equations":
             self.graph_input_button.setEnabled(self._equation_graph_available())
         if self._workspace == "advanced":

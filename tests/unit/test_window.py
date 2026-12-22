@@ -2325,3 +2325,34 @@ def test_parametric_worker_scene_analysis_and_restore(window):
     saved = w.capture()
     w.restore(saved)
     assert w.capture() == saved
+
+
+def test_solution_steps_worker_preserves_answer_and_invalidates_on_edit(window):
+    from mathforge.application.calculator import CalculationStatus
+
+    window.calculus_nav.click()
+    window.expression_input.setText("x^2*sin(x)")
+    window.calculate_button.click()
+    for _ in range(300):
+        if not window._worker.busy:
+            break
+        QTest.qWait(30)
+    assert window._result.status is CalculationStatus.EXACT
+    result = window._result.text
+    assert window.steps_button.isVisible()
+    window.steps_button.click()
+    for _ in range(300):
+        if not window._worker.busy:
+            break
+        QTest.qWait(30)
+    assert window.step_viewer.isVisible()
+    assert window._result.text == result
+    assert window._result.derivation.status == "complete"
+    assert window.step_viewer.selector.count() > 2
+    window.step_viewer.next.click()
+    assert window.step_viewer.selector.currentIndex() == 1
+    window.step_viewer.copy.click()
+    assert "Product rule" in QApplication.clipboard().text()
+    window.expression_input.setText("x")
+    assert not window.step_viewer.isVisible()
+    assert not window.steps_button.isVisible()

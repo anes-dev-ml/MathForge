@@ -558,3 +558,24 @@ Windows acceptance:
 
 Next: feature freeze for V2, application-wide verification, accessibility,
 performance regression and release packaging.
+
+
+## Milestone 9 — first educational vertical slices
+
+The transient explanation flag and structured result use worker protocol v26.
+The saved-document schema is deliberately unchanged. The UI requests derivations
+only after a successful calculation; it keeps the original answer on failure,
+timeout or cancellation and caches the returned explanation in the current
+workspace draft. The step viewer renders only the selected formula.
+
+Adapters cover recursive differentiation, a whitelist of SymPy 1.14 manual
+integration rules, checked finite direct-substitution and L’Hôpital limits,
+linear/quadratic polynomial and rational equations, and exact Gauss–Jordan row
+operations for systems/RREF/rank/inverses. Rational identities and unsupported
+branches are declined. Symbolic equivalence is checked under original domain
+conditions, not a complete domain proof. Additional algebra, integration
+techniques, matrix operations and advanced adapters remain follow-up work.
+
+Quality checks include rule examples, unsupported fallback, transport budgets,
+legacy persistence compatibility and an actual Qt worker/viewer round trip.
+Native Windows manual QA and benchmark are required before promotion.
