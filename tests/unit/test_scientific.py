@@ -174,3 +174,123 @@ def test_editor_visual_shorthand_preserves_calculation(source, normalized, resul
 def test_ambiguous_visual_shorthand_is_rejected(source):
     with pytest.raises(InvalidExpression):
         inspect_math_input(source)
+
+
+@pytest.mark.parametrize(
+    ("mode", "source", "expected"),
+    [
+        ("rad", "sin(pi/6)", "1/2"),
+        ("deg", "sin(30)", "1/2"),
+        ("deg", "cos(60)", "1/2"),
+        ("deg", "tan(45)", "1"),
+        ("deg", "asin(1/2)", "30"),
+        ("deg", "acos(-1)", "180"),
+        ("deg", "atan(1)", "45"),
+        ("deg", "sin(asin(1/2))", "1/2"),
+        ("grad", "sin(100)", "1"),
+        ("grad", "acos(0)", "100"),
+        ("grad", "atan(1)", "50"),
+        ("deg", "sec(60)+cot(45)+csc(30)", "5"),
+        ("deg", "asec(2)", "60"),
+        ("grad", "acsc(1)", "100"),
+        ("deg", "acot(1)", "45"),
+        ("deg", "sinrad(pi/6)", "1/2"),
+        ("grad", "asinrad(1)", "pi/2"),
+        ("deg", "sinh(0)+cosh(0)+tanh(0)", "1"),
+        ("grad", "asinh(0)+acosh(1)+atanh(0)", "0"),
+        ("rad", "log10(1000)+log2(32)", "8"),
+        ("rad", "cbrt(-27)+factorial(5)", "117"),
+        ("rad", "floor(-3.2)+ceil(2.1)", "-1"),
+    ],
+)
+def test_angle_modes_and_extended_functions(mode, source, expected):
+    result = calculate(CalculationRequest(source, Op.SCIENTIFIC, angle_mode=mode))
+    assert result.status is CalculationStatus.EXACT
+    assert result.text == expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "expression"),
+    [
+        ("deg", "tan(90)"),
+        ("grad", "tan(100)"),
+        ("deg", "sec(90)"),
+        ("deg", "csc(0)"),
+        ("grad", "cot(0)"),
+        ("deg", "asin(2)"),
+        ("rad", "atanh(1)"),
+        ("rad", "log10(0)"),
+        ("rad", "log2(-2)"),
+        ("rad", "factorial(-1)"),
+        ("rad", "factorial(1/2)"),
+        ("deg", "0*tan(90)"),
+    ],
+)
+def test_scientific_extended_domain(mode, expression):
+    result = calculate(CalculationRequest(expression, Op.SCIENTIFIC, angle_mode=mode))
+    assert result.status is CalculationStatus.UNDEFINED
+
+
+def test_factorial_bound_and_workspace_isolation():
+    from sympy import Symbol
+
+    from mathforge.engine.functions import parse_function
+    from mathforge.engine.math_input import inspect_calculator_input
+
+    assert inspect_calculator_input("log10(100)").scientific
+    with pytest.raises(InvalidExpression):
+        inspect_math_input("log10(x)", variables=frozenset("x"))
+    x = Symbol("x", real=True)
+    assert str(parse_function("sin(x)", x).expression) == "sin(x)"
+    assert (
+        calculate(CalculationRequest("factorial(201)", Op.SCIENTIFIC)).status
+        is CalculationStatus.LIMIT
+    )
+    assert (
+        calculate(CalculationRequest("sin(x)", Op.DERIVATIVE, angle_mode="deg")).status
+        is CalculationStatus.INVALID
+    )
+
+
+def test_reusable_exact_expression_does_not_apply_angle_conversion_twice():
+    from mathforge.engine.scientific import evaluate_scientific, reusable_scientific_expression
+
+    for expression in ("sin(10)", "asin(1/3)", "cos(17)+tan(11)"):
+        value, _ = evaluate_scientific(expression, "deg")
+        reusable = reusable_scientific_expression(str(value))
+        for mode in ("rad", "deg", "grad"):
+            assert evaluate_scientific(reusable, mode)[0] == value
+
+
+@pytest.mark.parametrize("mode", ["deg", "grad"])
+def test_scientific_angle_document_and_preference(tmp_path, mode):
+    from mathforge.application.protocol import ProtocolError
+
+    request = CalculationRequest("sin(30)", Op.SCIENTIFIC, angle_mode=mode)
+    assert decode_request(encode_request(request)) == request
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 17
+    assert decode_saved_request(raw) == request
+    data = json.loads(raw)
+    data["calculation"]["angle_mode"] = "invalid"
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(json.dumps(data).encode())
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("sin(30)", Op.SCIENTIFIC, angle_mode="invalid"))
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("1+1", angle_mode=mode))
+
+    path = tmp_path / "preview.sqlite3"
+    store = PreviewStore(path)
+    assert store.load_angle_mode() == "rad"
+    store.save_angle_mode(mode)
+    store.record(request, calculate(request))
+    store.save_preset("angle", request)
+    store.close()
+    reopened = PreviewStore(path)
+    try:
+        assert reopened.load_angle_mode() == mode
+        assert reopened.entries("history")[0].request == request
+        assert reopened.entries("preset")[0].request == request
+    finally:
+        reopened.close()

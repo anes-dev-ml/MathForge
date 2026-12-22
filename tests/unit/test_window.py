@@ -2408,3 +2408,42 @@ def test_rational_identity_steps_worker_keeps_original_domain(window):
     assert "Collect excluded values" in QApplication.clipboard().text()
     window.expression_input.setText("x=1")
     assert not window.step_viewer.isVisible()
+
+
+def test_calculator_angle_mode_second_keys_and_history(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    combo = window.angle_mode_choice
+    combo.setCurrentIndex(combo.findData("deg"))
+    window.expression_input.setText("sin(30)")
+    assert window._capture_math_request().angle_mode == "deg"
+    window.calculate_button.click()
+    assert not combo.isEnabled()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "1/2"
+    assert "DEG" in window.calculator_history.entries.item(0).text()
+    combo.setCurrentIndex(combo.findData("grad"))
+    assert window._result is None
+    assert not window.copy_button.isEnabled()
+    window.calculator_history.entries.setCurrentRow(0)
+    window.calculator_history.restore_button.click()
+    assert combo.currentData() == "deg"
+    assert window.expression_input.text() == "sin(30)"
+    window.expression_input.clear()
+    tools = window.math_input_tools
+    tools.second_button.setChecked(True)
+    tools.buttons["sin"].click()
+    assert window.expression_input.text() == "asin()"
+    QTest.keyClicks(window.expression_input, "1/2")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    assert window._result.text == "30"
+    window.calculus_nav.click()
+    assert not window.calculator_angle_controls.isVisible()
+    window.expression_input.setText("sin(x)")
+    request = window._capture_math_request()
+    assert request.operation is Op.DERIVATIVE
+    assert request.angle_mode == "rad"
+    window.calculator_nav.click()
+    assert combo.currentData() == "deg"
+    assert window._result.text == "30"

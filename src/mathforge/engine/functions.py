@@ -1,7 +1,7 @@
 """Restricted real-function grammar for the calculus workspace."""
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from sympy import (
@@ -73,12 +73,17 @@ def parse_function(
     *,
     infinity: bool = False,
     smooth: bool = False,
+    numeric_functions: Mapping[str, Callable[[Expr], Expr]] | None = None,
 ) -> ParsedFunction:
     """Construct SymPy expressions explicitly; preserve domain-sensitive subexpressions."""
     tree, normalized = parse_expression(source, symbolic=True)
     guards: list[Expr] = []
     conditions: list[tuple[Expr, str]] = []
-    result = _evaluate(tree, normalized, variable, infinity, guards, conditions, 0, smooth)
+    if numeric_functions is not None and (variable is not None or infinity or smooth):
+        raise InvalidExpression("Custom functions are restricted to numeric expressions.")
+    result = _evaluate(
+        tree, normalized, variable, infinity, guards, conditions, 0, smooth, numeric_functions
+    )
     return ParsedFunction(result, tuple(guards), tuple(conditions))
 
 
@@ -144,11 +149,22 @@ def _evaluate(
     conditions: list[tuple[Expr, str]],
     depth: int,
     smooth: bool = False,
+    numeric_functions: Mapping[str, Callable[[Expr], Expr]] | None = None,
 ) -> Expr:
     check_depth(depth)
 
     def child(item: ast.expr) -> Expr:
-        return _evaluate(item, source, variable, infinity, guards, conditions, depth + 1, smooth)
+        return _evaluate(
+            item,
+            source,
+            variable,
+            infinity,
+            guards,
+            conditions,
+            depth + 1,
+            smooth,
+            numeric_functions,
+        )
 
     if isinstance(node, ast.Constant):
         result = read_literal(node, source)
@@ -166,26 +182,28 @@ def _evaluate(
                 f"Unknown name: {node.id}. Select the variable and use supported functions."
             )
     elif isinstance(node, ast.Call):
+        functions = _FUNCTIONS if numeric_functions is None else numeric_functions
         if (
             not isinstance(node.func, ast.Name)
-            or node.func.id not in _FUNCTIONS
+            or node.func.id not in functions
             or len(node.args) != 1
             or node.keywords
         ):
             raise InvalidExpression("Use a supported function with one argument.")
         argument = child(node.args[0])
         name = node.func.id
-        if name in ("log", "ln"):
-            conditions.append((argument, "positive"))
-        elif name == "sqrt":
-            conditions.append((argument, "nonnegative"))
-        elif name in ("asin", "acos"):
-            conditions.extend(((1 - argument, "nonnegative"), (1 + argument, "nonnegative")))
-        elif name == "tan":
-            conditions.append((cos(argument), "nonzero"))
-        elif name == "abs" and smooth:
-            conditions.append((argument, "nonzero"))
-        result = _FUNCTIONS[node.func.id](argument)
+        if numeric_functions is None:
+            if name in ("log", "ln"):
+                conditions.append((argument, "positive"))
+            elif name == "sqrt":
+                conditions.append((argument, "nonnegative"))
+            elif name in ("asin", "acos"):
+                conditions.extend(((1 - argument, "nonnegative"), (1 + argument, "nonnegative")))
+            elif name == "tan":
+                conditions.append((cos(argument), "nonzero"))
+            elif name == "abs" and smooth:
+                conditions.append((argument, "nonzero"))
+        result = functions[name](argument)
         # Check the function before subsequent operations can cancel its restrictions.
         guards.append(result)
     elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):

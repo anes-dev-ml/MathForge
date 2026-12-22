@@ -32,9 +32,14 @@ from mathforge.application.calculator import (
 )
 from mathforge.engine.equations import normalize_equation
 from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
-from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.math_input import inspect_calculator_input, inspect_math_input
 from mathforge.engine.matrices import reusable_matrix
 from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, InvalidExpression
+from mathforge.engine.scientific import (
+    ANGLE_MODES,
+    DEFAULT_ANGLE_MODE,
+    reusable_scientific_expression,
+)
 from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.storage.local_store import (
     Entry,
@@ -100,6 +105,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._store = store if store is not None else PreviewStore(":memory:")
         self._preferences = self._store.load_preferences()
+        try:
+            self._angle_mode = self._store.load_angle_mode()
+        except StorageError:
+            self._angle_mode = DEFAULT_ANGLE_MODE
         self._pending_request: CalculationRequest | None = None
         self._explaining = False
         self._pending_colors: tuple[str, ...] = ()
@@ -261,7 +270,28 @@ class MainWindow(QMainWindow):
         self.expression_input.setAccessibleName("Mathematical expression")
         self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6 or sin(π/6)")
         label.setBuddy(self.expression_input)
-        card_layout.addWidget(label)
+        self.calculator_angle_controls = QWidget()
+        angle_row = QHBoxLayout(self.calculator_angle_controls)
+        angle_row.setContentsMargins(0, 0, 0, 0)
+        angle_label = QLabel("Angle unit")
+        self.angle_mode_choice = QComboBox()
+        self.angle_mode_choice.setAccessibleName("Calculator angle unit")
+        self.angle_mode_choice.setToolTip(
+            "Circular trig input and inverse trig output: radians, degrees or gradians. "
+            "Hyperbolic functions do not use this setting."
+        )
+        for mode in ANGLE_MODES:
+            self.angle_mode_choice.addItem(mode.upper(), mode)
+        self.angle_mode_choice.setCurrentIndex(self.angle_mode_choice.findData(self._angle_mode))
+        angle_label.setBuddy(self.angle_mode_choice)
+        angle_row.addWidget(angle_label)
+        angle_row.addWidget(self.angle_mode_choice)
+        expression_header = QHBoxLayout()
+        expression_header.addWidget(label)
+        expression_header.addStretch()
+        expression_header.addWidget(self.calculator_angle_controls)
+        card_layout.addLayout(expression_header)
+        self.angle_mode_choice.currentIndexChanged.connect(self._angle_mode_changed)
 
         self.calculus_help = QLabel(
             "Implicit or explicit multiplication; use function parentheses. Angles are in radians."
@@ -492,6 +522,7 @@ class MainWindow(QMainWindow):
             in ("calculator", "algebra", "calculus", "equations", "linear algebra", "advanced")
             else 16777215
         )
+        self.calculator_angle_controls.setVisible(calculator_mode)
         self.keypad_card.setVisible(calculator_mode)
         self.calculator_body.set_calculator_mode(calculator_mode)
         if calculator_mode:
@@ -566,6 +597,8 @@ class MainWindow(QMainWindow):
             self.expression_input.setText(draft.expression)
             self.expression_input.setCursorPosition(draft.cursor)
         self._operation_changed()
+        if calculator_mode:
+            self._update_angle_placeholder()
         if draft.result is not None:
             self._render_math_result(draft.result)
         self._focus_input()
@@ -880,11 +913,28 @@ class MainWindow(QMainWindow):
         self.expression_input.clear()
         self.expression_input.setFocus()
 
+    def _update_angle_placeholder(self) -> None:
+        angle = {"rad": "π/6", "deg": "30", "grad": "100"}[self._angle_mode]
+        self.expression_input.setPlaceholderText(f"e.g. 1/3 + 1/6 or sin({angle})")
+
+    def _angle_mode_changed(self, _index: int) -> None:
+        mode = self.angle_mode_choice.currentData()
+        if mode not in ANGLE_MODES or mode == self._angle_mode:
+            return
+        self._angle_mode = mode
+        if self._workspace == "calculator":
+            self._update_angle_placeholder()
+            self._update_draft_state(self.expression_input.text())
+        try:
+            self._store.save_angle_mode(mode)
+        except StorageError:
+            self.statusBar().showMessage("Angle unit changed for this session; setting not saved")
+
     def _capture_math_request(self) -> CalculationRequest:
         expression = self.expression_input.text()
         if self._workspace == "calculator":
             try:
-                info = inspect_math_input(expression)
+                info = inspect_calculator_input(expression)
             except (InvalidExpression, CalculationLimit):
                 # Preserve the immediate legacy arithmetic error path for malformed input.
                 return CalculationRequest(expression)
@@ -897,6 +947,7 @@ class MainWindow(QMainWindow):
                 CalculationOperation.SCIENTIFIC
                 if info.scientific
                 else CalculationOperation.ARITHMETIC,
+                angle_mode=self._angle_mode if info.scientific else DEFAULT_ANGLE_MODE,
             )
         if self._workspace in ("algebra", "calculus"):
             try:
@@ -975,6 +1026,10 @@ class MainWindow(QMainWindow):
         elif workspace == "surface":
             self.surface_workspace.restore(request)
         else:
+            if workspace == "calculator" and request.operation is CalculationOperation.SCIENTIFIC:
+                self.angle_mode_choice.setCurrentIndex(
+                    self.angle_mode_choice.findData(request.angle_mode)
+                )
             if workspace != "calculator":
                 self.operation_choice.setCurrentIndex(
                     self.operation_choice.findData(request.operation.value)
@@ -1053,6 +1108,7 @@ class MainWindow(QMainWindow):
             self.expression_input,
             self.math_input_tools,
             self.keypad_card,
+            self.calculator_angle_controls,
             self.calculator_history,
         ):
             widget.setEnabled(not busy)
@@ -1277,7 +1333,7 @@ class MainWindow(QMainWindow):
         reusable = False
         if calculator_exact:
             try:
-                inspect_math_input(result.text)
+                inspect_calculator_input(reusable_scientific_expression(result.text))
                 reusable = True
             except (InvalidExpression, CalculationLimit):
                 pass
@@ -1421,7 +1477,10 @@ class MainWindow(QMainWindow):
 
     def _reuse_result(self) -> None:
         if self.reuse_button.isEnabled() and self._result is not None:
-            self.expression_input.setText(self._result.text)
+            expression = self._result.text
+            if self._workspace == "calculator":
+                expression = reusable_scientific_expression(expression)
+            self.expression_input.setText(expression)
             self.expression_input.setFocus()
 
     def _copy_result(self) -> None:

@@ -123,6 +123,7 @@ def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
         surface_point=None,
         volume_z=[-5.0, 5.0],
         explain=False,
+        angle_mode="rad",
     )
     assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
@@ -327,6 +328,7 @@ def test_legacy_codec_matches_worker_shape(operation):
         "surface_point",
         "volume_z",
         "explain",
+        "angle_mode",
     ):
         del envelope["request"][field]
     assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
@@ -342,6 +344,7 @@ def test_legacy_codec_matches_worker_shape(operation):
         surface_point=None,
         volume_z=[-5.0, 5.0],
         explain=False,
+        angle_mode="rad",
     )
     assert protocol.decode_request(json.dumps(saved).encode()) == request
 

@@ -26,6 +26,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
+from mathforge.engine.scientific import ANGLE_MODES, DEFAULT_ANGLE_MODE
 from mathforge.engine.steps.models import (
     MAX_DEPTH,
     MAX_STEP_FORMULA,
@@ -53,7 +54,7 @@ from mathforge.engine.surfaces import (
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 26
+PROTOCOL_VERSION = 27
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -186,6 +187,10 @@ def _request(data: dict) -> CalculationRequest:
         op = CalculationOperation(data["operation"])
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown operation.") from error
+    if data["angle_mode"] not in ANGLE_MODES or (
+        op is not CalculationOperation.SCIENTIFIC and data["angle_mode"] != DEFAULT_ANGLE_MODE
+    ):
+        raise ProtocolError("Invalid calculator angle mode.")
     if type(data["explain"]) is not bool or (data["explain"] and op not in SUPPORTED_OPERATIONS):
         raise ProtocolError("Invalid explanation request.")
     size = data["surface_size"]

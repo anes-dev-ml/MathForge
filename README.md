@@ -641,10 +641,28 @@ Type a fraction or basic arithmetic as before. The calculator automatically
 routes scientific syntax (e.g. `2sin(π/6)`, `sqrt(2)`, `2^(1/2)`, `ln(e)`)
 to the isolated calculation worker. The input preview is syntax-only and does
 not compute anything while typing. The keypad inserts editable templates.
-Functions require parentheses; trigonometric angles are radians. Results
-remain exact where supported, with a separately labelled optional
-12-significant-digit numerical approximation. This is a real-valued,
-bounded grammar, not a universal expression evaluator.
+Functions require parentheses. Calculator has **RAD, DEG and GRAD** angle
+units (radians, degrees and gradians); the selected unit applies to circular
+trigonometric arguments and inverse circular trigonometric results. For example,
+`sin(30)` in DEG gives `1/2`, `asin(1/2)` gives `30`, and `sin(100)` in GRAD
+gives `1`. Hyperbolic functions, calculus and graphing retain their usual
+radian-independent or radian semantics.
+
+The keypad's **2nd** button exposes inverse trig and hyperbolic functions,
+cube root, exponential, binary logarithm and ceiling. The Functions menu
+also includes secant, cosecant, cotangent, `log10`, `log2`, `factorial` (0–200),
+`floor`, `ceil` and `abs`. `log` and `ln` remain natural logarithms.
+Results remain exact where supported, with a separately labelled optional
+12-significant-digit numerical approximation. Use result inserts explicit
+radian function names such as `sinrad` when necessary, so exact expressions
+can be reused safely regardless of the selected angle mode.
+This is a real-valued, bounded grammar, not a universal expression evaluator.
+
+The angle preference is saved locally in a V2-only settings table. Scientific
+history and presets retain the angle unit; restoring a scientific entry restores
+its unit. Existing scientific document v2 entries default to radians, while
+DEG/GRAD entries use document v17. The worker protocol is separate from saved
+documents. No V1 database changes or new runtime dependencies are required.
 
 Implicit multiplication is also accepted in the algebra and calculus text
 editors (e.g. `2x+3x`, `3x^2`). Those editors pass canonical explicit
