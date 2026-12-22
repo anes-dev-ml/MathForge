@@ -1,6 +1,6 @@
 """Translate supported SymPy manual integration rules into checked steps."""
 
-from sympy import Abs, Derivative, Dummy, Integral, Symbol, diff, log
+from sympy import Abs, Derivative, Dummy, Integral, Symbol, apart, diff, log
 from sympy.integrals.manualintegrate import integral_steps
 
 from mathforge.engine.steps.models import MAX_STEPS, Builder, UnsupportedStep, equivalent
@@ -13,6 +13,8 @@ _ELEMENTARY = {
     "SinRule": "Sine rule",
     "CosRule": "Cosine rule",
     "ArctanRule": "Inverse tangent rule",
+    "SinhRule": "Hyperbolic sine rule",
+    "CoshRule": "Hyperbolic cosine rule",
 }
 
 
@@ -32,6 +34,29 @@ def primitive_derivative(value, x):
 
 def primitive(expr, x, builder):
     builder.check(expr)
+    n, d = expr.as_numer_denom()
+    if d.has(x) and n.is_polynomial(x) and d.is_polynomial(x):
+        # Keep the existing manual-rule path for simple reciprocals.
+        rewritten = apart(expr, x)
+        if rewritten.is_Add and rewritten != expr and equivalent(expr, rewritten):
+            builder.check(rewritten)
+            trial = Builder()
+            try:
+                trial.add(
+                    "partial_fractions",
+                    "Partial fraction decomposition",
+                    "Decompose the rational function into simpler terms. "
+                    "The equality holds wherever the original denominator is nonzero.",
+                    Integral(expr, x),
+                    Integral(rewritten, x),
+                )
+                value = _walk(integral_steps(rewritten, x), trial)
+                if equivalent(primitive_derivative(value, x), expr):
+                    if len(builder.steps) + len(trial.steps) <= MAX_STEPS:
+                        builder.steps.extend(trial.steps)
+                        return value
+            except UnsupportedStep:
+                pass
     return _walk(integral_steps(expr, x), builder)
 
 
@@ -134,6 +159,8 @@ def _walk(rule, builder, depth=0):
             value,
             depth,
         )
+    elif name == "CyclicPartsRule":
+        raise UnsupportedStep("Cyclic integration by parts requires solving an integral identity.")
     elif name == "PartsRule":
         u, dv = rule.u, rule.dv
         if not equivalent(u * dv, f):
@@ -144,6 +171,14 @@ def _walk(rule, builder, depth=0):
             "Choose the factor to differentiate.",
             Symbol("u"),
             u,
+            depth,
+        )
+        builder.add(
+            "parts_dv",
+            "Choose dv",
+            "The remaining factor is integrated to obtain v.",
+            Symbol("dv"),
+            dv,
             depth,
         )
         v = _walk(rule.v_step, builder, depth + 1)
