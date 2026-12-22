@@ -2383,3 +2383,28 @@ def test_numerical_root_steps_available_and_preserve_approximate_result(window):
     assert window._result.derivation.status == "approximate"
     assert window._result.text == before
     assert window.step_viewer.selector.count() > 2
+
+
+def test_rational_identity_steps_worker_keeps_original_domain(window):
+    from mathforge.application.calculator import CalculationOperation as Op
+
+    window.equations_nav.click()
+    window.equation_fields.buttons[Op.SOLVE_RATIONAL].click()
+    window.expression_input.setText("(x^2-1)/(x-1)=x+1")
+    window.calculate_button.click()
+    _wait_until(lambda: window.copy_button.isEnabled())
+    before = window._result.text
+    assert before == "Union(Interval.open(-oo, 1), Interval.open(1, oo))"
+    assert window.steps_button.isVisible()
+    window.steps_button.click()
+    _wait_until(lambda: not window._worker.busy)
+    assert window.step_viewer.isVisible()
+    assert window._result.text == before
+    assert window._result.derivation.status == "complete"
+    assert "identity_domain" in {step.rule for step in window._result.derivation.steps}
+    window.step_viewer.selector.setCurrentIndex(window.step_viewer.selector.count() - 1)
+    QApplication.processEvents()
+    window.step_viewer.copy.click()
+    assert "Collect excluded values" in QApplication.clipboard().text()
+    window.expression_input.setText("x=1")
+    assert not window.step_viewer.isVisible()

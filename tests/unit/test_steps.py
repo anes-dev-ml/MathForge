@@ -89,6 +89,84 @@ def test_complete_explanation_does_not_change_answer(expression, op, fields, rul
     assert decode_request(encode_request(replace(request, explain=True))).explain
 
 
+@pytest.mark.parametrize(
+    ("expression", "op", "domain", "expected", "rules"),
+    [
+        (
+            "(x-1)^2*(x^2+1)=0",
+            Op.SOLVE,
+            "real",
+            "{1}",
+            {"equation_factorization", "negative_discriminant"},
+        ),
+        (
+            "(x-1)^2*(x^2+1)=0",
+            Op.SOLVE,
+            "complex",
+            "{1, -I, I}",
+            {"factor_root_union", "quadratic_formula"},
+        ),
+        (
+            "(x^2-2)*(x-3)^2=0",
+            Op.SOLVE,
+            "real",
+            "{3, -sqrt(2), sqrt(2)}",
+            {"zero_product", "solution_set"},
+        ),
+        ("x^3=2", Op.SOLVE, "real", "{2**(1/3)}", {"isolate_power", "real_power_roots"}),
+        ("x^3=-2", Op.SOLVE, "real", "{-2**(1/3)}", {"real_power_roots"}),
+        ("x^4=2", Op.SOLVE, "real", "{-2**(1/4), 2**(1/4)}", {"real_power_roots"}),
+        ("x^4=-2", Op.SOLVE, "real", "EmptySet", {"real_power_roots"}),
+        ("x^5=0", Op.SOLVE, "real", "{0}", {"real_power_roots"}),
+        (
+            "(x-2)^2*(x-1)*(x+3)/(x-2)=0",
+            Op.SOLVE_RATIONAL,
+            "real",
+            "{-3, 1}",
+            {"zero_product", "excluded_root"},
+        ),
+        (
+            "(x^2+1)/(x^2+1)=1",
+            Op.SOLVE_RATIONAL,
+            "complex",
+            "Complement(Complexes, {-I, I})",
+            {"identity_domain", "excluded_values"},
+        ),
+        (
+            "(x^2+1)/(x^2+1)=1",
+            Op.SOLVE_RATIONAL,
+            "real",
+            "Reals",
+            {"identity_domain", "negative_discriminant"},
+        ),
+        (
+            "1/(1/x)=x",
+            Op.SOLVE_RATIONAL,
+            "real",
+            "Union(Interval.open(-oo, 0), Interval.open(0, oo))",
+            {"identity_guard", "identity_domain"},
+        ),
+        (
+            "(x^3-x)/(x^3-x)=1",
+            Op.SOLVE_RATIONAL,
+            "real",
+            "Union(Interval.open(-oo, -1), Interval.open(-1, 0), "
+            "Interval.open(0, 1), Interval.open(1, oo))",
+            {"equation_factorization", "identity_domain"},
+        ),
+    ],
+)
+def test_extended_equation_explanations(expression, op, domain, expected, rules):
+    request = CalculationRequest(expression, op, domain=domain)
+    plain = calculate(request)
+    result = calculate(replace(request, explain=True))
+    assert result.text == expected
+    assert result.derivation.status == "complete", result.derivation.note
+    assert rules <= {step.rule for step in result.derivation.steps}
+    assert replace(result, derivation=None) == plain
+    assert decode_result(encode_result(result)) == result
+
+
 def test_substitution_shows_the_expression_before_evaluation():
     request = CalculationRequest("x^2+y", Op.SUBSTITUTE, point="2", explain=True)
     result = calculate(request)
@@ -152,7 +230,9 @@ def test_cyclic_parts_rejects_an_unverified_recurrence():
         ("x^x", Op.DERIVATIVE, {}),
         ("exp(-x^2)", Op.ANTIDERIVATIVE, {}),
         ("exp(-x^2)", Op.LIMIT, {"point": "oo"}),
-        ("x^3=2", Op.SOLVE, {}),
+        ("x^3-x+1=0", Op.SOLVE, {}),
+        ("x^3=2", Op.SOLVE, {"domain": "complex"}),
+        ("(x^3-x+1)/(x^3-x+1)=1", Op.SOLVE_RATIONAL, {}),
     ],
 )
 def test_unsupported_preserves_original_calculation(expression, op, fields):
