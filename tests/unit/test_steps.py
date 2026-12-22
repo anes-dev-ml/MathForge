@@ -42,6 +42,9 @@ from mathforge.application.protocol import (
         ("x*exp(2*x)", Op.ANTIDERIVATIVE, {}, "parts"),
         ("x*exp(x)", Op.ANTIDERIVATIVE, {}, "parts_dv"),
         ("x^2*exp(x)", Op.ANTIDERIVATIVE, {}, "parts"),
+        ("exp(x)*sin(x)", Op.ANTIDERIVATIVE, {}, "cyclic_solve"),
+        ("exp(2*x)*cos(3*x)", Op.ANTIDERIVATIVE, {}, "cyclic_identity"),
+        ("exp(x)*sin(x)", Op.DEFINITE_INTEGRAL, {"lower": "0", "upper": "1"}, "cyclic_solve"),
         ("1/(x^2-1)", Op.ANTIDERIVATIVE, {}, "partial_fractions"),
         ("2*x*cos(x^2)", Op.ANTIDERIVATIVE, {}, "substitution"),
         ("1/x", Op.ANTIDERIVATIVE, {}, "ReciprocalRule"),
@@ -111,6 +114,35 @@ def test_improper_integral_is_not_given_a_false_fundamental_theorem_step():
     assert explained.derivation.status == "unsupported"
     assert not explained.derivation.steps
     assert replace(explained, derivation=None) == plain
+
+
+@pytest.mark.parametrize(("lower", "upper"), [("1", "3"), ("3", "1"), ("2", "2")])
+def test_definite_integral_shows_bounds_in_original_order(lower, upper):
+    result = calculate(
+        CalculationRequest("x^2", Op.DEFINITE_INTEGRAL, lower=lower, upper=upper, explain=True)
+    )
+    assert result.derivation.status == "complete"
+    steps = {step.rule: step for step in result.derivation.steps}
+    assert f"x, {upper})" in steps["integral_upper_bound"].text
+    assert f"x, {lower})" in steps["integral_lower_bound"].text
+    assert f"F({upper}) - F({lower})" in steps["fundamental_theorem"].explanation
+
+
+def test_cyclic_parts_rejects_an_unverified_recurrence():
+    from sympy import S, exp, sin, symbols
+    from sympy.integrals.manualintegrate import integral_steps
+
+    from mathforge.engine.steps.integration import _walk
+    from mathforge.engine.steps.models import Builder, UnsupportedStep
+
+    x = symbols("x", real=True)
+    original = integral_steps(exp(x) * sin(x), x)
+    invalid = type(original)(original.integrand, x, original.parts_rules, S.One)
+    with pytest.raises(UnsupportedStep, match="coefficient"):
+        _walk(invalid, Builder())
+    invalid = type(original)(original.integrand, x, original.parts_rules, S(2))
+    with pytest.raises(UnsupportedStep, match="recurring"):
+        _walk(invalid, Builder())
 
 
 @pytest.mark.parametrize(

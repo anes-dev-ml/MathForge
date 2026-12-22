@@ -1,6 +1,6 @@
 """Translate supported SymPy manual integration rules into checked steps."""
 
-from sympy import Abs, Derivative, Dummy, Integral, Symbol, apart, diff, log
+from sympy import Abs, Derivative, Dummy, Integral, S, Symbol, apart, diff, log
 from sympy.integrals.manualintegrate import integral_steps
 
 from mathforge.engine.steps.models import MAX_STEPS, Builder, UnsupportedStep, equivalent
@@ -160,7 +160,65 @@ def _walk(rule, builder, depth=0):
             depth,
         )
     elif name == "CyclicPartsRule":
-        raise UnsupportedStep("Cyclic integration by parts requires solving an integral identity.")
+        coefficient = rule.coefficient
+        if coefficient.has(x) or (1 - coefficient).is_zero is not False:
+            raise UnsupportedStep("The cyclic integral coefficient cannot be safely isolated.")
+        current = f
+        total = S.Zero
+        sign = S.One
+        for index, part in enumerate(rule.parts_rules, 1):
+            u, dv = part.u, part.dv
+            if not equivalent(u * dv, current):
+                raise UnsupportedStep("A cyclic integration by parts factor could not be verified.")
+            builder.add(
+                "cyclic_choose_u",
+                f"Choose factors for pass {index}",
+                f"Take dv = ({dv}) d{x}; the next step finds its antiderivative.",
+                Symbol("u"),
+                u,
+                depth,
+            )
+            v = _walk(part.v_step, builder, depth + 1)
+            du = diff(u, x)
+            builder.add(
+                "cyclic_du",
+                "Differentiate the chosen factor",
+                "Differentiate u to obtain du/dx.",
+                Derivative(u, x, evaluate=False),
+                du,
+                depth + 1,
+            )
+            remainder = v * du
+            builder.add(
+                "cyclic_parts",
+                f"Integration by parts, pass {index}",
+                f"Choose u = {u} and dv = ({dv}) d{x}; differentiate u and integrate dv.",
+                Integral(current, x),
+                u * v - Integral(remainder, x),
+                depth,
+            )
+            total += sign * u * v
+            current = remainder
+            sign = -sign
+        if not equivalent(sign * current, coefficient * f):
+            raise UnsupportedStep("The recurring integral could not be verified.")
+        builder.add(
+            "cyclic_identity",
+            "Recognize the original integral",
+            "The remaining integral is a constant multiple of the original integral.",
+            integral,
+            total + coefficient * integral,
+            depth,
+        )
+        value = total / (1 - coefficient)
+        builder.add(
+            "cyclic_solve",
+            "Solve for the integral",
+            "Move the recurring integral to the left and divide by its nonzero coefficient.",
+            integral,
+            value,
+            depth,
+        )
     elif name == "PartsRule":
         u, dv = rule.u, rule.dv
         if not equivalent(u * dv, f):
