@@ -1,15 +1,28 @@
 """Matplotlib implementation of the surface renderer contract."""
 
+from dataclasses import dataclass, replace
+
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.colors import LinearSegmentedColormap, to_rgba
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PySide6.QtWidgets import QWidget
 
-from mathforge.engine.graphing import MAX_Y, validate_y_viewport
+from mathforge.engine.graphing import validate_y_viewport
 from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.ui.surface_geometry import fit_surface_z_limits, triangulate_surface
+from mathforge.ui.surface_renderer import SurfaceLayer
 from mathforge.ui.theme import COLORS
+
+
+@dataclass
+class _RasterLayer:
+    layer: SurfaceLayer
+    artist: Poly3DCollection
+    faces: np.ndarray
+    colors: np.ndarray
+    limits: tuple[float, float]
 
 
 class SurfaceCanvas(FigureCanvasQTAgg):
@@ -30,9 +43,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
         self.palette = LinearSegmentedColormap.from_list(
             "forge", ["#6257B8", "#A5A6FF", "#D4B16A", "#FFF0B2"]
         )
-        self.mesh = None
-        self.artist = None
-        self._face_colors = None
+        self._layers: dict[int, _RasterLayer] = {}
         self._zoom = 1.0
         self._fit_z = (-1.0, 1.0)
         self.mpl_connect("scroll_event", lambda e: self.zoom(1.12 if e.step > 0 else 1 / 1.12))
@@ -53,50 +64,91 @@ class SurfaceCanvas(FigureCanvasQTAgg):
         self.axes.set_box_aspect((1, 1, 0.8), zoom=self._zoom)
         self.draw_idle()
 
+    @property
+    def _first(self):
+        return next(iter(self._layers.values()), None)
+
+    @property
+    def mesh(self):
+        return self._first.layer.mesh if self._first else None
+
+    @property
+    def artist(self):
+        return self._first.artist if self._first else None
+
     def clear_mesh(self):
-        if self.artist is not None:
-            self.artist.remove()
-            self.artist = None
-        self.mesh = None
-        self._face_colors = None
-        self.draw_idle()
+        self.set_scene(())
 
     def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
         self.clear_mesh()
-        self.mesh = mesh
-        x0, x1, y0, y1 = mesh.bounds
-        z = np.array(mesh.values, dtype=float)
-        ny, nx = z.shape
-        x, y = np.meshgrid(np.linspace(x0, x1, nx), np.linspace(y0, y1, ny))
-        points = np.stack((x, y, z), axis=-1)
-        faces = np.stack(
-            (points[:-1, :-1], points[:-1, 1:], points[1:, 1:], points[1:, :-1]), axis=2
-        )[np.array(mesh.cells)]
-        heights = faces[:, :, 2]
-        lo, hi = float(heights.min()), float(heights.max())
-        if hi - lo < 0.001:
-            center = (lo + hi) / 2
-            lo, hi = max(-MAX_Y, center - 1), min(MAX_Y, center + 1)
-        self._fit_z = (lo, hi)
-        self.artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
-        self._face_colors = self.palette((heights.mean(axis=1) - lo) / (hi - lo))
-        self.set_wireframe(wireframe)
-        self.axes.add_collection3d(self.artist)
-        self.axes.set_xlim(x0, x1)
-        self.axes.set_ylim(y0, y1)
-        self.fit_z()
+        self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
+
+    def _create_layer(self, layer):
+        vertices, triangles = triangulate_surface(layer.mesh)
+        pairs = triangles.reshape(-1, 2, 3)
+        faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
+        lo, hi = fit_surface_z_limits(vertices)
+        colors = self.palette((faces[:, :, 2].mean(axis=1) - lo) / (hi - lo))
+        artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
+        self.axes.add_collection3d(artist)
+        return _RasterLayer(layer, artist, faces, colors, (lo, hi))
+
+    def set_scene(self, layers: tuple[SurfaceLayer, ...], *, fit=False):
+        if layers and any(layer.mesh.bounds != layers[0].mesh.bounds for layer in layers):
+            raise ValueError("All surfaces must share X/Y bounds.")
+        if len({layer.key for layer in layers}) != len(layers):
+            raise ValueError("Duplicate surface key.")
+        updated = {}
+        for layer in layers:
+            previous = self._layers.get(layer.key)
+            if previous is not None and previous.layer.mesh is layer.mesh:
+                changed = previous.layer != layer
+                previous.layer = layer
+                updated[layer.key] = previous
+                if changed:
+                    self._apply_style(previous)
+            else:
+                state = self._create_layer(layer)
+                self._apply_style(state)
+                updated[layer.key] = state
+        for key, previous in self._layers.items():
+            if updated.get(key) is not previous:
+                previous.artist.remove()
+        self._layers = updated
+        if layers:
+            x0, x1, y0, y1 = layers[0].mesh.bounds
+            self.axes.set_xlim(x0, x1)
+            self.axes.set_ylim(y0, y1)
+        visible = [state.limits for state in updated.values() if state.layer.visible]
+        if visible:
+            self._fit_z = (min(lo for lo, _ in visible), max(hi for _, hi in visible))
+            if fit:
+                self.axes.set_zlim(*self._fit_z)
+        self.draw_idle()
+
+    @staticmethod
+    def _apply_style(state):
+        layer = state.layer
+        artist = state.artist
+        artist.set_visible(layer.visible)
+        if layer.wireframe:
+            artist.set_facecolor((0, 0, 0, 0))
+            artist.set_edgecolor(to_rgba(layer.color or COLORS["accent"], layer.opacity))
+        else:
+            colors = (
+                np.tile(to_rgba(layer.color), (len(state.faces), 1))
+                if layer.color
+                else state.colors.copy()
+            )
+            colors[:, 3] = layer.opacity
+            artist.set_facecolor(colors)
+            artist.set_edgecolor((0.08, 0.09, 0.12, 0.35 * layer.opacity))
 
     def set_wireframe(self, wireframe: bool) -> None:
-        """Restyle the current artist without rebuilding its geometry or viewport."""
-        if self.artist is None:
-            return
-        if wireframe:
-            self.artist.set_facecolor((0, 0, 0, 0))
-            self.artist.set_edgecolor(COLORS["accent"])
-        else:
-            self.artist.set_facecolor(self._face_colors)
-            self.artist.set_edgecolor((0.08, 0.09, 0.12, 0.35))
-        self.draw_idle()
+        if self._first:
+            self._first.layer = replace(self._first.layer, wireframe=wireframe)
+            self._apply_style(self._first)
+            self.draw_idle()
 
     def get_z_limits(self) -> tuple[float, float]:
         lo, hi = self.axes.get_zlim()

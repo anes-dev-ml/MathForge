@@ -1,10 +1,21 @@
 """Renderer-independent operations needed by the 3D surface workspace."""
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.surfaces import SurfaceMesh
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceLayer:
+    key: int
+    mesh: SurfaceMesh
+    color: str | None = None
+    wireframe: bool = False
+    visible: bool = True
+    opacity: float = 1.0
 
 
 class SurfaceRenderer(Protocol):
@@ -19,6 +30,8 @@ class SurfaceRenderer(Protocol):
 
     @property
     def mesh(self) -> SurfaceMesh | None: ...
+
+    def set_scene(self, layers: tuple[SurfaceLayer, ...], *, fit: bool = False) -> None: ...
 
     def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False) -> None: ...
 

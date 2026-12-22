@@ -10,21 +10,42 @@ from PySide6.QtWidgets import QApplication
 
 from mathforge.engine.surfaces import sample_surface
 from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+from mathforge.ui.surface_renderer import SurfaceLayer
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expression", default="sin(x)*cos(y)")
+    parser.add_argument(
+        "--extra-expression",
+        action="append",
+        default=[],
+        help="Additional explicit surface (repeat up to three times).",
+    )
     parser.add_argument("--wireframe", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     args = parser.parse_args()
 
-    mesh = sample_surface(args.expression, -5, 5, -5, 5)
+    expressions = [args.expression, *args.extra_expression]
+    if len(expressions) > 4:
+        parser.error("Use at most four surfaces.")
+    sample_start = perf_counter()
+    meshes = [sample_surface(expression, -5, 5, -5, 5) for expression in expressions]
+    sample_ms = (perf_counter() - sample_start) * 1000
     app = QApplication([])
     view = GpuSurfaceCanvas()
     view.resize(1000, 700)
     view.setWindowTitle("MathForge — experimental GPU surface")
-    view.set_mesh(mesh, wireframe=args.wireframe)
+    scene_start = perf_counter()
+    colors = (None, "#66C7DF", "#E88B95", "#8BD5A6")
+    view.set_scene(
+        tuple(
+            SurfaceLayer(index, mesh, colors[index], args.wireframe)
+            for index, mesh in enumerate(meshes)
+        ),
+        fit=True,
+    )
+    scene_ms = (perf_counter() - scene_start) * 1000
 
     frames = 0
     start = None
@@ -44,7 +65,11 @@ def main():
                 json.dumps(
                     {
                         "expression": args.expression,
-                        "valid_cells": sum(sum(row) for row in mesh.cells),
+                        "expressions": expressions,
+                        "surfaces": len(meshes),
+                        "valid_cells": sum(sum(sum(row) for row in mesh.cells) for mesh in meshes),
+                        "sample_ms": round(sample_ms, 2),
+                        "scene_setup_ms": round(scene_ms, 2),
                         "duration_seconds": round(elapsed, 2),
                         "completed_frames": frames,
                         "fps": round(frames / elapsed, 2),

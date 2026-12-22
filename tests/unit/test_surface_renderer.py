@@ -18,6 +18,13 @@ class RecordingRenderer:
         self.z_limits = (-1.0, 1.0)
         self.events = []
 
+    def set_scene(self, layers, *, fit=False):
+        self.layers = layers
+        self.mesh = layers[0].mesh if layers else None
+        self.events.append(("scene", layers, fit))
+        if fit:
+            self.z_limits = (-3.0, 3.0)
+
     def set_mesh(self, mesh, wireframe=False):
         self.mesh = mesh
         self.events.append(("mesh", wireframe))
@@ -60,7 +67,8 @@ def test_workspace_routes_controls_through_renderer_contract(app):
         assert len(requests) == 1
         workspace.finish(calculate(requests[0]))
         assert renderer.mesh is not None
-        assert renderer.events[-1] == ("mesh", False)
+        assert renderer.events[-1][0] == "scene"
+        assert not renderer.layers[0].wireframe
         assert (workspace.z_min.value(), workspace.z_max.value()) == (-3, 3)
 
         workspace.z_min.setValue(0)
@@ -68,9 +76,10 @@ def test_workspace_routes_controls_through_renderer_contract(app):
         workspace._apply_z()
         assert renderer.events[-1] == ("z", 0, 2)
         workspace.style.setCurrentText("Wireframe")
-        assert renderer.events[-1] == ("style", True)
+        assert renderer.events[-1][0] == "scene"
+        assert renderer.layers[0].wireframe
         assert renderer.z_limits == (0, 2)
-        assert sum(event[0] == "mesh" for event in renderer.events) == 1
+        assert renderer.layers[0].mesh is renderer.mesh
 
         workspace.z_min.setValue(3)
         workspace._apply_z()
@@ -86,7 +95,7 @@ def test_workspace_routes_controls_through_renderer_contract(app):
         assert renderer.events[-3:] == [("zoom", 1.12), ("zoom", 1 / 1.12), ("reset",)]
         workspace.expression.setText("x+y")
         assert renderer.mesh is None
-        assert renderer.events[-1] == ("clear",)
+        assert renderer.events[-1] == ("scene", (), False)
     finally:
         workspace.close()
 
@@ -168,6 +177,7 @@ def test_workspace_gpu_failure_preserves_surface_limits_and_worker_request(app):
         fallback = workspace.canvas
         workspace._fallback_to_matplotlib("Duplicate error")
         assert workspace.canvas is fallback
+        workspace.expression.setText("x+y")
         workspace.plot()
         workspace.finish(calculate(requests[1]))
         assert workspace.canvas.mesh is not None
@@ -196,5 +206,99 @@ def test_workspace_gpu_failure_during_pending_calculation(app):
         workspace.finish(calculate(requests[0]))
         assert workspace.canvas.mesh is not None and not workspace._busy
         assert len(requests) == 1
+    finally:
+        workspace.close()
+
+
+def test_multi_surface_scene_world_coordinates_and_retained_artists(app):
+    from mathforge.ui.surface_renderer import SurfaceLayer
+
+    canvas = SurfaceCanvas()
+    a = sample_surface("x+y", -5, 5, -5, 5)
+    b = sample_surface("4", -5, 5, -5, 5)
+    try:
+        first, second = SurfaceLayer(1, a, "#D7B46A"), SurfaceLayer(2, b, "#66C7DF")
+        canvas.set_scene((first, second), fit=True)
+        assert len(canvas.axes.collections) == 2
+        assert canvas.get_z_limits() == (-10, 10)
+        artist = canvas.artist
+        canvas.axes.view_init(elev=40, azim=12)
+        canvas.set_z_limits(-2, 6)
+        canvas.set_scene((first, SurfaceLayer(2, b, "#66C7DF", visible=False)))
+        assert canvas.artist is artist and not canvas._layers[2].artist.get_visible()
+        assert canvas.get_z_limits() == (-2, 6)
+        assert (canvas.axes.elev, canvas.axes.azim) == (40, 12)
+        canvas.set_scene((first,))
+        assert len(canvas.axes.collections) == 1 and canvas.artist is artist
+        canvas.clear_mesh()
+        assert len(canvas.axes.collections) == 0
+    finally:
+        canvas.close()
+
+
+def test_workspace_multi_surface_queue_errors_cache_and_cancel(app):
+    workspace = SurfaceWorkspace()
+    requests = []
+    workspace.requested.connect(requests.append)
+    try:
+        first = workspace.rows[0]
+        first.expression.setText("x^2+y^2")
+        second = workspace.add_row("4")
+        invalid = workspace.add_row("x^y")
+        workspace.plot()
+        assert workspace._busy and len(requests) == 1
+        workspace.finish(calculate(requests[0]))
+        assert len(requests) == 2 and workspace._busy
+        workspace.finish(calculate(requests[1]))
+        assert len(requests) == 3 and workspace._busy
+        workspace.finish(calculate(requests[2]))
+        assert not workspace._busy
+        assert first.mesh and second.mesh and invalid.mesh is None
+        assert "constant" in invalid.note.text()
+        artist = workspace.canvas.artist
+        first_mesh = first.mesh
+        second.expression.setText("3")
+        assert first.mesh is first_mesh and workspace.canvas.artist is artist
+        workspace.plot()
+        assert len(requests) == 4
+        workspace.mark_cancelled()
+        workspace.finish(calculate(requests[3]))
+        assert not workspace._busy and len(requests) == 4
+        assert first.mesh is first_mesh and second.mesh is None
+        workspace.remove_row(invalid)
+        workspace.plot()
+        workspace.finish(calculate(requests[4]))
+        assert workspace.canvas.artist is artist and second.mesh
+        workspace.remove_row(second)
+        assert len(workspace.canvas._layers) == 1
+        workspace.bounds[0].setValue(-3)
+        assert first.mesh is None
+        assert not workspace.canvas._layers
+    finally:
+        workspace.close()
+
+
+def test_gpu_fallback_preserves_all_scene_layers(app):
+    import pytest
+
+    pytest.importorskip("pyqtgraph.opengl")
+    workspace = SurfaceWorkspace(prefer_gpu=True)
+    requests = []
+    workspace.requested.connect(requests.append)
+    try:
+        second = workspace.add_row("4")
+        second.opacity.setCurrentIndex(2)
+        workspace.plot()
+        workspace.finish(calculate(requests[0]))
+        workspace.finish(calculate(requests[1]))
+        second.visible_surface.setChecked(False)
+        workspace.canvas.set_z_limits(-0.5, 5)
+        workspace.canvas._report_failure("Simulated scene failure")
+        app.processEvents()
+        assert isinstance(workspace.canvas, SurfaceCanvas)
+        assert workspace.canvas.get_z_limits() == (-0.5, 5)
+        layer = workspace.canvas._layers[second.key].layer
+        assert layer.mesh is second.mesh and not layer.visible and layer.opacity == 0.5
+        assert len(workspace.canvas._layers) == 2
     finally:
         workspace.close()

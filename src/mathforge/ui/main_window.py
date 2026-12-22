@@ -1063,9 +1063,10 @@ class MainWindow(QMainWindow):
 
     def _show_result(self, result: CalculationResult) -> None:
         if self._workspace == "surface":
-            self._set_navigation_busy(False)
             self.surface_workspace.finish(result)
-            self.statusBar().showMessage(result.status.value.capitalize())
+            if not self.surface_workspace._busy:
+                self._set_navigation_busy(False)
+                self.statusBar().showMessage(result.status.value.capitalize())
             return
         if self._workspace == "graphing":
             self._set_navigation_busy(False)
