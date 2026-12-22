@@ -260,7 +260,7 @@ def test_gpu_mixed_triangle_and_quad_scene(app):
     pytest.importorskip("pyqtgraph.opengl")
     from mathforge.engine.volume_surfaces import sample_volume_surface
     from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
-    from mathforge.ui.surface_geometry import clip_triangle_faces
+    from mathforge.ui.surface_geometry import clip_triangle_faces, normalize_surface_vertices
     from mathforge.ui.surface_renderer import SurfaceLayer
 
     canvas = GpuSurfaceCanvas()
@@ -271,6 +271,10 @@ def test_gpu_mixed_triangle_and_quad_scene(app):
         v, f = triangulate_surface(implicit)
         artist = canvas.artist
         np.testing.assert_array_equal(artist.opts["meshdata"].faces(), f)
+        np.testing.assert_allclose(
+            artist.opts["meshdata"].vertexes(),
+            normalize_surface_vertices(v, implicit.bounds, canvas.get_z_limits(), equal_scale=True),
+        )
         canvas.set_z_limits(-1, 1)
         np.testing.assert_array_equal(
             artist.opts["meshdata"].faces(), clip_triangle_faces(v, f, (-1, 1))

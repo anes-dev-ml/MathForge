@@ -479,6 +479,8 @@ the old resolution and rendering path.
 
 The raster and GPU adapters accept triangle meshes alongside height quads.
 The GPU clips individual triangles rather than paired height triangles.
+Mixed or implicit scenes use equal world-unit scaling for meshes, axes and
+overlays in both renderers; explicit-only aspect behavior is unchanged.
 X/Y/Z sections use the rendered mesh; single-valued probes, general surface
 intersections and explicit symbolic derivatives are not claimed for implicit
 geometry. Sign-change sampling can miss small features, isolated tangencies,

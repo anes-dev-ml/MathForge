@@ -84,10 +84,21 @@ def clip_surface_faces(
     return np.ascontiguousarray(pairs[visible].reshape(-1, 3))
 
 
+def surface_display_spans(bounds, z_limits, *, equal_scale=False):
+    if not equal_scale:
+        return np.array((10.0, 10.0, 8.0))
+    x0, x1, y0, y1 = bounds
+    z0, z1 = z_limits
+    spans = np.array((x1 - x0, y1 - y0, z1 - z0), dtype=float)
+    return 10 * spans / spans.max()
+
+
 def normalize_surface_vertices(
     vertices: np.ndarray,
     bounds: tuple[float, float, float, float],
     z_limits: tuple[float, float] | None = None,
+    *,
+    equal_scale=False,
 ) -> np.ndarray:
     """Map world coordinates to a 10 × 10 × 8 display box.
 
@@ -101,7 +112,8 @@ def normalize_surface_vertices(
     spans = np.array([x1 - x0, y1 - y0, z1 - z0], dtype=np.float64)
     if not np.isfinite(spans).all() or np.any(spans <= 0):
         raise ValueError("Surface bounds must be finite and increasing.")
-    normalized = ((vertices - lower) / spans - 0.5) * (10, 10, 8)
+    display_spans = surface_display_spans(bounds, (z0, z1), equal_scale=equal_scale)
+    normalized = ((vertices - lower) / spans - 0.5) * display_spans
     return np.ascontiguousarray(normalized, dtype=np.float32)
 
 

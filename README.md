@@ -365,7 +365,10 @@ Implicit equations such as `x^2+y^2+z^2=4` (sphere), `x^2+y^2=4`
 sampler. Height expressions and equations of the form `z=f(x,y)` keep the
 existing grid sampler. In **View & quality**, choose independent implicit
 sampling Z bounds (default −5 to 5) and quality (33³, 49³, or 65³). Displayed
-Z limits affect the view only. The volume quality is deliberately lower than
+Z limits affect the view only. Scenes containing an implicit mesh preserve
+equal world-unit scale on all three axes, so spheres and tori are not distorted
+by auto-fitting. Explicit-only scenes keep the previous aspect behavior.
+The volume quality is deliberately lower than
 the height grid quality: a volume scales cubically. Explicit and implicit
 surfaces may share a scene, with independent parameters and display styles.
 X/Y/Z sections work on both kinds. Point probing, pairwise intersections and

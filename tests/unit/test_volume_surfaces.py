@@ -134,3 +134,30 @@ def test_volume_scene_v15_round_trip(z):
     encoded = encode_saved_request(req)
     assert json.loads(encoded)["document_version"] == 15
     assert decode_saved_request(encoded) == req
+
+
+def test_equal_world_units_for_implicit_geometry(app):
+    from mathforge.ui.surface_axes import build_surface_axes
+    from mathforge.ui.surface_canvas import SurfaceCanvas
+    from mathforge.ui.surface_geometry import normalize_surface_vertices
+
+    bounds = (-5, 5, -3, 3)
+    z = (-2, 2)
+    points = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
+    display = normalize_surface_vertices(points, bounds, z, equal_scale=True)
+    np.testing.assert_allclose(np.linalg.norm(display[1:] - display[0], axis=1), 1)
+    axes = build_surface_axes(bounds, z, equal_scale=True)
+    np.testing.assert_allclose(axes.grid.min(axis=0), [-5, -3, -2])
+    np.testing.assert_allclose(axes.grid.max(axis=0), [5, 3, 2])
+    mesh = sample_volume_surface("x^2+y^2+z^2=1", bounds, z, size=65)
+    canvas = SurfaceCanvas()
+    try:
+        canvas.set_mesh(mesh)
+        canvas.set_z_limits(*z)
+        aspect = canvas.axes.get_box_aspect()
+        np.testing.assert_allclose(aspect / aspect[0], [1, 0.6, 0.4])
+        canvas.zoom(1.1)
+        aspect = canvas.axes.get_box_aspect()
+        np.testing.assert_allclose(aspect / aspect[0], [1, 0.6, 0.4])
+    finally:
+        canvas.close()
