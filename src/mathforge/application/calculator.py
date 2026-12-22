@@ -23,6 +23,7 @@ from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rationa
 from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
+from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
@@ -150,6 +151,7 @@ class CalculationRequest:
     surface_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
     surface_point: tuple[float, float] | None = None
     volume_z: tuple[float, float] = DEFAULT_VOLUME_Z
+    explain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,11 +166,14 @@ class CalculationResult:
     surface: Geometry3D | None = None
     matrix_values: tuple[tuple[str, ...], ...] = ()
     surface_differential: SurfaceDifferential | None = None
+    derivation: Derivation | None = None
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
     """Translate domain errors to UI-independent results."""
     try:
+        if request.explain and request.operation not in SUPPORTED_OPERATIONS:
+            raise InvalidExpression("Steps are not available for this operation.")
         status = CalculationStatus.EXACT
         note = ""
         if request.operation.value in {op.value for op in GraphCalculusOperation}:
@@ -397,12 +402,41 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 MAX_FORMATTED,
             )
         tex = _format_optional(lambda: latex(exact), MAX_LATEX)
+        derivation = None
+        if request.explain:
+            try:
+                if request.operation in (
+                    CalculationOperation.SOLVE,
+                    CalculationOperation.SOLVE_RATIONAL,
+                ):
+                    from mathforge.engine.steps.equations import explain_equation
+
+                    derivation = explain_equation(request, exact, note)
+                elif request.operation in (
+                    CalculationOperation.LINEAR_SYSTEM,
+                    CalculationOperation.RREF,
+                    CalculationOperation.RANK,
+                    CalculationOperation.INVERSE,
+                ):
+                    from mathforge.engine.steps.row_reduction import explain_rows
+
+                    derivation = explain_rows(request, exact, note)
+                else:
+                    from mathforge.engine.steps.calculus_steps import explain_calculus
+
+                    derivation = explain_calculus(request, exact, status, note)
+            except Exception:
+                logger.exception("Optional derivation generation failed")
+                derivation = Derivation(
+                    "unsupported", note="A verified explanation could not be generated."
+                )
         return CalculationResult(
             status,
             text,
             formatted,
             tex,
             note,
+            derivation=derivation,
             matrix_values=rational_matrix_values(exact)
             if request.operation.value in {op.value for op in MatrixOperation}
             else (),

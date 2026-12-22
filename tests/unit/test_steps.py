@@ -1,0 +1,119 @@
+"""Educational derivation rules, protocol and worker integration."""
+
+import json
+from dataclasses import asdict, replace
+
+import pytest
+
+from mathforge.application.calculator import (
+    CalculationOperation as Op,
+)
+from mathforge.application.calculator import (
+    CalculationRequest,
+    calculate,
+)
+from mathforge.application.protocol import (
+    PROTOCOL_VERSION,
+    ProtocolError,
+    decode_request,
+    decode_result,
+    encode_request,
+    encode_result,
+)
+
+
+@pytest.mark.parametrize(
+    ("expression", "op", "fields", "rule"),
+    [
+        ("x^2*sin(x)", Op.DERIVATIVE, {}, "product"),
+        ("sin(x^2)", Op.DERIVATIVE, {}, "chain"),
+        ("x/(1+x^2)", Op.DERIVATIVE, {}, "quotient"),
+        ("3*x^4", Op.DERIVATIVE, {"order": 2}, "power"),
+        ("x^2", Op.DERIVATIVE_AT, {"point": "2"}, "evaluate_derivative"),
+        ("x*exp(2*x)", Op.ANTIDERIVATIVE, {}, "parts"),
+        ("2*x*cos(x^2)", Op.ANTIDERIVATIVE, {}, "substitution"),
+        ("1/x", Op.ANTIDERIVATIVE, {}, "ReciprocalRule"),
+        ("1/(x+1)", Op.ANTIDERIVATIVE, {}, "substitution"),
+        ("1/(x*(x+1))", Op.ANTIDERIVATIVE, {}, "RewriteRule"),
+        ("sin(x)^2", Op.ANTIDERIVATIVE, {}, "RewriteRule"),
+        ("x^2", Op.DEFINITE_INTEGRAL, {"lower": "3", "upper": "1"}, "fundamental_theorem"),
+        ("sin(x)", Op.LIMIT, {"point": "0"}, "continuous_limit"),
+        ("sin(x)/x", Op.LIMIT_LHOPITAL, {"point": "0"}, "lhopital"),
+        ("(exp(x)-1-x)/x^2", Op.LIMIT, {"point": "0"}, "lhopital"),
+        ("2*x+3=7", Op.SOLVE, {}, "divide"),
+        ("x^2-4=0", Op.SOLVE, {}, "quadratic_formula"),
+        ("x^2+1=0", Op.SOLVE, {}, "negative_discriminant"),
+        ("x^2+1=0", Op.SOLVE, {"domain": "complex"}, "check_root"),
+        ("x=x", Op.SOLVE, {}, "identity"),
+        ("x+y=4\nx-y=2", Op.LINEAR_SYSTEM, {"variables": "x,y"}, "system_solution"),
+        ("x+y=4\n2*x+2*y=8", Op.LINEAR_SYSTEM, {"variables": "x,y"}, "system_solution"),
+        ("x+y=4\nx+y=5", Op.LINEAR_SYSTEM, {"variables": "x,y"}, "system_solution"),
+        ("", Op.RREF, {"matrix_a": (("0", "2"), ("1", "3"))}, "row_swap"),
+        ("", Op.RANK, {"matrix_a": (("0", "0"), ("0", "0"))}, "rank"),
+        ("", Op.INVERSE, {"matrix_a": (("1", "2"), ("3", "4"))}, "inverse"),
+        ("1/x=2", Op.SOLVE_RATIONAL, {}, "domain"),
+        ("(x^2-1)/(x-1)=2", Op.SOLVE_RATIONAL, {}, "excluded_root"),
+        ("1=0", Op.SOLVE, {}, "contradiction"),
+    ],
+)
+def test_complete_explanation_does_not_change_answer(expression, op, fields, rule):
+    request = CalculationRequest(expression, op, **fields)
+    plain = calculate(request)
+    assert plain.derivation is None
+    explained = calculate(replace(request, explain=True))
+    assert explained.derivation is not None
+    assert explained.derivation.status == "complete", explained.derivation.note
+    assert rule in {s.rule for s in explained.derivation.steps}
+    assert replace(explained, derivation=None) == plain
+    assert decode_result(encode_result(explained)) == explained
+    assert decode_request(encode_request(replace(request, explain=True))).explain
+
+
+@pytest.mark.parametrize(
+    ("expression", "op", "fields"),
+    [
+        ("abs(x)", Op.DERIVATIVE, {}),
+        ("x^x", Op.DERIVATIVE, {}),
+        ("exp(-x^2)", Op.ANTIDERIVATIVE, {}),
+        ("exp(-x^2)", Op.LIMIT, {"point": "oo"}),
+        ("x^3=2", Op.SOLVE, {}),
+    ],
+)
+def test_unsupported_preserves_original_calculation(expression, op, fields):
+    request = CalculationRequest(expression, op, **fields)
+    plain = calculate(request)
+    explained = calculate(replace(request, explain=True))
+    assert explained.derivation.status == "unsupported"
+    assert explained.derivation.steps == ()
+    assert replace(explained, derivation=None) == plain
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("depth", True),
+        ("depth", 13),
+        ("formula", "x" * 2049),
+        ("rule", []),
+    ],
+)
+def test_protocol_rejects_malformed_step(field, value):
+    data = asdict(calculate(CalculationRequest("x^2", Op.DERIVATIVE, explain=True)))
+    data["derivation"]["steps"][0][field] = value
+    with pytest.raises(ProtocolError):
+        decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+def test_explanation_request_is_strictly_opt_in():
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("2", explain=True))
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("x", Op.DERIVATIVE, explain=1))
+
+
+def test_saved_request_does_not_persist_explain_flag():
+    from mathforge.storage.codec import decode_saved_request, encode_saved_request
+
+    request = CalculationRequest("x^2", Op.DERIVATIVE)
+    assert encode_saved_request(request) == encode_saved_request(replace(request, explain=True))
+    assert decode_saved_request(encode_saved_request(request)) == request

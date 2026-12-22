@@ -114,10 +114,48 @@ Open **Calculus** and select the operation with its relevant parameters.
   valid expressions cannot be verified in this restricted real engine.
 - Output may use special functions or notation not yet accepted as input.
   No general symbolic parameter calculus, convergence analysis, complex
-  calculus, improper integration, or full step-by-step solution engine yet.
+  calculus, or improper integration. Step-by-step explanations support a bounded
+  subset of operations (see below).
 - Calculus uses the local worker: eight seconds normally, 20 seconds for limits.
   Cancel (or Escape) terminates a pending calculation. Editing any request
   field clears outdated output. No cloud, server or external TeX.
+
+### Solution steps (preview)
+
+After calculating an exact or supported conditional result, click **Show steps**.
+The separate, cancellable worker generates a checked explanation without changing
+the answer or creating a second history entry. Use Previous/Next or the step
+selector, choose Concise or Detailed, and copy the derivation. Long formulas or
+matrices use a selectable text fallback.
+
+Supported examples:
+
+- Derivatives: `x^2*sin(x)`, `sin(x^2)`, `x/(1+x^2)`, including higher orders
+  and derivatives at a point.
+- Integrals: `x*exp(2*x)`, `2*x*cos(x^2)`, `1/(x*(x+1))`, elementary rules,
+  substitutions, rewrites, parts and supported definite integrals.
+- Limits: direct substitution or checked L’Hôpital applications, e.g. `sin(x)/x`
+  at 0 or `(exp(x)-1-x)/x^2` at 0.
+- Equations: linear/quadratic real or complex polynomial roots and low-degree
+  rational equations with original nonzero restrictions, e.g.
+  `(x^2-1)/(x-1)=2` has no solution.
+- Linear systems, RREF, rank and inverse: actual elementary row operations,
+  independently checked against the existing solver.
+
+Derivations use normalized symbolic expressions, not the exact written syntax.
+A complete explanation means the supported rules and final result passed symbolic
+checks under the stated conditions; it does not prove the full real domain.
+Unsupported rules, unresolved domain checks and over-budget derivations are
+reported as unavailable; the original calculation remains. General higher-degree
+equations, rational identities, special-function integrals, and other algebra,
+matrix and advanced operations are not yet covered. Up to 64 bounded steps are
+generated, with at most 12 nesting levels. No model, internet or new dependencies.
+
+Benchmark the opt-in path separately:
+
+```powershell
+python benchmarks/math_workspaces.py --steps --frames 6
+```
 
 ### Equations
 

@@ -26,6 +26,15 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
+from mathforge.engine.steps.models import (
+    MAX_DEPTH,
+    MAX_STEP_FORMULA,
+    MAX_STEP_TEXT,
+    MAX_STEPS,
+    SUPPORTED_OPERATIONS,
+    Derivation,
+    Step,
+)
 from mathforge.engine.surface_calculus import SurfaceDifferential, validate_surface_point
 from mathforge.engine.surfaces import (
     CURVE_SIZES,
@@ -44,7 +53,7 @@ from mathforge.engine.surfaces import (
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 25
+PROTOCOL_VERSION = 26
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -177,6 +186,8 @@ def _request(data: dict) -> CalculationRequest:
         op = CalculationOperation(data["operation"])
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown operation.") from error
+    if type(data["explain"]) is not bool or (data["explain"] and op not in SUPPORTED_OPERATIONS):
+        raise ProtocolError("Invalid explanation request.")
     size = data["surface_size"]
     if (
         type(size) is not int
@@ -308,6 +319,19 @@ def _result(data: dict) -> CalculationResult:
         )
         if data["text"] != expected:
             raise ProtocolError("Matrix result cells do not match result text.")
+    derivation = _derivation(data["derivation"])
+    if derivation is not None and (series or landmarks or surface or differential):
+        raise ProtocolError("Unexpected derivation alongside another payload.")
+    if (
+        derivation is not None
+        and derivation.status == "complete"
+        and status
+        not in (
+            CalculationStatus.EXACT,
+            CalculationStatus.CONDITIONAL,
+        )
+    ):
+        raise ProtocolError("Complete derivation requires a symbolic result.")
     return CalculationResult(
         **{
             **data,
@@ -317,8 +341,44 @@ def _result(data: dict) -> CalculationResult:
             "surface": surface,
             "matrix_values": matrix_values,
             "surface_differential": differential,
+            "derivation": derivation,
         }
     )
+
+
+def _derivation(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"status", "steps", "note"}:
+        raise ProtocolError("Invalid derivation payload.")
+    if raw["status"] not in ("complete", "unsupported"):
+        raise ProtocolError("Invalid derivation status.")
+    _check_text(raw["note"], MAX_STEP_TEXT, "Derivation note")
+    steps = raw["steps"]
+    if not isinstance(steps, tuple | list) or len(steps) > MAX_STEPS:
+        raise ProtocolLimit("Invalid step count.")
+    if bool(steps) != (raw["status"] == "complete"):
+        raise ProtocolError("Derivation status does not match its steps.")
+    result = []
+    for item in steps:
+        if not isinstance(item, dict) or set(item) != {f.name for f in fields(Step)}:
+            raise ProtocolError("Invalid step fields.")
+        for field, budget in (
+            ("rule", 64),
+            ("title", 128),
+            ("explanation", MAX_STEP_TEXT),
+            ("formula", MAX_STEP_FORMULA),
+            ("text", MAX_STEP_TEXT),
+        ):
+            _check_text(item[field], budget, field)
+            if not item[field]:
+                raise ProtocolError("Empty step field.")
+        if type(item["depth"]) is not int or not 0 <= item["depth"] <= MAX_DEPTH:
+            raise ProtocolError("Invalid step depth.")
+        if item["depth"] > (result[-1].depth + 1 if result else 0):
+            raise ProtocolError("Invalid step nesting.")
+        result.append(Step(**item))
+    return Derivation(raw["status"], tuple(result), raw["note"])
 
 
 def _matrix_result(raw):
