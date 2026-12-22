@@ -29,13 +29,18 @@ from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 from mathforge.engine.surface_calculus import SurfaceDifferential, validate_surface_point
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
+    DEFAULT_VOLUME_Z,
+    MAX_VOLUME_FACES,
+    MAX_VOLUME_VERTICES,
     SURFACE_SIZE,
     SURFACE_SIZES,
+    VOLUME_SIZES,
     SurfaceMesh,
+    VolumeMesh,
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 23
+PROTOCOL_VERSION = 24
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -185,6 +190,15 @@ def _request(data: dict) -> CalculationRequest:
         and parameters != DEFAULT_SURFACE_PARAMETERS
     ):
         raise ProtocolError("Surface parameters require a surface request.")
+    volume_z = data["volume_z"]
+    if not isinstance(volume_z, tuple | list) or len(volume_z) != 2:
+        raise ProtocolError("Invalid volume Z bounds.")
+    try:
+        validate_viewport(*volume_z)
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    if op is not CalculationOperation.SURFACE and tuple(volume_z) != DEFAULT_VOLUME_Z:
+        raise ProtocolError("Volume bounds require a surface request.")
     point = data["surface_point"]
     if op is CalculationOperation.SURFACE_CALCULUS:
         try:
@@ -230,6 +244,7 @@ def _request(data: dict) -> CalculationRequest:
             "graph_functions": tuple(functions),
             "surface_parameters": parameters,
             "surface_point": point,
+            "volume_z": tuple(volume_z),
         }
     )
 
@@ -327,6 +342,15 @@ def _matrix_result(raw):
 def _surface(raw):
     if raw is None:
         return None
+    if isinstance(raw, dict) and set(raw) == {
+        "expression",
+        "bounds",
+        "z_bounds",
+        "resolution",
+        "vertices",
+        "faces",
+    }:
+        return _volume_mesh(raw)
     if not isinstance(raw, dict) or set(raw) != {"expression", "bounds", "values", "cells"}:
         raise ProtocolError("Invalid surface mesh.")
     _check_text(raw["expression"], MAX_REQUEST_FIELD, "Surface expression")
@@ -368,6 +392,58 @@ def _surface(raw):
         raise ProtocolError("Surface mesh contains no resolved cells.")
     return SurfaceMesh(
         raw["expression"], tuple(bounds), tuple(map(tuple, values)), tuple(map(tuple, cells))
+    )
+
+
+def _volume_mesh(raw):
+    _check_text(raw["expression"], MAX_REQUEST_FIELD, "Volume expression")
+    bounds, z = raw["bounds"], raw["z_bounds"]
+    if (
+        not isinstance(bounds, tuple | list)
+        or len(bounds) != 4
+        or not isinstance(z, tuple | list)
+        or len(z) != 2
+    ):
+        raise ProtocolError("Invalid volume bounds.")
+    try:
+        for pair in (bounds[:2], bounds[2:], z):
+            validate_viewport(*pair)
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    n = raw["resolution"]
+    if type(n) is not int or n not in VOLUME_SIZES.values():
+        raise ProtocolError("Invalid volume resolution.")
+    vertices, faces = raw["vertices"], raw["faces"]
+    if not isinstance(vertices, tuple | list) or not 3 <= len(vertices) <= MAX_VOLUME_VERTICES:
+        raise ProtocolError("Invalid volume vertex count.")
+    if not isinstance(faces, tuple | list) or not 1 <= len(faces) <= MAX_VOLUME_FACES:
+        raise ProtocolError("Invalid volume face count.")
+    limits = (bounds[:2], bounds[2:], z)
+    for vertex in vertices:
+        if (
+            not isinstance(vertex, list | tuple)
+            or len(vertex) != 3
+            or any(
+                type(v) not in (float, int) or not lo <= v <= hi
+                for v, (lo, hi) in zip(vertex, limits, strict=True)
+            )
+        ):
+            raise ProtocolError("Invalid volume vertex.")
+    for face in faces:
+        if (
+            not isinstance(face, list | tuple)
+            or len(face) != 3
+            or any(type(i) is not int or not 0 <= i < len(vertices) for i in face)
+            or len(set(face)) != 3
+        ):
+            raise ProtocolError("Invalid volume face.")
+    return VolumeMesh(
+        raw["expression"],
+        tuple(bounds),
+        tuple(z),
+        n,
+        tuple(map(tuple, vertices)),
+        tuple(map(tuple, faces)),
     )
 
 

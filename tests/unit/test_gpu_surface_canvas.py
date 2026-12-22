@@ -254,3 +254,30 @@ def test_gpu_analysis_overlay_keeps_camera_and_clips_by_z(app):
         assert not canvas._overlay.visible()
     finally:
         canvas.close()
+
+
+def test_gpu_mixed_triangle_and_quad_scene(app):
+    pytest.importorskip("pyqtgraph.opengl")
+    from mathforge.engine.volume_surfaces import sample_volume_surface
+    from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+    from mathforge.ui.surface_geometry import clip_triangle_faces
+    from mathforge.ui.surface_renderer import SurfaceLayer
+
+    canvas = GpuSurfaceCanvas()
+    implicit = sample_volume_surface("x^2+y^2+z^2=4", (-5, 5, -5, 5), (-5, 5), size=65)
+    explicit = sample_surface("0", -5, 5, -5, 5)
+    try:
+        canvas.set_scene((SurfaceLayer(1, implicit), SurfaceLayer(2, explicit)), fit=True)
+        v, f = triangulate_surface(implicit)
+        artist = canvas.artist
+        np.testing.assert_array_equal(artist.opts["meshdata"].faces(), f)
+        canvas.set_z_limits(-1, 1)
+        np.testing.assert_array_equal(
+            artist.opts["meshdata"].faces(), clip_triangle_faces(v, f, (-1, 1))
+        )
+        canvas.set_wireframe(True)
+        assert canvas.wire_artist.visible() and not artist.visible()
+        canvas.fit_z()
+        assert canvas.artist is artist
+    finally:
+        canvas.close()

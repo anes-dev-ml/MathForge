@@ -22,6 +22,7 @@ from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
 from mathforge.engine.functions import VARIABLES
 from mathforge.engine.matrices import BINARY_OPERATIONS, MatrixOperation
+from mathforge.engine.surfaces import VOLUME_SIZES, is_implicit_surface
 from mathforge.storage.codec import SavedRequestError, decode_saved_request, encode_saved_request
 
 SCHEMA_VERSION = 1
@@ -108,9 +109,22 @@ def request_summary(request: CalculationRequest) -> str:
     if operation is CalculationOperation.SURFACE and request.surface_scene:
         scene = request.surface_scene
         x0, x1, y0, y1 = scene.bounds
+        volume = False
+        for row in scene.rows:
+            try:
+                volume |= is_implicit_surface(row.expression)
+            except ValueError:
+                pass
+        description = (
+            f"; implicit {VOLUME_SIZES[scene.size]}³; sampling z: "
+            f"{scene.volume_z[0]:g} to {scene.volume_z[1]:g}"
+            if volume
+            else ""
+        )
         return (
             "; ".join(row.expression for row in scene.rows if row.expression.strip())
             + f" | {scene.size} × {scene.size}; x: {x0:g} to {x1:g}; y: {y0:g} to {y1:g}"
+            + description
         )
     if workspace_for(operation) == "linear algebra":
         summary = f"A = {request.matrix_a}"

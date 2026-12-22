@@ -10,7 +10,7 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 from mathforge.ui.surface_geometry import fit_surface_z_limits, triangulate_surface
 from mathforge.ui.surface_renderer import SurfaceLayer
 from mathforge.ui.theme import COLORS
@@ -80,14 +80,17 @@ class SurfaceCanvas(FigureCanvasQTAgg):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
     def _create_layer(self, layer):
         vertices, triangles = triangulate_surface(layer.mesh)
-        pairs = triangles.reshape(-1, 2, 3)
-        faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
+        if isinstance(layer.mesh, VolumeMesh):
+            faces = vertices[triangles]
+        else:
+            pairs = triangles.reshape(-1, 2, 3)
+            faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
         lo, hi = fit_surface_z_limits(vertices)
         colors = self.palette((faces[:, :, 2].mean(axis=1) - lo) / (hi - lo))
         artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)

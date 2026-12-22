@@ -9,13 +9,15 @@ from PySide6.QtGui import QColor, QPainter, QVector3D
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 from mathforge.ui.surface_axes import build_surface_axes, paint_axis_labels
 from mathforge.ui.surface_geometry import (
     clip_surface_faces,
+    clip_triangle_faces,
     fit_surface_z_limits,
     normalize_surface_vertices,
     quad_wire_edges,
+    triangle_wire_edges,
     triangulate_surface,
 )
 from mathforge.ui.surface_renderer import SurfaceLayer
@@ -216,7 +218,7 @@ class GpuSurfaceCanvas(GLViewWidget):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
@@ -302,14 +304,16 @@ class GpuSurfaceCanvas(GLViewWidget):
             self._apply_style(state)
             return
         state.coordinates = coordinates
-        visible = clip_surface_faces(state.vertices, state.faces, self._z_limits)
+        implicit = isinstance(layer.mesh, VolumeMesh)
+        clip = clip_triangle_faces if implicit else clip_surface_faces
+        visible = clip(state.vertices, state.faces, self._z_limits)
         state.has_cells = bool(len(visible))
         if not state.has_cells:
             self._apply_style(state)
             return
         display = normalize_surface_vertices(state.vertices, self._axis_bounds, self._z_limits)
         data = dict(vertexes=display, faces=visible, vertexColors=self._layer_colors(state))
-        edges = quad_wire_edges(visible)
+        edges = triangle_wire_edges(visible) if implicit else quad_wire_edges(visible)
         wire_positions = np.ascontiguousarray(display[edges].reshape(-1, 3))
         color = QColor(layer.color or COLORS["accent"])
         color.setAlphaF(layer.opacity)

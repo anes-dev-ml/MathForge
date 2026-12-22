@@ -3,12 +3,14 @@
 import numpy as np
 
 from mathforge.engine.graphing import MAX_Y, validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 
 
 def triangulate_surface(
-    mesh: SurfaceMesh,
+    mesh: SurfaceMesh | VolumeMesh,
 ) -> tuple[np.ndarray, np.ndarray]:
+    if isinstance(mesh, VolumeMesh):
+        return np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.uint32)
     z = np.asarray(mesh.values, dtype=np.float64)
     cells = np.asarray(mesh.cells, dtype=bool)
 
@@ -109,4 +111,17 @@ def quad_wire_edges(faces: np.ndarray) -> np.ndarray:
     a, b, c = pairs[:, 0].T
     d = pairs[:, 1, 2]
     edges = np.stack((a, b, b, c, c, d, d, a), axis=1).reshape(-1, 2)
+    return np.ascontiguousarray(np.unique(np.sort(edges, axis=1), axis=0), dtype=np.uint32)
+
+
+def clip_triangle_faces(vertices, faces, limits):
+    """Keep triangles wholly inside the display Z range."""
+    lower, upper = limits
+    validate_y_viewport(lower, upper)
+    heights = vertices[faces, 2]
+    return np.ascontiguousarray(faces[np.all((heights >= lower) & (heights <= upper), axis=1)])
+
+
+def triangle_wire_edges(faces):
+    edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
     return np.ascontiguousarray(np.unique(np.sort(edges, axis=1), axis=0), dtype=np.uint32)

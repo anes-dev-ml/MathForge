@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import numpy as np
 
-from mathforge.engine.graph_relations import normalize_graph_side
+from mathforge.engine.graph_relations import normalize_graph_side, split_relation
 from mathforge.engine.graphing import MAX_Y, validate_viewport
+from mathforge.engine.math_input import inspect_math_input
 from mathforge.engine.parsing import (
     CalculationLimit,
     InvalidExpression,
@@ -25,6 +26,10 @@ MAX_SURFACES = 4
 SURFACE_COLORS = (None, "#D7B46A", "#66C7DF", "#E88B95", "#8BD5A6")
 SURFACE_OPACITIES = (1.0, 0.75, 0.5, 0.25)
 DEFAULT_SURFACE_PARAMETERS = (10, 10, 0)  # integer tenths
+DEFAULT_VOLUME_Z = (-5.0, 5.0)
+VOLUME_SIZES = {65: 33, 129: 49, 257: 65}
+MAX_VOLUME_VERTICES = 28000
+MAX_VOLUME_FACES = 50000
 
 
 def validate_surface_parameters(values):
@@ -37,14 +42,45 @@ def validate_surface_parameters(values):
     return tuple(values)
 
 
+def is_implicit_surface(expression):
+    """An equation other than z = f(x,y) is a volumetric level set."""
+    relation = split_relation(expression)
+    if relation is None:
+        return False
+    lhs, op, rhs = relation
+    if op != "=":
+        raise InvalidExpression("3D graphing supports equations, not inequalities.")
+    return not (
+        lhs == "z"
+        and not re.search(r"(?<![A-Za-z])[xyz]*z[xyz]*(?![A-Za-z])", rhs)
+        or rhs == "z"
+        and not re.search(r"(?<![A-Za-z])[xyz]*z[xyz]*(?![A-Za-z])", lhs)
+    )
+
+
 def normalize_surface(expression):
-    source = re.sub(r"^z\s*=\s*", "", expression.strip())
-    return normalize_graph_side(source, parameters=True)
+    relation = split_relation(expression)
+    if relation is None:
+        return normalize_graph_side(expression, parameters=True)
+    if is_implicit_surface(expression):
+        raise InvalidExpression("This operation requires an explicit surface z = f(x,y).")
+    lhs, _, rhs = relation
+    return normalize_graph_side(rhs if lhs == "z" else lhs, parameters=True)
+
+
+def normalize_volume_side(source):
+    source = re.sub(r"(?<![A-Za-z])[xyz]{2,}(?![A-Za-z])", lambda m: "*".join(m[0]), source)
+    return inspect_math_input(source, variables=frozenset("xyzabc")).normalized
 
 
 def surface_parameter_names(expression):
     try:
-        return frozenset(re.findall(r"\b[abc]\b", normalize_surface(expression)))
+        if is_implicit_surface(expression):
+            lhs, _, rhs = split_relation(expression)
+            source = normalize_volume_side(lhs) + " - " + normalize_volume_side(rhs)
+        else:
+            source = normalize_surface(expression)
+        return frozenset(re.findall(r"\b[abc]\b", source))
     except (InvalidExpression, CalculationLimit):
         return frozenset()
 
@@ -66,6 +102,7 @@ class SurfaceScene:
     size: int = SURFACE_SIZE
     z_limits: tuple[float, float] | None = None
     shared_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
+    volume_z: tuple[float, float] = DEFAULT_VOLUME_Z
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +111,16 @@ class SurfaceMesh:
     bounds: tuple[float, float, float, float]
     values: tuple[tuple[float | None, ...], ...]
     cells: tuple[tuple[bool, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeMesh:
+    expression: str
+    bounds: tuple[float, float, float, float]
+    z_bounds: tuple[float, float]
+    resolution: int
+    vertices: tuple[tuple[float, float, float], ...]
+    faces: tuple[tuple[int, int, int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +212,7 @@ def _function(name, arg):
     return _range(fn(hi), fn(lo), valid) if name == "acos" else _range(fn(lo), fn(hi), valid)
 
 
-def _evaluate(node, source, x, y, parameters):
+def _evaluate(node, source, x, y, parameters, z=None):
     """Evaluate the already validated AST without simplification or executable user code."""
     import numpy as np
 
@@ -175,6 +222,8 @@ def _evaluate(node, source, x, y, parameters):
     if isinstance(node, ast.Name):
         if node.id in ("x", "y"):
             return x if node.id == "x" else y
+        if node.id == "z" and z is not None:
+            return z
         if node.id in parameters:
             value = parameters[node.id]
         elif node.id in ("pi", "e"):
@@ -183,12 +232,12 @@ def _evaluate(node, source, x, y, parameters):
             raise InvalidExpression("Unsupported surface variable.")
         return _range(value, value)
     if isinstance(node, ast.Call):
-        return _function(node.func.id, _evaluate(node.args[0], source, x, y, parameters))
+        return _function(node.func.id, _evaluate(node.args[0], source, x, y, parameters, z))
     if isinstance(node, ast.UnaryOp):
-        value = _evaluate(node.operand, source, x, y, parameters)
+        value = _evaluate(node.operand, source, x, y, parameters, z)
         return value if isinstance(node.op, ast.UAdd) else _range(-value.hi, -value.lo, value.valid)
-    left = _evaluate(node.left, source, x, y, parameters)
-    right = _evaluate(node.right, source, x, y, parameters)
+    left = _evaluate(node.left, source, x, y, parameters, z)
+    right = _evaluate(node.right, source, x, y, parameters, z)
     a, b, c, d = left.lo, left.hi, right.lo, right.hi
     valid = left.valid & right.valid
     if isinstance(node.op, ast.Add):

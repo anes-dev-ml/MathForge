@@ -34,11 +34,15 @@ from mathforge.engine.surface_analysis import (
 )
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
+    DEFAULT_VOLUME_Z,
     MAX_SURFACES,
     SURFACE_COLORS,
     SURFACE_SIZES,
+    VOLUME_SIZES,
     SurfaceScene,
     SurfaceSpec,
+    VolumeMesh,
+    is_implicit_surface,
     surface_parameter_names,
 )
 from mathforge.ui.parameter_animation import AnimationDialog, AnimationSettings
@@ -67,7 +71,7 @@ class SurfaceRow(QFrame):
         layout.addLayout(header)
         self.expression = QLineEdit(expression)
         self.expression.setMaxLength(512)
-        self.expression.setPlaceholderText("e.g. x^2+y^2")
+        self.expression.setPlaceholderText("e.g. x^2+y^2 or x^2+y^2+z^2=4")
         layout.addWidget(self.expression)
         styles = QHBoxLayout()
         self.color = QComboBox()
@@ -156,7 +160,7 @@ class SurfaceWorkspace(QWidget):
         surfaces_layout = QVBoxLayout(surfaces_page)
         surfaces_layout.setContentsMargins(0, 0, 0, 0)
         surfaces_layout.setSpacing(5)
-        surfaces_layout.addWidget(QLabel("Surfaces  z = f(x, y)"))
+        surfaces_layout.addWidget(QLabel("Surfaces · explicit or implicit"))
         self.tool_pages.addWidget(surfaces_page)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
@@ -182,6 +186,9 @@ class SurfaceWorkspace(QWidget):
             ("Saddle", "x^2-y^2"),
             ("Gaussian", "exp(-(x^2+y^2))"),
             ("Hemisphere", "sqrt(9-x^2-y^2)"),
+            ("Sphere", "x^2+y^2+z^2=4"),
+            ("Cylinder", "x^2+y^2=4"),
+            ("Torus", "(x^2+y^2+z^2+3)^2=16*(x^2+y^2)"),
         ):
             self.examples.addItem(name, value)
         self.examples.activated.connect(
@@ -205,13 +212,25 @@ class SurfaceWorkspace(QWidget):
             fields.addWidget(QLabel(label), 2 * (i // 2), i % 2)
             fields.addWidget(box, 2 * (i // 2) + 1, i % 2)
         view_layout.addWidget(self.bounds_panel)
+        view_layout.addWidget(QLabel("Implicit sampling Z bounds"))
+        volume_row = QGridLayout()
+        self.volume_z = []
+        for i, (label, value) in enumerate(zip(("Z min", "Z max"), DEFAULT_VOLUME_Z, strict=True)):
+            box = self._bound("Sampling " + label, value, MAX_X)
+            box.valueChanged.connect(self._invalidate_volume)
+            self.volume_z.append(box)
+            volume_row.addWidget(QLabel(label), 0, i)
+            volume_row.addWidget(box, 1, i)
+        view_layout.addLayout(volume_row)
         view_layout.addWidget(QLabel("Sampling quality"))
         quality_row = QHBoxLayout()
         self.quality = QComboBox()
         for name, size in zip(("Standard", "Fine", "High"), SURFACE_SIZES, strict=True):
-            self.quality.addItem(f"{name} · {size} × {size}", size)
+            self.quality.addItem(f"{name} · {size}² / {VOLUME_SIZES[size]}³", size)
         self.quality.setAccessibleName("Sampling quality")
-        self.quality.setToolTip("High quality increases sampling, memory and rendering cost.")
+        self.quality.setToolTip(
+            "Explicit XY grid / implicit XYZ volume grid. Higher quality uses more memory."
+        )
         self.quality.currentIndexChanged.connect(self._invalidate_quality)
         view_layout.addWidget(self.quality)
         self.live = QCheckBox("Live")
@@ -378,6 +397,14 @@ class SurfaceWorkspace(QWidget):
                     if index >= 0
                     else min(int(combo is self.analysis_other), len(self.rows) - 1)
                 )
+        if (
+            len(self.rows) > 1
+            and self.analysis_source.currentData() == self.analysis_other.currentData()
+        ):
+            with QSignalBlocker(self.analysis_other):
+                self.analysis_other.setCurrentIndex(
+                    (self.analysis_source.currentIndex() + 1) % len(self.rows)
+                )
         self._refresh_analysis()
 
     def _refresh_analysis(self, *_):
@@ -404,6 +431,12 @@ class SurfaceWorkspace(QWidget):
             self.analysis_result.setText("Plot and show the selected surface first.")
             return
         if mode == 0:
+            if isinstance(row.mesh, VolumeMesh):
+                self.analysis_result.setText(
+                    "Point probe requires a single-valued height surface. "
+                    "Try X/Y/Z sections instead."
+                )
+                return
             z = probe_surface(row.mesh, self.analysis_x.value(), self.analysis_y.value())
             self.analysis_result.setText(
                 "Outside resolved mesh."
@@ -420,6 +453,12 @@ class SurfaceWorkspace(QWidget):
                 or not other.visible_surface.isChecked()
             ):
                 self.analysis_result.setText("Select two distinct, plotted and visible surfaces.")
+                return
+            if isinstance(row.mesh, VolumeMesh) or isinstance(other.mesh, VolumeMesh):
+                self.analysis_result.setText(
+                    "Pairwise intersections currently require two "
+                    "explicit height surfaces. Try a plane section."
+                )
                 return
             result = surface_intersection(row.mesh, other.mesh)
         else:
@@ -489,6 +528,13 @@ class SurfaceWorkspace(QWidget):
         row = next((r for r in self.rows if r.key == self.calculus_source.currentData()), None)
         if row is None or not row.expression.text().strip():
             self.calculus_result.setPlainText("Choose a nonempty surface.")
+            return
+        try:
+            implicit = is_implicit_surface(row.expression.text())
+        except ValueError:
+            implicit = False
+        if implicit:
+            self.calculus_result.setPlainText("Symbolic calculus currently requires z = f(x,y).")
             return
         self._live_timer.stop()
         self.analysis_toggle.setChecked(False)
@@ -865,7 +911,11 @@ class SurfaceWorkspace(QWidget):
     def _row_buttons(self):
         for index, row in enumerate(self.rows, 1):
             names = ", ".join(sorted(surface_parameter_names(row.expression.text())))
-            row.label.setText(f"Surface {index}" + (f" · {names}" if names else ""))
+            try:
+                kind = " · Implicit" if is_implicit_surface(row.expression.text()) else ""
+            except ValueError:
+                kind = ""
+            row.label.setText(f"Surface {index}" + kind + (f" · {names}" if names else ""))
             row.expression.setAccessibleName(f"Surface {index} expression")
             row.remove.setAccessibleName(f"Remove surface {index}")
             row.remove.setVisible(index != 1)
@@ -902,6 +952,16 @@ class SurfaceWorkspace(QWidget):
             row.note.clear()
         self._render()
         self.message.setText("Bounds changed; plot to sample.")
+        self._update_plot_button()
+        self._schedule_live()
+
+    def _invalidate_volume(self, *_):
+        self._stop_animation()
+        for row in self.rows:
+            if isinstance(row.mesh, VolumeMesh):
+                row.mesh = None
+                row.note.setText("Volume bounds changed; plot to sample.")
+        self._render()
         self._update_plot_button()
         self._schedule_live()
 
@@ -951,6 +1011,7 @@ class SurfaceWorkspace(QWidget):
             self.quality.currentData(),
             None if self._auto_fit else self.canvas.get_z_limits(),
             self.shared_parameters,
+            tuple(box.value() for box in self.volume_z),
         )
         return CalculationRequest("", CalculationOperation.SURFACE, surface_scene=scene)
 
@@ -1000,6 +1061,9 @@ class SurfaceWorkspace(QWidget):
                     ):
                         widget.blockSignals(False)
             for control, value in zip(self.bounds, scene.bounds, strict=True):
+                with QSignalBlocker(control):
+                    control.setValue(value)
+            for control, value in zip(self.volume_z, scene.volume_z, strict=True):
                 with QSignalBlocker(control):
                     control.setValue(value)
             with QSignalBlocker(self.quality):
@@ -1063,6 +1127,7 @@ class SurfaceWorkspace(QWidget):
         try:
             validate_viewport(x0, x1)
             validate_viewport(y0, y1)
+            validate_viewport(*(box.value() for box in self.volume_z))
         except ValueError as error:
             self.message.setText(str(error))
             return
@@ -1103,6 +1168,7 @@ class SurfaceWorkspace(QWidget):
             graph_y_upper=y1,
             surface_size=self.quality.currentData(),
             surface_parameters=self._row_parameters(row),
+            volume_z=tuple(box.value() for box in self.volume_z),
         )
         row.note.setText("Sampling…")
         self.message.setText(f"Sampling {row.label.text().lower()} locally…")
@@ -1116,7 +1182,7 @@ class SurfaceWorkspace(QWidget):
         if busy and self.analysis_toggle.isChecked():
             self._refresh_analysis()
         self._sync_parameter_controls()
-        for widget in (self.examples, self.quality, self.live, *self.bounds):
+        for widget in (self.examples, self.quality, self.live, *self.bounds, *self.volume_z):
             widget.setEnabled(not busy)
         for row in self.rows:
             row.expression.setEnabled(not busy)
@@ -1151,7 +1217,13 @@ class SurfaceWorkspace(QWidget):
             and result.status is CalculationStatus.APPROXIMATE
             and mesh is not None
             and mesh.expression == request.expression
-            and len(mesh.values) == request.surface_size
+            and isinstance(mesh, VolumeMesh) == is_implicit_surface(request.expression)
+            and (
+                mesh.resolution == VOLUME_SIZES[request.surface_size]
+                and mesh.z_bounds == request.volume_z
+                if isinstance(mesh, VolumeMesh)
+                else len(mesh.values) == request.surface_size
+            )
             and mesh.bounds
             == (
                 request.graph_lower,

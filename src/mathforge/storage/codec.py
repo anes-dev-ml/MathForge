@@ -20,6 +20,7 @@ from mathforge.engine.graphing import (
 from mathforge.engine.piecewise import is_piecewise
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
+    DEFAULT_VOLUME_Z,
     MAX_SURFACES,
     SURFACE_COLORS,
     SURFACE_OPACITIES,
@@ -27,6 +28,7 @@ from mathforge.engine.surfaces import (
     SURFACE_SIZES,
     SurfaceScene,
     SurfaceSpec,
+    is_implicit_surface,
     validate_surface_parameters,
 )
 
@@ -46,6 +48,7 @@ MATRIX_DOCUMENT_VERSION = 11
 ADVANCED_DOCUMENT_VERSION = 12
 SURFACE_DOCUMENT_VERSION = 13
 PARAMETER_SURFACE_DOCUMENT_VERSION = 14
+VOLUME_SURFACE_DOCUMENT_VERSION = 15
 _ADVANCED_V12_OPERATIONS = frozenset(
     (
         "vector_angle",
@@ -213,10 +216,12 @@ def _request(
     )
 
 
-def _surface_scene(data, *, parameters=False) -> SurfaceScene:
+def _surface_scene(data, *, parameters=False, volume=False) -> SurfaceScene:
     expected = {"rows", "bounds", "size", "z_limits"}
     if parameters:
         expected.add("shared_parameters")
+    if volume:
+        expected.add("volume_z")
     if not isinstance(data, dict) or set(data) != expected:
         raise SavedRequestError("Invalid saved surface scene.")
     rows = data["rows"]
@@ -268,13 +273,29 @@ def _surface_scene(data, *, parameters=False) -> SurfaceScene:
         if not isinstance(z, list | tuple) or len(z) != 2:
             raise SavedRequestError("Invalid surface Z limits.")
         validate_y_viewport(*z)
+    volume_z = data.get("volume_z", DEFAULT_VOLUME_Z)
+    if not isinstance(volume_z, list | tuple) or len(volume_z) != 2:
+        raise SavedRequestError("Invalid volume Z bounds.")
+    validate_viewport(*volume_z)
     return SurfaceScene(
         tuple(specs),
         tuple(bounds),
         size,
         tuple(z) if z is not None else None,
         validate_surface_parameters(data.get("shared_parameters", DEFAULT_SURFACE_PARAMETERS)),
+        tuple(volume_z),
     )
+
+
+def _contains_volume_row(scene):
+    for row in scene.rows:
+        try:
+            if is_implicit_surface(row.expression):
+                return True
+        except ValueError:
+            # Draft rows may contain invalid syntax; keep their existing storage behavior.
+            pass
+    return False
 
 
 def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -> bytes:
@@ -285,11 +306,16 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 "", CalculationOperation.SURFACE, surface_scene=request.surface_scene
             ):
                 raise SavedRequestError("Invalid surface preset request.")
-            scene = _surface_scene(asdict(request.surface_scene), parameters=True)
+            scene = _surface_scene(asdict(request.surface_scene), parameters=True, volume=True)
             payload = asdict(scene)
-            version = PARAMETER_SURFACE_DOCUMENT_VERSION
-            if scene.shared_parameters == DEFAULT_SURFACE_PARAMETERS and all(
-                row.parameters is None for row in scene.rows
+            version = VOLUME_SURFACE_DOCUMENT_VERSION
+            if scene.volume_z == DEFAULT_VOLUME_Z and not _contains_volume_row(scene):
+                version = PARAMETER_SURFACE_DOCUMENT_VERSION
+                payload.pop("volume_z")
+            if (
+                version == PARAMETER_SURFACE_DOCUMENT_VERSION
+                and scene.shared_parameters == DEFAULT_SURFACE_PARAMETERS
+                and all(row.parameters is None for row in scene.rows)
             ):
                 version = SURFACE_DOCUMENT_VERSION
                 payload.pop("shared_parameters")
@@ -308,6 +334,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         if (
             request.operation is CalculationOperation.SURFACE_CALCULUS
             or request.surface_point is not None
+            or request.volume_z != DEFAULT_VOLUME_Z
             or request.surface_size != SURFACE_SIZE
             or request.surface_parameters != DEFAULT_SURFACE_PARAMETERS
         ):
@@ -317,6 +344,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         data.pop("surface_scene")
         data.pop("surface_parameters")
         data.pop("surface_point")
+        data.pop("volume_z")
         piecewise = any(is_piecewise(f) for f in request.graph_functions)
         if piecewise and (legacy or request.operation is not CalculationOperation.GRAPH):
             raise SavedRequestError("Piecewise functions require graph document v7.")
@@ -462,6 +490,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     ADVANCED_DOCUMENT_VERSION,
                     SURFACE_DOCUMENT_VERSION,
                     PARAMETER_SURFACE_DOCUMENT_VERSION,
+                    VOLUME_SURFACE_DOCUMENT_VERSION,
                 )
             )
         ):
@@ -469,13 +498,15 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
         if not legacy and envelope[version_key] in (
             SURFACE_DOCUMENT_VERSION,
             PARAMETER_SURFACE_DOCUMENT_VERSION,
+            VOLUME_SURFACE_DOCUMENT_VERSION,
         ):
             return CalculationRequest(
                 "",
                 CalculationOperation.SURFACE,
                 surface_scene=_surface_scene(
                     envelope[payload_key],
-                    parameters=envelope[version_key] == PARAMETER_SURFACE_DOCUMENT_VERSION,
+                    parameters=envelope[version_key] >= PARAMETER_SURFACE_DOCUMENT_VERSION,
+                    volume=envelope[version_key] == VOLUME_SURFACE_DOCUMENT_VERSION,
                 ),
             )
         return _request(

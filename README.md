@@ -312,7 +312,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 
 ### 3D graphing (preview)
 
-Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit
+Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit or implicit
 real surfaces, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `4` or
 `sqrt(9-x^2-y^2)`. Set increasing shared X/Y sampling bounds (±10000)
 in **View & quality** and select **Plot surfaces**. Choose Standard (65 × 65), Fine (129 × 129)
@@ -359,8 +359,27 @@ opacity if an overlay is obscured. The calculus engine conservatively rejects
 singularities and potentially nonsmooth domain boundaries. It does not search
 for all stationary points of general functions.
 
+Implicit equations such as `x^2+y^2+z^2=4` (sphere), `x^2+y^2=4`
+(cylinder), `x=0` (vertical plane), and
+`(x^2+y^2+z^2+3)^2=16*(x^2+y^2)` (torus) use a separate volume
+sampler. Height expressions and equations of the form `z=f(x,y)` keep the
+existing grid sampler. In **View & quality**, choose independent implicit
+sampling Z bounds (default −5 to 5) and quality (33³, 49³, or 65³). Displayed
+Z limits affect the view only. The volume quality is deliberately lower than
+the height grid quality: a volume scales cubically. Explicit and implicit
+surfaces may share a scene, with independent parameters and display styles.
+X/Y/Z sections work on both kinds. Point probing, pairwise intersections and
+symbolic surface calculus currently require explicit height functions.
+
+Implicit meshes use approximate sign-changing tetrahedral crossings; small
+features, non-sign-changing tangencies, coincident regions and some boundary
+contacts may be missed. Domain checks can omit ambiguous cubes. Mesh size
+and transport budgets reject overly complex geometry rather than freezing the
+app. Saving implicit scenes uses a new document version; old scenes remain
+readable.
+
 Constant powers within ±128 are supported. Variable coordinate powers,
-implicit 3D relations and parametric surfaces are deferred.
+3D inequalities and parametric surfaces are deferred.
 The existing 2D workspace and its history remain separate. The GPU backend
 remains opt-in via `MATHFORGE_SURFACE_RENDERER=gpu` with the optional GPU extra;
 the normal raster backend and fallback remain available.

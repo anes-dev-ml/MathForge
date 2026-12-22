@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 
 
 @dataclass(frozen=True)
@@ -83,11 +83,14 @@ def _zero_lines(triangles, values):
     return SurfaceLines(lines, int(coincident.sum()))
 
 
-def surface_section(mesh: SurfaceMesh, axis: str, value: float) -> SurfaceLines:
+def surface_section(mesh: SurfaceMesh | VolumeMesh, axis: str, value: float) -> SurfaceLines:
     """Intersect valid triangles with x, y or z = value."""
     if axis not in ("x", "y", "z") or not np.isfinite(value):
         raise ValueError("Choose a finite section coordinate.")
-    triangles, _ = _triangles(mesh, np.asarray(mesh.cells))
+    if isinstance(mesh, VolumeMesh):
+        triangles = np.asarray(mesh.vertices)[np.asarray(mesh.faces)]
+    else:
+        triangles, _ = _triangles(mesh, np.asarray(mesh.cells))
     return _zero_lines(triangles, triangles[:, :, "xyz".index(axis)] - value)
 
 

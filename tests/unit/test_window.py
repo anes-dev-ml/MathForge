@@ -2259,3 +2259,39 @@ def test_surface_calculus_worker_round_trip(window):
     surface.plot()
     _wait_until(lambda: not surface._busy)
     assert surface.rows[0].mesh is not None
+
+
+def test_implicit_surface_mixed_scene_worker_round_trip(window):
+    from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
+
+    window.surface_nav.click()
+    surface = window.surface_workspace
+    surface.expression.setText("x^2+y^2+z^2=a^2")
+    second = surface.add_row("1")
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    mesh = surface.rows[0].mesh
+    assert isinstance(mesh, VolumeMesh)
+    assert isinstance(second.mesh, SurfaceMesh)
+    assert len(surface.canvas._layers) == 2
+    surface.tool_choice.setCurrentText("Analyze")
+    assert "Point probe requires" in surface.analysis_result.text()
+    surface.analysis_mode.setCurrentIndex(3)
+    assert "Approximate mesh curve" in surface.analysis_result.text()
+    assert surface.canvas._overlay is not None
+    surface.analysis_mode.setCurrentIndex(4)
+    assert "require two explicit" in surface.analysis_result.text()
+    surface.tool_choice.setCurrentText("Calculus")
+    surface.calculus_run.click()
+    assert "requires z = f" in surface.calculus_result.toPlainText()
+    assert not surface._busy
+    surface.tool_choice.setCurrentText("View & quality")
+    explicit = second.mesh
+    surface.volume_z[0].setValue(-3)
+    assert second.mesh is explicit and surface.rows[0].mesh is None
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    assert surface.rows[0].mesh.z_bounds == (-3, 5)
+    saved = surface.capture()
+    surface.restore(saved)
+    assert surface.capture() == saved
