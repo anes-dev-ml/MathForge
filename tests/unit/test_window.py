@@ -2190,3 +2190,19 @@ def test_switch_workspace_commits_active_matrix_editor(window):
     assert table.item(0, 0).text() == "-89/3"
     assert window.advanced_fields.buttons[Op.TAYLOR].isChecked()
     assert window.expression_input.placeholderText() == "e.g. exp(x)"
+
+
+def test_multi_surface_real_worker_sequential_requests(window):
+    window.surface_nav.click()
+    surface = window.surface_workspace
+    surface.expression.setText("x+y")
+    second = surface.add_row("4")
+    third = surface.add_row("x^y")
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    assert surface.rows[0].mesh is not None and second.mesh is not None
+    assert third.mesh is None
+    assert len(surface.canvas._layers) == 2
+    assert "constant" in third.note.text()
+    window.calculator_nav.click()
+    assert window._workspace == "calculator"

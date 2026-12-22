@@ -314,3 +314,42 @@ group, paired inputs, invalid domains and exact results. Compare sample and
 population variance; test constant-data regression; save/restore a paired
 operation; transfer a Taylor approximation or interpolating polynomial and
 check the existing graph remains intact.
+
+## 3D graphing — milestone 8A.1: shared scene and multiple surfaces
+
+The workspace supports up to four explicit z=f(x,y) surfaces with independent
+color, visibility, wireframe and opacity. The expression panel is scrollable
+and collapsible; X/Y bounds are collapsible and shared by the entire scene.
+Editing a surface invalidates only that row; changing bounds invalidates
+all rows. The first expression remains a permanent input slot; other rows
+can be removed. Plot samples missing meshes sequentially through the existing
+bounded isolated worker. Invalid rows do not suppress successful rows and
+cancelling stops the remaining queue. No history entry is made by scene plots.
+
+Both GPU and Matplotlib backends consume keyed SurfaceLayer objects and
+retain unchanged artists. Layers share world X/Y bounds and Z range rather
+than independently normalizing heights. Fit Z uses visible sampled layers;
+manually applied Z limits survive edits and subsequent plots. Camera remains
+unchanged except on explicit reset or GPU fallback. Fallback restores all
+layer settings and meshes. GPU and raster transparency use approximate
+compositing, not exact depth-sorted transparency for intersecting surfaces.
+
+The existing 65x65 domain-masked sampler and v20 worker protocol are unchanged.
+Four surfaces have at most 16,900 sampled vertices. No dependency or schema
+changes. Live plotting, adjustable resolution and persisted scene presets
+remain subsequent slices, along with analysis, parameter animation and general
+3D geometry.
+
+Windows QA: plot x^2+y^2 and 4; set colors, opacity and wireframe independently
+while rotating. Add sqrt(9-x^2-y^2) and invalid x^y; confirm valid surfaces
+remain. Hide/remove a layer, fit Z, apply manual Z, edit another expression
+and cancel a multi-row plot. Confirm remaining geometry and camera survive.
+At 125% scaling, verify the expression list and collapsible bounds panel.
+
+Measure GPU frame swaps with the same 15-second camera orbit:
+```powershell
+python benchmarks/gpu_surface_preview.py
+python benchmarks/gpu_surface_preview.py --extra-expression "x^2+y^2" --extra-expression "4" --extra-expression "sqrt(9-x^2-y^2)"
+```
+Local sampling and CPU-side scene setup are reported separately from frame swaps.
+The benchmark excludes application worker IPC latency.

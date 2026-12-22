@@ -187,3 +187,44 @@ def test_gpu_repeated_plot_clip_style_and_clear(app, monkeypatch):
             assert len(calls) == index + 1
     finally:
         canvas.close()
+
+
+def test_gpu_multi_surface_common_z_and_cached_geometry(app, monkeypatch):
+    pytest.importorskip("pyqtgraph.opengl")
+    from mathforge.ui import gpu_surface_canvas
+    from mathforge.ui.surface_geometry import normalize_surface_vertices
+    from mathforge.ui.surface_renderer import SurfaceLayer
+
+    canvas = gpu_surface_canvas.GpuSurfaceCanvas()
+    first = sample_surface("x+y", -5, 5, -5, 5)
+    second = sample_surface("4", -5, 5, -5, 5)
+    calls = []
+
+    def tracked(mesh):
+        calls.append(mesh)
+        return triangulate_surface(mesh)
+
+    monkeypatch.setattr(gpu_surface_canvas, "triangulate_surface", tracked)
+    baseline = len(canvas.items)
+    try:
+        a = SurfaceLayer(1, first, "#D7B46A")
+        b = SurfaceLayer(2, second, "#66C7DF", opacity=0.5)
+        canvas.set_scene((a, b), fit=True)
+        assert len(canvas.items) == baseline + 4
+        assert canvas.get_z_limits() == (-10, 10)
+        artist = canvas.artist
+        state = canvas._layers[2]
+        expected = normalize_surface_vertices(state.vertices, second.bounds, (-10, 10))
+        np.testing.assert_allclose(state.artist.opts["meshdata"].vertexes(), expected)
+        canvas.setCameraPosition(distance=13, elevation=48, azimuth=15)
+        canvas.set_scene((a, SurfaceLayer(2, second, "#66C7DF", visible=False)))
+        assert canvas.artist is artist and not state.artist.visible()
+        assert len(calls) == 2
+        canvas.set_scene((a,))
+        assert canvas.artist is artist and len(canvas.items) == baseline + 2
+        assert canvas.opts["distance"] == 13
+        assert canvas.get_z_limits() == (-10, 10)
+        canvas.clear_mesh()
+        assert len(canvas.items) == baseline
+    finally:
+        canvas.close()
