@@ -108,8 +108,25 @@ def differentiate(expr, x, builder, depth=0):
             )
             formal = expr * log(base) * (d(power) if power != x else 1)
             result = expr * log(base) * diff(power, x)
+        elif base.is_positive is True:
+            children = (base, power)
+            rule, title = "logarithmic_power", "Logarithmic differentiation"
+            reason = (
+                "The base is positive. Write the power as exp(exponent * log(base)), "
+                "then apply the chain and product rules."
+            )
+            formal = expr * (d(power) * log(base) + power * d(base) / base)
+            result = expr * (diff(power, x) * log(base) + power * diff(base, x) / base)
+            builder.add(
+                "logarithmic_rewrite",
+                "Rewrite the positive-base power",
+                "A positive real base permits the real logarithm.",
+                expr,
+                exp(power * log(base), evaluate=False),
+                depth,
+            )
         else:
-            raise UnsupportedStep("Variable powers require additional real-domain rules.")
+            raise UnsupportedStep("Variable powers require a provably positive real base.")
     elif expr.func in _FUNCTIONS:
         arg = expr.args[0]
         children = (arg,) if arg != x else ()
