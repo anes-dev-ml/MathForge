@@ -81,3 +81,29 @@ def test_surface_protocol_roundtrip_and_safety():
     data["surface"]["cells"][32][32] = True
     with pytest.raises(ProtocolError):
         decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
+
+
+@pytest.mark.parametrize("size", [65, 129, 257])
+def test_surface_quality_transport_and_domain(size):
+    request = CalculationRequest("1/(x-0.01)", CalculationOperation.SURFACE, surface_size=size)
+    assert decode_request(encode_request(request)) == request
+    result = calculate(request)
+    assert result.status is CalculationStatus.APPROXIMATE
+    mesh = result.surface
+    assert len(mesh.values) == size
+    assert len(mesh.cells) == size - 1
+    assert all(not row[(size - 1) // 2] for row in mesh.cells)
+    assert decode_result(encode_result(result)) == result
+
+
+@pytest.mark.parametrize("size", [True, 0, 66, 513, 129.0])
+def test_surface_rejects_unbounded_or_noninteger_quality(size):
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("x", CalculationOperation.SURFACE, surface_size=size))
+    with pytest.raises((InvalidExpression, ValueError)):
+        sample_surface("x", -5, 5, -5, 5, size=size)
+
+
+def test_other_operations_cannot_request_high_surface_quality():
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("1", surface_size=129))

@@ -2206,3 +2206,39 @@ def test_multi_surface_real_worker_sequential_requests(window):
     assert "constant" in third.note.text()
     window.calculator_nav.click()
     assert window._workspace == "calculator"
+
+
+def test_surface_quality_live_and_scene_restore(window):
+    window.surface_nav.click()
+    surface = window.surface_workspace
+    surface.expression.setText("x+y")
+    surface.live.setChecked(True)
+    _wait_until(lambda: surface.rows[0].mesh is not None and not surface._busy)
+    assert len(surface.rows[0].mesh.values) == 65
+    surface.quality.setCurrentIndex(surface.quality.findData(129))
+    _wait_until(lambda: surface.rows[0].mesh is not None and not surface._busy)
+    assert len(surface.rows[0].mesh.values) == 129
+    other = surface.add_row("4")
+    other.style.setCurrentIndex(1)
+    other.visible_surface.setChecked(False)
+    other.opacity.setCurrentIndex(other.opacity.findData(0.5))
+    _wait_until(lambda: other.mesh is not None and not surface._busy)
+    surface.z_min.setValue(-2)
+    surface.z_max.setValue(6)
+    surface._apply_z()
+    saved = surface.capture()
+    window._store.save_preset("3D example", saved)
+    entry = window._store.entries("preset")[0]
+    surface.expression.setText("x^2")
+    window.calculator_nav.click()
+    QTest.qWait(350)
+    assert not surface._busy
+    assert surface.rows[0].mesh is None
+    window._restore_entry(entry)
+    assert surface.capture() == saved
+    assert not surface.live.isChecked()
+    assert all(row.mesh is None for row in surface.rows)
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    assert all(row.mesh is not None for row in surface.rows)
+    assert surface.canvas.get_z_limits() == (-2, 6)

@@ -19,6 +19,27 @@ from mathforge.engine.parsing import (
 )
 
 SURFACE_SIZE = 65
+SURFACE_SIZES = (65, 129, 257)
+MAX_SURFACES = 4
+SURFACE_COLORS = (None, "#D7B46A", "#66C7DF", "#E88B95", "#8BD5A6")
+SURFACE_OPACITIES = (1.0, 0.75, 0.5, 0.25)
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceSpec:
+    expression: str
+    color: str | None = None
+    wireframe: bool = False
+    visible: bool = True
+    opacity: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceScene:
+    rows: tuple[SurfaceSpec, ...]
+    bounds: tuple[float, float, float, float]
+    size: int = SURFACE_SIZE
+    z_limits: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,9 +175,11 @@ def _evaluate(node, source, x, y):
     return _range(np.minimum.reduce(products), np.maximum.reduce(products), valid)
 
 
-def sample_surface(expression, x_min, x_max, y_min, y_max):
+def sample_surface(expression, x_min, x_max, y_min, y_max, *, size=SURFACE_SIZE):
     import numpy as np
 
+    if type(size) is not int or size not in SURFACE_SIZES:
+        raise CalculationLimit("Choose a supported surface sampling quality.")
     validate_viewport(x_min, x_max)
     validate_viewport(y_min, y_max)
     source = expression.strip()
@@ -164,8 +187,8 @@ def sample_surface(expression, x_min, x_max, y_min, y_max):
         source = source.split("=", 1)[1]
     normalized = normalize_graph_side(source)
     tree, canonical = parse_expression(normalized, symbolic=True)
-    xs = np.linspace(x_min, x_max, SURFACE_SIZE)
-    ys = np.linspace(y_min, y_max, SURFACE_SIZE)
+    xs = np.linspace(x_min, x_max, size)
+    ys = np.linspace(y_min, y_max, size)
     x, y = np.meshgrid(xs, ys)
     with np.errstate(all="ignore"):
         points = _evaluate(tree, canonical, _range(x, x), _range(y, y))

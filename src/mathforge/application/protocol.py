@@ -26,9 +26,9 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
-from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh
+from mathforge.engine.surfaces import SURFACE_SIZE, SURFACE_SIZES, SurfaceMesh
 
-PROTOCOL_VERSION = 20
+PROTOCOL_VERSION = 21
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -38,6 +38,7 @@ GRAPH_FRAME_OVERHEAD = 4  # two decimal digits, a colon, and LF
 GRAPH_WORKER_OPERATIONS = frozenset(
     {
         CalculationOperation.GRAPH,
+        CalculationOperation.SURFACE,
         CalculationOperation.GRAPH_ANALYSIS,
         CalculationOperation.GRAPH_DERIVATIVE,
         CalculationOperation.GRAPH_TANGENT,
@@ -159,6 +160,14 @@ def _request(data: dict) -> CalculationRequest:
         op = CalculationOperation(data["operation"])
     except (ValueError, TypeError) as error:
         raise ProtocolError("Unknown operation.") from error
+    size = data["surface_size"]
+    if (
+        type(size) is not int
+        or size not in SURFACE_SIZES
+        or (op is not CalculationOperation.SURFACE and size != SURFACE_SIZE)
+        or data["surface_scene"] is not None
+    ):
+        raise ProtocolError("Invalid surface sampling fields.")
     matrices = {}
     for name in ("matrix_a", "matrix_b"):
         matrix = data[name]
@@ -276,20 +285,21 @@ def _surface(raw):
     except ValueError as error:
         raise ProtocolError(str(error)) from error
     values, cells = raw["values"], raw["cells"]
-    if not isinstance(values, tuple | list) or len(values) != SURFACE_SIZE:
+    if not isinstance(values, tuple | list) or len(values) not in SURFACE_SIZES:
         raise ProtocolError("Invalid surface vertex grid.")
+    size = len(values)
     for row in values:
-        if not isinstance(row, tuple | list) or len(row) != SURFACE_SIZE:
+        if not isinstance(row, tuple | list) or len(row) != size:
             raise ProtocolError("Invalid surface vertex row.")
         for value in row:
             if value is not None and (
                 type(value) not in (int, float) or not -MAX_Y <= value <= MAX_Y
             ):
                 raise ProtocolError("Invalid surface vertex.")
-    if not isinstance(cells, tuple | list) or len(cells) != SURFACE_SIZE - 1:
+    if not isinstance(cells, tuple | list) or len(cells) != size - 1:
         raise ProtocolError("Invalid surface cell grid.")
     for i, row in enumerate(cells):
-        if not isinstance(row, tuple | list) or len(row) != SURFACE_SIZE - 1:
+        if not isinstance(row, tuple | list) or len(row) != size - 1:
             raise ProtocolError("Invalid surface cell row.")
         for j, cell in enumerate(row):
             if type(cell) is not bool or (

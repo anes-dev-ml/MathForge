@@ -1,6 +1,6 @@
 """Independent, local 3D workspace using the shared calculation worker."""
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,11 +22,15 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graphing import MAX_X, MAX_Y, validate_viewport, validate_y_viewport
+from mathforge.engine.surfaces import (
+    MAX_SURFACES,
+    SURFACE_COLORS,
+    SURFACE_SIZES,
+    SurfaceScene,
+    SurfaceSpec,
+)
 from mathforge.ui.surface_canvas import SurfaceCanvas
 from mathforge.ui.surface_renderer import SurfaceLayer, SurfaceRenderer
-
-MAX_SURFACES = 4
-SURFACE_COLORS = (None, "#D7B46A", "#66C7DF", "#E88B95", "#8BD5A6")
 
 
 class SurfaceRow(QFrame):
@@ -90,6 +94,7 @@ class SurfaceRow(QFrame):
 class SurfaceWorkspace(QWidget):
     requested = Signal(object)
     cancel_requested = Signal()
+    save_preset_requested = Signal()
 
     def __init__(self, renderer: SurfaceRenderer | None = None, *, prefer_gpu: bool = False):
         super().__init__()
@@ -102,6 +107,12 @@ class SurfaceWorkspace(QWidget):
         self._auto_fit = True
         self.rows = []
         self._next_key = 0
+        self._restoring = False
+        self._active = True
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(250)
+        self._live_timer.timeout.connect(self.plot)
         root = QHBoxLayout(self)
         root.setContentsMargins(12, 8, 12, 8)
         controls = QFrame()
@@ -159,10 +170,28 @@ class SurfaceWorkspace(QWidget):
         left.addWidget(self.bounds_panel)
         self.bounds_panel.hide()
         self.bounds_toggle.toggled.connect(self.bounds_panel.setVisible)
+        quality_row = QHBoxLayout()
+        self.quality = QComboBox()
+        for name, size in zip(("Standard", "Fine", "High"), SURFACE_SIZES, strict=True):
+            self.quality.addItem(f"{name} · {size} × {size}", size)
+        self.quality.setAccessibleName("Sampling quality")
+        self.quality.setToolTip("High quality increases sampling, memory and rendering cost.")
+        self.quality.currentIndexChanged.connect(self._invalidate_quality)
+        quality_row.addWidget(self.quality, 1)
+        self.live = QCheckBox("Live")
+        self.live.toggled.connect(self._live_toggled)
+        quality_row.addWidget(self.live)
+        left.addLayout(quality_row)
         self.plot_button = QPushButton("Plot surfaces")
         self.plot_button.setObjectName("primaryButton")
         self.plot_button.clicked.connect(self.plot)
-        left.addWidget(self.plot_button)
+        action_row = QHBoxLayout()
+        action_row.addWidget(self.plot_button, 1)
+        self.save_button = QPushButton("Save")
+        self.save_button.setToolTip("Save the scene to your local library")
+        self.save_button.clicked.connect(self.save_preset_requested)
+        action_row.addWidget(self.save_button)
+        left.addLayout(action_row)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self.cancel_requested)
         self.cancel_button.hide()
@@ -295,8 +324,9 @@ class SurfaceWorkspace(QWidget):
             control.currentIndexChanged.connect(self._restyle)
         row.visible_surface.toggled.connect(self._restyle)
         self._row_buttons()
-        if hasattr(self, "plot_button"):
+        if hasattr(self, "save_button"):
             self._update_plot_button()
+            self._schedule_live()
         return row
 
     def remove_row(self, row):
@@ -322,14 +352,16 @@ class SurfaceWorkspace(QWidget):
         return tuple(row.layer() for row in self.rows if row.mesh is not None)
 
     def _render(self, *, fit=False):
-        self.canvas.set_scene(self._layers(), fit=fit)
-        self._sync_z()
+        if not self._restoring:
+            self.canvas.set_scene(self._layers(), fit=fit)
+            self._sync_z()
 
     def _invalidate_row(self, row):
         row.mesh = None
         row.note.setText("Changed; plot to sample." if row.expression.text().strip() else "")
         self._render()
         self._update_plot_button()
+        self._schedule_live()
 
     def _invalidate(self, *_):
         for row in self.rows:
@@ -338,14 +370,117 @@ class SurfaceWorkspace(QWidget):
         self._render()
         self.message.setText("Bounds changed; plot to sample.")
         self._update_plot_button()
+        self._schedule_live()
+
+    def _invalidate_quality(self):
+        self._invalidate()
+        self.message.setText("Quality changed; plot to sample.")
+
+    def set_active(self, active):
+        self._active = active
+        if not active:
+            self._live_timer.stop()
+        else:
+            self._schedule_live()
+
+    def _live_toggled(self, checked):
+        if checked:
+            self._schedule_live()
+        else:
+            self._live_timer.stop()
+
+    def _schedule_live(self):
+        if (
+            self._active
+            and not self._restoring
+            and not self._busy
+            and self.live.isChecked()
+            and any(row.mesh is None and row.expression.text().strip() for row in self.rows)
+        ):
+            self._live_timer.start()
+
+    def capture(self):
+        scene = SurfaceScene(
+            tuple(
+                SurfaceSpec(
+                    row.expression.text(),
+                    row.color.currentData(),
+                    row.style.currentIndex() == 1,
+                    row.visible_surface.isChecked(),
+                    row.opacity.currentData(),
+                )
+                for row in self.rows
+            ),
+            tuple(box.value() for box in self.bounds),
+            self.quality.currentData(),
+            None if self._auto_fit else self.canvas.get_z_limits(),
+        )
+        return CalculationRequest("", CalculationOperation.SURFACE, surface_scene=scene)
+
+    def restore(self, request):
+        scene = request.surface_scene
+        if self._busy or scene is None:
+            return
+        self._live_timer.stop()
+        self._restoring = True
+        try:
+            for row in self.rows[1:]:
+                self.rows_layout.removeWidget(row)
+                row.hide()
+                row.deleteLater()
+            self.rows = self.rows[:1]
+            first = self.rows[0]
+            for index, spec in enumerate(scene.rows):
+                row = first if index == 0 else self.add_row()
+                row.mesh = None
+                row.note.clear()
+                for widget in (
+                    row.expression,
+                    row.color,
+                    row.style,
+                    row.visible_surface,
+                    row.opacity,
+                ):
+                    widget.blockSignals(True)
+                try:
+                    row.expression.setText(spec.expression)
+                    row.color.setCurrentIndex(row.color.findData(spec.color))
+                    row.style.setCurrentIndex(int(spec.wireframe))
+                    row.visible_surface.setChecked(spec.visible)
+                    row.opacity.setCurrentIndex(row.opacity.findData(spec.opacity))
+                finally:
+                    for widget in (
+                        row.expression,
+                        row.color,
+                        row.style,
+                        row.visible_surface,
+                        row.opacity,
+                    ):
+                        widget.blockSignals(False)
+            for control, value in zip(self.bounds, scene.bounds, strict=True):
+                with QSignalBlocker(control):
+                    control.setValue(value)
+            with QSignalBlocker(self.quality):
+                self.quality.setCurrentIndex(self.quality.findData(scene.size))
+            with QSignalBlocker(self.live):
+                self.live.setChecked(False)
+            self._auto_fit = scene.z_limits is None
+            if scene.z_limits:
+                self.canvas.set_z_limits(*scene.z_limits)
+        finally:
+            self._restoring = False
+        self._render()
+        self._row_buttons()
+        self._update_plot_button()
+        self.message.setText("Scene restored; plot to sample.")
 
     def _restyle(self, *_):
         self._render()
 
     def _update_plot_button(self):
-        self.plot_button.setEnabled(
-            not self._busy and any(row.expression.text().strip() for row in self.rows)
-        )
+        enabled = not self._busy and any(row.expression.text().strip() for row in self.rows)
+        self.plot_button.setEnabled(enabled)
+        self.save_button.setEnabled(enabled)
 
     def _sync_z(self):
         lo, hi = self.canvas.get_z_limits()
@@ -367,6 +502,7 @@ class SurfaceWorkspace(QWidget):
         self._sync_z()
 
     def plot(self):
+        self._live_timer.stop()
         if self._busy:
             return
         x0, x1, y0, y1 = (box.value() for box in self.bounds)
@@ -407,6 +543,7 @@ class SurfaceWorkspace(QWidget):
             graph_upper=x1,
             graph_y_lower=y0,
             graph_y_upper=y1,
+            surface_size=self.quality.currentData(),
         )
         row.note.setText("Sampling…")
         self.message.setText(f"Sampling {row.label.text().lower()} locally…")
@@ -414,7 +551,7 @@ class SurfaceWorkspace(QWidget):
 
     def _set_busy(self, busy):
         self._busy = busy
-        for widget in (self.examples, *self.bounds):
+        for widget in (self.examples, self.quality, self.live, *self.bounds):
             widget.setEnabled(not busy)
         for row in self.rows:
             row.expression.setEnabled(not busy)
@@ -444,6 +581,7 @@ class SurfaceWorkspace(QWidget):
             and result.status is CalculationStatus.APPROXIMATE
             and mesh is not None
             and mesh.expression == request.expression
+            and len(mesh.values) == request.surface_size
             and mesh.bounds
             == (
                 request.graph_lower,

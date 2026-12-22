@@ -8,7 +8,7 @@ from OpenGL.GL import GL_RENDERER, glGetString
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
-from mathforge.engine.surfaces import sample_surface
+from mathforge.engine.surfaces import SURFACE_SIZE, SURFACE_SIZES, sample_surface
 from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
 from mathforge.ui.surface_renderer import SurfaceLayer
 
@@ -22,6 +22,7 @@ def main():
         default=[],
         help="Additional explicit surface (repeat up to three times).",
     )
+    parser.add_argument("--size", type=int, choices=SURFACE_SIZES, default=SURFACE_SIZE)
     parser.add_argument("--wireframe", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     args = parser.parse_args()
@@ -30,7 +31,9 @@ def main():
     if len(expressions) > 4:
         parser.error("Use at most four surfaces.")
     sample_start = perf_counter()
-    meshes = [sample_surface(expression, -5, 5, -5, 5) for expression in expressions]
+    meshes = [
+        sample_surface(expression, -5, 5, -5, 5, size=args.size) for expression in expressions
+    ]
     sample_ms = (perf_counter() - sample_start) * 1000
     app = QApplication([])
     view = GpuSurfaceCanvas()
@@ -67,6 +70,8 @@ def main():
                         "expression": args.expression,
                         "expressions": expressions,
                         "surfaces": len(meshes),
+                        "resolution": args.size,
+                        "vertices": len(meshes) * args.size**2,
                         "valid_cells": sum(sum(sum(row) for row in mesh.cells) for mesh in meshes),
                         "sample_ms": round(sample_ms, 2),
                         "scene_setup_ms": round(scene_ms, 2),
