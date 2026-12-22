@@ -110,6 +110,11 @@ def stylesheet() -> str:
         background: {COLORS["selected"]};
         color: {COLORS["focus"]};
     }}
+    QPushButton#calculatorSecondKey:checked {{
+        background: {COLORS["selected"]};
+        color: {COLORS["accent"]};
+        border-color: {COLORS["accent"]};
+    }}
     QLabel#calculatorSectionTitle {{
         font-size: 15px;
         font-weight: 600;

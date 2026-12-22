@@ -18,6 +18,7 @@ from mathforge.engine.graphing import (
     validate_y_viewport,
 )
 from mathforge.engine.piecewise import is_piecewise
+from mathforge.engine.scientific import ANGLE_MODES, DEFAULT_ANGLE_MODE
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
     DEFAULT_VOLUME_Z,
@@ -51,6 +52,7 @@ SURFACE_DOCUMENT_VERSION = 13
 PARAMETER_SURFACE_DOCUMENT_VERSION = 14
 VOLUME_SURFACE_DOCUMENT_VERSION = 15
 PARAMETRIC_SURFACE_DOCUMENT_VERSION = 16
+ANGLE_DOCUMENT_VERSION = 17
 _ADVANCED_V12_OPERATIONS = frozenset(
     (
         "vector_angle",
@@ -126,6 +128,7 @@ def _request(
     data,
     *,
     scientific: bool = False,
+    angle: bool = False,
     extended_graph: bool = False,
     relations: bool = False,
     parametric: bool = False,
@@ -140,8 +143,14 @@ def _request(
     polar = polar or piecewise
     parametric = parametric or polar
     relations = relations or parametric
-    if not isinstance(data, dict) or set(data) != (_FIELDS | _Y_FIELDS if relations else _FIELDS):
+    expected = (_FIELDS | _Y_FIELDS if relations else _FIELDS) | (
+        {"angle_mode"} if angle else set()
+    )
+    if not isinstance(data, dict) or set(data) != expected:
         raise SavedRequestError("Unexpected or missing saved request fields.")
+    if angle and data["angle_mode"] not in ANGLE_MODES:
+        raise SavedRequestError("Invalid saved calculator angle mode.")
+    scientific = scientific or angle
     for name in _TEXT_FIELDS:
         _text(data[name], 512)
     operations = (
@@ -344,6 +353,15 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         ):
             raise SavedRequestError("Only complete surface scenes can be saved.")
         data = asdict(request)
+        angle = not legacy and request.operation is CalculationOperation.SCIENTIFIC
+        if request.angle_mode not in ANGLE_MODES or (
+            not angle and request.angle_mode != DEFAULT_ANGLE_MODE
+        ):
+            raise SavedRequestError("Invalid saved calculator angle mode.")
+        # Keep legacy RAD scientific records byte-compatible with document v2.
+        angle = angle and request.angle_mode != DEFAULT_ANGLE_MODE
+        if not angle:
+            data.pop("angle_mode")
         data.pop("explain")  # Transient educational action, not a saved input.
         data.pop("surface_size")
         data.pop("surface_scene")
@@ -406,6 +424,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             _request(
                 data,
                 scientific=scientific,
+                angle=angle,
                 extended_graph=extended_graph,
                 relations=relations,
                 parametric=parametric,
@@ -418,7 +437,10 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 advanced=advanced,
             )
         )
-        payload = {key: payload[key] for key in (_FIELDS | _Y_FIELDS if relations else _FIELDS)}
+        fields = (_FIELDS | _Y_FIELDS if relations else _FIELDS) | (
+            {"angle_mode"} if angle else set()
+        )
+        payload = {key: payload[key] for key in fields}
         envelope = (
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
@@ -441,6 +463,8 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 if parametric
                 else RELATION_DOCUMENT_VERSION
                 if relations
+                else ANGLE_DOCUMENT_VERSION
+                if angle
                 else SCIENTIFIC_DOCUMENT_VERSION
                 if scientific
                 else EXTENDED_GRAPH_DOCUMENT_VERSION
@@ -483,6 +507,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                 else (
                     version,
                     SCIENTIFIC_DOCUMENT_VERSION,
+                    ANGLE_DOCUMENT_VERSION,
                     EXTENDED_GRAPH_DOCUMENT_VERSION,
                     RELATION_DOCUMENT_VERSION,
                     PARAMETRIC_DOCUMENT_VERSION,
@@ -519,6 +544,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
         return _request(
             envelope[payload_key],
             scientific=not legacy and envelope[version_key] == SCIENTIFIC_DOCUMENT_VERSION,
+            angle=not legacy and envelope[version_key] == ANGLE_DOCUMENT_VERSION,
             extended_graph=not legacy and envelope[version_key] == EXTENDED_GRAPH_DOCUMENT_VERSION,
             relations=not legacy and envelope[version_key] == RELATION_DOCUMENT_VERSION,
             parametric=not legacy and envelope[version_key] == PARAMETRIC_DOCUMENT_VERSION,

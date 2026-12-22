@@ -82,6 +82,8 @@ class CalculatorHistory(QFrame):
         self.message.setVisible(bool(self.message.text()))
         for entry in recent:
             expression = " ".join(entry.request.expression.split())
+            if entry.request.operation is CalculationOperation.SCIENTIFIC:
+                expression += f"  ·  {entry.request.angle_mode.upper()}"
             result = " ".join(entry.result.split())
             item = QListWidgetItem(f"{expression}\n{result}")
             item.setData(Qt.ItemDataRole.UserRole, entry)

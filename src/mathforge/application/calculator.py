@@ -22,7 +22,7 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
-from mathforge.engine.scientific import evaluate_scientific
+from mathforge.engine.scientific import DEFAULT_ANGLE_MODE, evaluate_scientific, validate_angle_mode
 from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
 from mathforge.engine.surfaces import (
@@ -152,6 +152,7 @@ class CalculationRequest:
     surface_point: tuple[float, float] | None = None
     volume_z: tuple[float, float] = DEFAULT_VOLUME_Z
     explain: bool = False
+    angle_mode: str = DEFAULT_ANGLE_MODE
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +173,12 @@ class CalculationResult:
 def calculate(request: CalculationRequest) -> CalculationResult:
     """Translate domain errors to UI-independent results."""
     try:
+        validate_angle_mode(request.angle_mode)
+        if (
+            request.angle_mode != DEFAULT_ANGLE_MODE
+            and request.operation is not CalculationOperation.SCIENTIFIC
+        ):
+            raise InvalidExpression("Angle modes apply only to scientific calculations.")
         if request.explain and request.operation not in SUPPORTED_OPERATIONS:
             raise InvalidExpression("Steps are not available for this operation.")
         trace = (
@@ -331,7 +338,7 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         if request.operation is CalculationOperation.ARITHMETIC:
             exact = evaluate_arithmetic(request.expression)
         elif request.operation is CalculationOperation.SCIENTIFIC:
-            exact, note = evaluate_scientific(request.expression)
+            exact, note = evaluate_scientific(request.expression, request.angle_mode)
         elif request.operation.value in {operation.value for operation in AdvancedOperation}:
             exact, note, approximate = evaluate_advanced(
                 request.expression,

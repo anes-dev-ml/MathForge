@@ -22,6 +22,7 @@ from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
 from mathforge.engine.functions import VARIABLES
 from mathforge.engine.matrices import BINARY_OPERATIONS, MatrixOperation
+from mathforge.engine.scientific import ANGLE_MODES, DEFAULT_ANGLE_MODE
 from mathforge.engine.surfaces import (
     CURVE_SIZES,
     PARAMETRIC_SIZES,
@@ -146,6 +147,8 @@ def request_summary(request: CalculationRequest) -> str:
             summary += f"; power: {request.order}"
         return f"{summary}\nB = {request.matrix_b}" if request.matrix_b else summary
     summary = request.expression
+    if operation is CalculationOperation.SCIENTIFIC:
+        summary += f"  |  {request.angle_mode.upper()}"
     if operation is CalculationOperation.SUBSTITUTE:
         summary += f"  |  {request.variable} = {request.point}"
     if workspace_for(operation) == "equations":
@@ -510,6 +513,37 @@ class LocalStore:
             )
             if cursor.rowcount != 1:
                 raise StorageError("Saved preferences are missing.")
+
+    def load_angle_mode(self) -> str:
+        """Old V2 databases have no calculator settings until the first change."""
+        if self._legacy or not self._read(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='calculator_settings'"
+        ):
+            return DEFAULT_ANGLE_MODE
+        rows = self._read("SELECT angle_mode FROM calculator_settings WHERE id=1")
+        if len(rows) != 1 or rows[0]["angle_mode"] not in ANGLE_MODES:
+            raise StorageError("Saved calculator angle mode is invalid.")
+        return rows[0]["angle_mode"]
+
+    def save_angle_mode(self, mode: str) -> None:
+        if mode not in ANGLE_MODES:
+            raise StorageError("Invalid calculator angle mode.")
+        if self._legacy:
+            if mode != DEFAULT_ANGLE_MODE:
+                raise StorageError("Angle settings require V2 storage.")
+            return
+        with self._transaction() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS calculator_settings (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    angle_mode TEXT NOT NULL CHECK(angle_mode IN ('rad','deg','grad'))
+                )
+            """)
+            db.execute(
+                "INSERT INTO calculator_settings VALUES (1, ?) "
+                "ON CONFLICT(id) DO UPDATE SET angle_mode=excluded.angle_mode",
+                (mode,),
+            )
 
     def save_window_size(self, width: int, height: int) -> None:
         # Update only geometry; another open window may have changed preferences.

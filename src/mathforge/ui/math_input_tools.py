@@ -16,7 +16,13 @@ from PySide6.QtWidgets import (
 
 from mathforge.engine.algebra import ALLOWED_SYMBOLS
 from mathforge.engine.equations import normalize_equation
-from mathforge.engine.math_input import FUNCTION_NAMES, MathInput, inspect_math_input
+from mathforge.engine.math_input import (
+    CALCULATOR_FUNCTION_NAMES,
+    FUNCTION_NAMES,
+    MathInput,
+    inspect_calculator_input,
+    inspect_math_input,
+)
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.ui.math_renderer import render_math
 
@@ -61,10 +67,9 @@ class MathInputTools(QWidget):
         self.functions_button = QPushButton("Functions")
         self.functions_button.setObjectName("mathQuickKey")
         self.functions_button.setAccessibleName("Insert mathematical function")
-        functions = QMenu(self.functions_button)
-        for name in sorted(FUNCTION_NAMES):
-            functions.addAction(name, lambda value=name: self.insert(value))
-        self.functions_button.setMenu(functions)
+        self.functions_menu = QMenu(self.functions_button)
+        self.functions_button.setMenu(self.functions_menu)
+        self._populate_functions()
         quick.addWidget(self.functions_button)
         quick.addStretch()
         layout.addWidget(self.quick_tools)
@@ -101,7 +106,17 @@ class MathInputTools(QWidget):
         keypad_layout = QVBoxLayout(self.keypad_panel)
         keypad_layout.setContentsMargins(0, 0, 0, 0)
         keypad_layout.setSpacing(8)
-        keypad_layout.addWidget(self.keypad_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        keypad_header = QHBoxLayout()
+        keypad_header.addWidget(self.keypad_toggle)
+        self.second_button = QPushButton("2nd")
+        self.second_button.setCheckable(True)
+        self.second_button.setObjectName("calculatorSecondKey")
+        self.second_button.setToolTip("Switch between primary and secondary scientific functions")
+        self.second_button.setAccessibleName("Secondary scientific functions")
+        self.second_button.toggled.connect(self._update_second_keys)
+        keypad_header.addWidget(self.second_button)
+        keypad_header.addStretch()
+        keypad_layout.addLayout(keypad_header)
         self._compact = False
         self._keypad_open = True
         self.keypad = QWidget()
@@ -116,26 +131,36 @@ class MathInputTools(QWidget):
                 ("9", "9"),
                 ("÷", "/"),
                 ("sin", "sin"),
+                ("sinh", "sinh"),
+                ("sec", "sec"),
                 ("4", "4"),
                 ("5", "5"),
                 ("6", "6"),
                 ("×", "*"),
                 ("cos", "cos"),
+                ("cosh", "cosh"),
+                ("csc", "csc"),
                 ("1", "1"),
                 ("2", "2"),
                 ("3", "3"),
                 ("−", "-"),
                 ("tan", "tan"),
+                ("tanh", "tanh"),
+                ("cot", "cot"),
                 ("0", "0"),
                 (".", "."),
                 ("( )", "group"),
                 ("+", "+"),
                 ("√", "sqrt"),
+                ("log₁₀", "log10"),
+                ("floor", "floor"),
                 ("π", "pi"),
                 ("e", "e"),
                 ("a/b", "fraction"),
                 ("a^b", "^"),
                 ("ln", "ln"),
+                ("n!", "factorial"),
+                ("abs", "abs"),
             )
         ):
             button = QPushButton(label)
@@ -148,11 +173,29 @@ class MathInputTools(QWidget):
                 else ("operator" if template in ("/", "*", "-", "+", "^") else "function")
             )
             button.setProperty("keyRole", role)
-            button.clicked.connect(lambda _checked=False, value=template: self.insert(value))
-            row, col = divmod(i, 5)
+            button.setProperty("template", template)
+            button.clicked.connect(
+                lambda _checked=False, key=button: self.insert(key.property("template"))
+            )
+            row, col = divmod(i, 7)
             keys.addWidget(button, row, col)
             keys.setColumnStretch(col, 1)
             self.buttons[template] = button
+        self._second_keys = {
+            "sin": ("sin", "asin", "sin⁻¹"),
+            "cos": ("cos", "acos", "cos⁻¹"),
+            "tan": ("tan", "atan", "tan⁻¹"),
+            "sqrt": ("√", "cbrt", "∛"),
+            "ln": ("ln", "exp", "eˣ"),
+            "sinh": ("sinh", "asinh", "sinh⁻¹"),
+            "cosh": ("cosh", "acosh", "cosh⁻¹"),
+            "tanh": ("tanh", "atanh", "tanh⁻¹"),
+            "log10": ("log₁₀", "log2", "log₂"),
+            "sec": ("sec", "asec", "sec⁻¹"),
+            "csc": ("csc", "acsc", "csc⁻¹"),
+            "cot": ("cot", "acot", "cot⁻¹"),
+            "floor": ("floor", "ceil", "ceil"),
+        }
         keypad_layout.addWidget(self.keypad)
         if not separate_keypad:
             layout.addWidget(self.keypad_panel)
@@ -178,6 +221,7 @@ class MathInputTools(QWidget):
         self.quick_buttons["pi"].setVisible(workspace not in ("algebra", "equation"))
         self.functions_button.setVisible(workspace not in ("algebra", "equation"))
         self.variable_button.setVisible(workspace in ("algebra", "calculus", "equation"))
+        self._populate_functions()
         self.variable_menu.clear()
         if workspace in ("algebra", "calculus", "equation"):
             names = sorted(ALLOWED_SYMBOLS) if workspace == "algebra" else (variable,)
@@ -188,6 +232,13 @@ class MathInputTools(QWidget):
         self.next_field.setEnabled(supported)
         self._update_keypad()
         self.schedule_preview()
+
+    def _populate_functions(self) -> None:
+        self.functions_menu.clear()
+        names = CALCULATOR_FUNCTION_NAMES if self.workspace == "calculator" else FUNCTION_NAMES
+        for name in sorted(names):
+            if not name.endswith("rad") and name != "ceiling":
+                self.functions_menu.addAction(name, lambda value=name: self.insert(value))
 
     def resize_for_window(self, height: int) -> None:
         compact = height < 700
@@ -200,7 +251,17 @@ class MathInputTools(QWidget):
         self._keypad_open = not self._keypad_open
         self._update_keypad()
 
+    def _update_second_keys(self, enabled: bool) -> None:
+        for primary, (label, secondary, second_label) in self._second_keys.items():
+            button = self.buttons[primary]
+            template = secondary if enabled else primary
+            button.setText(second_label if enabled else label)
+            button.setProperty("template", template)
+            button.setAccessibleName(f"Insert {template}")
+            button.setToolTip(f"Insert {template}")
+
     def _update_keypad(self) -> None:
+        self.second_button.setVisible(self._keypad_open)
         self.keypad.setVisible(self.workspace == "calculator" and self._keypad_open)
         self.keypad_toggle.setText("Hide keypad" if self._keypad_open else "Show keypad")
 
@@ -223,7 +284,7 @@ class MathInputTools(QWidget):
             )
         if self.workspace == "calculus":
             return inspect_math_input(text, variables=frozenset((self.variable,)))
-        return inspect_math_input(text)
+        return inspect_calculator_input(text)
 
     def schedule_preview(self, *_args) -> None:
         self.timer.stop()
@@ -281,7 +342,9 @@ class MathInputTools(QWidget):
             return
         selected = self.editor.selectedText()
         start = self.editor.selectionStart() if selected else self.editor.cursorPosition()
-        if template in FUNCTION_NAMES:
+        if template in (
+            CALCULATOR_FUNCTION_NAMES if self.workspace == "calculator" else FUNCTION_NAMES
+        ):
             text = f"{template}({selected})"
             cursor = len(template) + 1 + len(selected)
         elif template == "group":

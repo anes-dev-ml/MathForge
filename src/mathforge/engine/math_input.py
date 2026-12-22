@@ -14,8 +14,16 @@ from mathforge.engine.parsing import (
 )
 
 FUNCTION_NAMES = frozenset("sin cos tan asin acos atan exp log ln sqrt abs sinh cosh tanh".split())
+CALCULATOR_FUNCTION_NAMES = FUNCTION_NAMES | frozenset(
+    (
+        "sec csc cot asec acsc acot asinh acosh atanh log10 log2 cbrt factorial floor ceil ceiling"
+    ).split()
+)
+# Explicit radian functions also allow exact results to be reused in any mode.
+RADIAN_FUNCTION_NAMES = frozenset("sin cos tan sec csc cot asin acos atan asec acsc acot".split())
+CALCULATOR_FUNCTION_NAMES |= frozenset(name + "rad" for name in RADIAN_FUNCTION_NAMES)
 CONSTANT_NAMES = frozenset(("pi", "e"))
-_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[A-Za-z]+|[π√²³]|\*\*|[()+*/^×÷−·-]")
+_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[A-Za-z]+[0-9]*|[π√²³]|\*\*|[()+*/^×÷−·-]")
 _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+")
 _ALIASES = {
     "π": "pi",
@@ -188,6 +196,16 @@ def inspect_math_input(
             argument = child(node.args[0])
             if name == "sqrt":
                 return rf"\sqrt{{{argument}}}"
+            if name == "cbrt":
+                return rf"\sqrt[3]{{{argument}}}"
+            if name in ("log10", "log2"):
+                return rf"\log_{{{name[3:]}}}\left({argument}\right)"
+            if name == "factorial":
+                return rf"\left({argument}\right)!"
+            if name == "floor":
+                return rf"\left\lfloor {argument}\right\rfloor"
+            if name in ("ceil", "ceiling"):
+                return rf"\left\lceil {argument}\right\rceil"
             if name == "abs":
                 return rf"\left|{argument}\right|"
             return rf"\mathrm{{{name}}}\left({argument}\right)"
@@ -195,3 +213,8 @@ def inspect_math_input(
 
     latex = render(tree)
     return MathInput(normalized, latex, scientific)
+
+
+def inspect_calculator_input(source: str) -> MathInput:
+    """Calculator-only extensions; the symbolic workspaces retain their grammar."""
+    return inspect_math_input(source, functions=CALCULATOR_FUNCTION_NAMES)
