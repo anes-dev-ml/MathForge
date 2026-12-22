@@ -22,6 +22,7 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
+from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
     SURFACE_SIZE,
@@ -90,6 +91,7 @@ class CalculationOperation(StrEnum):
     MATRIX_LU = "matrix_lu"
     GRAPH = "graph"
     SURFACE = "surface"
+    SURFACE_CALCULUS = "surface_calculus"
     GRAPH_ANALYSIS = "graph_analysis"
     GRAPH_DERIVATIVE = "graph_derivative"
     GRAPH_TANGENT = "graph_tangent"
@@ -141,6 +143,7 @@ class CalculationRequest:
     surface_size: int = SURFACE_SIZE
     surface_scene: SurfaceScene | None = None
     surface_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
+    surface_point: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +157,7 @@ class CalculationResult:
     graph_landmarks: tuple[GraphLandmark, ...] = ()
     surface: SurfaceMesh | None = None
     matrix_values: tuple[tuple[str, ...], ...] = ()
+    surface_differential: SurfaceDifferential | None = None
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -205,6 +209,18 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 f"{len(points)} graph landmarks",
                 note=note,
                 graph_landmarks=points,
+            )
+        if request.operation is CalculationOperation.SURFACE_CALCULUS:
+            outcome = evaluate_surface_calculus(
+                request.expression, request.surface_point, request.surface_parameters
+            )
+            if len(outcome.text) > MAX_RESULT_TEXT:
+                raise CalculationLimit("Surface calculus result exceeds the display budget.")
+            return CalculationResult(
+                CalculationStatus.EXACT,
+                outcome.text,
+                note=outcome.note,
+                surface_differential=outcome.differential,
             )
         if request.operation is CalculationOperation.SURFACE:
             if request.surface_scene is not None:

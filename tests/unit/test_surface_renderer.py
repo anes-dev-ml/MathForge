@@ -351,3 +351,47 @@ def test_surface_parameter_scopes_analysis_and_playback(app):
         assert not workspace._playing and not workspace._animation_timer.isActive()
     finally:
         workspace.close()
+
+
+def test_surface_panels_and_symbolic_calculus_request(app):
+    workspace = SurfaceWorkspace()
+    workspace.resize(950, 620)
+    workspace.show()
+    app.processEvents()
+    requests = []
+    workspace.requested.connect(requests.append)
+    try:
+        height = workspace.rows_scroll.height()
+        workspace.expression.setText("a*x^2+y^2")
+        assert workspace.tool_choice.currentIndex() == 0
+        assert workspace.rows_scroll.height() == height
+        workspace.tool_choice.setCurrentText("Parameters")
+        app.processEvents()
+        assert workspace.parameter_panel.isVisible() and not workspace.rows_scroll.isVisible()
+        assert workspace.plot_button.isVisible() and workspace.save_button.isVisible()
+        workspace.parameter_boxes[0].setValue(2)
+        workspace.tool_choice.setCurrentText("View & quality")
+        assert workspace.quality.isVisible()
+        workspace.plot()
+        workspace.finish(calculate(requests[-1]))
+        artist = workspace.canvas.artist
+        workspace.tool_choice.setCurrentText("Calculus")
+        workspace.calculus_x.setValue(1)
+        workspace.calculus_y.setValue(2)
+        workspace.calculus_run.click()
+        assert workspace._busy
+        assert requests[-1].operation.value == "surface_calculus"
+        assert requests[-1].surface_parameters == (20, 10, 0)
+        workspace.finish(calculate(requests[-1]))
+        assert "Gradient: (4, 4)" in workspace.calculus_result.toPlainText()
+        assert workspace.canvas.artist is artist
+        assert workspace.canvas._overlay is not None
+        workspace.calculus_mode.setCurrentText("Normal")
+        assert workspace.canvas._overlay is not None
+        workspace.calculus_x.setValue(2)
+        assert workspace.canvas._overlay is None
+        assert not workspace.calculus_result.toPlainText()
+        workspace.focus_expression()
+        assert workspace.rows_scroll.isVisible()
+    finally:
+        workspace.close()

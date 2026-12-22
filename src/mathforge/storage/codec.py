@@ -306,7 +306,9 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 raise SavedRequestError("Saved scene exceeds its byte budget.")
             return raw
         if (
-            request.surface_size != SURFACE_SIZE
+            request.operation is CalculationOperation.SURFACE_CALCULUS
+            or request.surface_point is not None
+            or request.surface_size != SURFACE_SIZE
             or request.surface_parameters != DEFAULT_SURFACE_PARAMETERS
         ):
             raise SavedRequestError("Only complete surface scenes can be saved.")
@@ -314,6 +316,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         data.pop("surface_size")
         data.pop("surface_scene")
         data.pop("surface_parameters")
+        data.pop("surface_point")
         piecewise = any(is_piecewise(f) for f in request.graph_functions)
         if piecewise and (legacy or request.operation is not CalculationOperation.GRAPH):
             raise SavedRequestError("Piecewise functions require graph document v7.")

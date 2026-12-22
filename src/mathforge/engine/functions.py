@@ -1,6 +1,7 @@
 """Restricted real-function grammar for the calculus workspace."""
 
 import ast
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sympy import (
@@ -67,13 +68,17 @@ class ParsedFunction:
 
 
 def parse_function(
-    source: str, variable: Symbol | None, *, infinity: bool = False
+    source: str,
+    variable: Symbol | Mapping[str, Expr] | None,
+    *,
+    infinity: bool = False,
+    smooth: bool = False,
 ) -> ParsedFunction:
     """Construct SymPy expressions explicitly; preserve domain-sensitive subexpressions."""
     tree, normalized = parse_expression(source, symbolic=True)
     guards: list[Expr] = []
     conditions: list[tuple[Expr, str]] = []
-    result = _evaluate(tree, normalized, variable, infinity, guards, conditions, 0)
+    result = _evaluate(tree, normalized, variable, infinity, guards, conditions, 0, smooth)
     return ParsedFunction(result, tuple(guards), tuple(conditions))
 
 
@@ -133,21 +138,24 @@ def real_continuous_on_interval(parsed: ParsedFunction, variable: Symbol, interv
 def _evaluate(
     node: ast.expr,
     source: str,
-    variable: Symbol | None,
+    variable: Symbol | Mapping[str, Expr] | None,
     infinity: bool,
     guards: list[Expr],
     conditions: list[tuple[Expr, str]],
     depth: int,
+    smooth: bool = False,
 ) -> Expr:
     check_depth(depth)
 
     def child(item: ast.expr) -> Expr:
-        return _evaluate(item, source, variable, infinity, guards, conditions, depth + 1)
+        return _evaluate(item, source, variable, infinity, guards, conditions, depth + 1, smooth)
 
     if isinstance(node, ast.Constant):
         result = read_literal(node, source)
     elif isinstance(node, ast.Name):
-        if variable is not None and node.id == variable.name:
+        if isinstance(variable, Mapping) and node.id in variable:
+            result = variable[node.id]
+        elif isinstance(variable, Symbol) and node.id == variable.name:
             result = variable
         elif node.id in _CONSTANTS:
             result = _CONSTANTS[node.id]
@@ -175,6 +183,8 @@ def _evaluate(
             conditions.extend(((1 - argument, "nonnegative"), (1 + argument, "nonnegative")))
         elif name == "tan":
             conditions.append((cos(argument), "nonzero"))
+        elif name == "abs" and smooth:
+            conditions.append((argument, "nonzero"))
         result = _FUNCTIONS[node.func.id](argument)
         # Check the function before subsequent operations can cancel its restrictions.
         guards.append(result)
@@ -210,6 +220,8 @@ def _evaluate(
                         bits = max(abs(int(left.p)).bit_length(), int(left.q).bit_length())
                         if bits * abs(int(right.p)) > 4096:
                             raise CalculationLimit("Power exceeds the exact size limit.")
+                    if smooth and right == 0:
+                        conditions.append((left, "nonzero"))
                     if right < 0:
                         guards.append(1 / left)
                         conditions.append((left, "nonzero"))
@@ -223,6 +235,8 @@ def _evaluate(
                                 "Fractional powers require a nonnegative real base."
                             )
                 else:
+                    if smooth:
+                        raise InvalidExpression("Surface powers require constant exponents.")
                     # General real variable powers require a positive base.
                     if left.is_nonpositive is True:
                         raise UndefinedExpression("Variable powers require a positive real base.")

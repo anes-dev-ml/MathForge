@@ -432,3 +432,36 @@ Windows acceptance:
 python benchmarks/gpu_surface_preview.py --size 129 --expression "x^2+y^2" --extra-expression "4" --intersection
 python benchmarks/gpu_surface_preview.py --size 257 --expression "x^2+y^2" --extra-expression "4" --intersection
 ```
+
+## 3D graphing — milestone 8C: focused panels and symbolic calculus
+
+The maintainer measured 59.98/60.03 FPS for two surfaces with intersection
+overlays at 129/257, respectively. Intersection setup took 17.08/27.24 ms;
+scene setup took 87.06/363.95 ms. These are camera frame rates, not live mesh
+rebuild rates.
+
+The workspace now has five dedicated control pages. The selected page scrolls
+independently, while Live, Plot and Save stay in the footer. Analyze is also
+accessible from the canvas toolbar. Parameters and view options no longer
+consume expression-list height. Existing scene persistence is unchanged.
+
+Protocol v23 adds a worker-based surface calculus request and typed numerical
+overlay data. The symbolic parser reuses restricted AST validation and checks
+original domain guards before computing derivatives. The Hessian test is
+local, not a global optimization guarantee. Boundary rejection is deliberately
+conservative, and only nonsingular quadratics get a stationary candidate.
+Overlay geometry is numerical and bounded to the sampling and view ranges;
+vectors are visually scaled. Mesh analysis and calculus overlays are mutually
+exclusive. The existing renderers and optional GPU dependency are unchanged.
+
+Windows acceptance:
+- At 125% DPI and smaller windows, add four expressions and switch between
+  all five pages. Check that Plot and Save remain reachable, controls can be
+  hidden, and the camera stays unchanged.
+- Plot x^2+y^2, calculate at (1,2): gradient (2,4), Hessian 2I,
+  tangent z=2x+4y-5. Toggle tangent, gradient and normal; reduce source opacity
+  if needed. Change Z bounds, hide a source and change parameters.
+- At (0,0), x^2+y^2 reports a minimum, x^2-y^2 a saddle, -x^2-y^2 a maximum,
+  and x^4+y^4 an inconclusive Hessian test. abs(x) at x=0 is rejected.
+- Check independent parameter values, scene save/restore, and cancellation.
+- Validate both raster and GPU canvases on native Windows.

@@ -11,9 +11,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSlider,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -24,7 +26,12 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graphing import MAX_X, MAX_Y, validate_viewport, validate_y_viewport
-from mathforge.engine.surface_analysis import probe_surface, surface_intersection, surface_section
+from mathforge.engine.surface_analysis import (
+    differential_overlay,
+    probe_surface,
+    surface_intersection,
+    surface_section,
+)
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
     MAX_SURFACES,
@@ -107,6 +114,8 @@ class SurfaceWorkspace(QWidget):
         super().__init__()
         self.setObjectName("workspace")
         self._request = None
+        self._differential = None
+        self._calculus_row = None
         self._busy = False
         self._cancelled = False
         self._queue = []
@@ -135,7 +144,20 @@ class SurfaceWorkspace(QWidget):
         left = QVBoxLayout(controls)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(5)
-        left.addWidget(QLabel("Surfaces  z = f(x, y)"))
+        self.tool_choice = QComboBox()
+        self.tool_choice.setAccessibleName("3D workspace panel")
+        self.tool_choice.addItems(
+            ["Surfaces", "Parameters", "View & quality", "Analyze", "Calculus"]
+        )
+        left.addWidget(self.tool_choice)
+        self.tool_pages = QStackedWidget()
+        left.addWidget(self.tool_pages, 1)
+        surfaces_page = QWidget()
+        surfaces_layout = QVBoxLayout(surfaces_page)
+        surfaces_layout.setContentsMargins(0, 0, 0, 0)
+        surfaces_layout.setSpacing(5)
+        surfaces_layout.addWidget(QLabel("Surfaces  z = f(x, y)"))
+        self.tool_pages.addWidget(surfaces_page)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
         self.rows_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -145,10 +167,10 @@ class SurfaceWorkspace(QWidget):
         self.rows_layout.setSpacing(6)
         self.rows_layout.addStretch()
         self.rows_scroll.setWidget(row_content)
-        left.addWidget(self.rows_scroll, 1)
+        surfaces_layout.addWidget(self.rows_scroll, 1)
         self.add_button = QPushButton("+ Surface")
         self.add_button.clicked.connect(self._add_surface)
-        left.addWidget(self.add_button)
+        surfaces_layout.addWidget(self.add_button)
         first = self.add_row("sin(x)*cos(y)")
         # The original single-surface API remains available to callers.
         self.expression = first.expression
@@ -165,10 +187,11 @@ class SurfaceWorkspace(QWidget):
         self.examples.activated.connect(
             lambda _: self.expression.setText(self.examples.currentData())
         )
-        left.addWidget(self.examples)
-        self.bounds_toggle = QPushButton("X/Y bounds")
-        self.bounds_toggle.setCheckable(True)
-        left.addWidget(self.bounds_toggle)
+        surfaces_layout.addWidget(self.examples)
+        parameters_layout = self._tool_page()
+        self._build_parameters(parameters_layout)
+        view_layout = self._tool_page()
+        view_layout.addWidget(QLabel("Sampling bounds"))
         self.bounds_panel = QWidget()
         fields = QGridLayout(self.bounds_panel)
         fields.setContentsMargins(0, 0, 0, 0)
@@ -181,10 +204,8 @@ class SurfaceWorkspace(QWidget):
             self.bounds.append(box)
             fields.addWidget(QLabel(label), 2 * (i // 2), i % 2)
             fields.addWidget(box, 2 * (i // 2) + 1, i % 2)
-        left.addWidget(self.bounds_panel)
-        self._build_parameters(left)
-        self.bounds_panel.hide()
-        self.bounds_toggle.toggled.connect(self.bounds_panel.setVisible)
+        view_layout.addWidget(self.bounds_panel)
+        view_layout.addWidget(QLabel("Sampling quality"))
         quality_row = QHBoxLayout()
         self.quality = QComboBox()
         for name, size in zip(("Standard", "Fine", "High"), SURFACE_SIZES, strict=True):
@@ -192,10 +213,11 @@ class SurfaceWorkspace(QWidget):
         self.quality.setAccessibleName("Sampling quality")
         self.quality.setToolTip("High quality increases sampling, memory and rendering cost.")
         self.quality.currentIndexChanged.connect(self._invalidate_quality)
-        quality_row.addWidget(self.quality, 1)
+        view_layout.addWidget(self.quality)
         self.live = QCheckBox("Live")
         self.live.toggled.connect(self._live_toggled)
         quality_row.addWidget(self.live)
+        quality_row.addStretch()
         left.addLayout(quality_row)
         self.plot_button = QPushButton("Plot surfaces")
         self.plot_button.setObjectName("primaryButton")
@@ -214,7 +236,7 @@ class SurfaceWorkspace(QWidget):
         root.addWidget(controls)
         right = QVBoxLayout()
         tools = QHBoxLayout()
-        self.panel_toggle = QPushButton("Expressions")
+        self.panel_toggle = QPushButton("Controls")
         self.panel_toggle.setCheckable(True)
         self.panel_toggle.setChecked(True)
         self.panel_toggle.toggled.connect(controls.setVisible)
@@ -245,20 +267,25 @@ class SurfaceWorkspace(QWidget):
             renderer if renderer is not None else self._choose_renderer(prefer_gpu)
         )
         right.addWidget(self.canvas.widget, 1)
-        z_tools = QHBoxLayout()
+        view_layout.addWidget(QLabel("Displayed Z limits"))
+        z_tools = QGridLayout()
         self.z_min = self._bound("Z min", -1, MAX_Y)
         self.z_max = self._bound("Z max", 1, MAX_Y)
-        for label, widget in (("Z min", self.z_min), ("Z max", self.z_max)):
-            z_tools.addWidget(QLabel(label))
-            z_tools.addWidget(widget, 1)
+        for index, (label, widget) in enumerate((("Z min", self.z_min), ("Z max", self.z_max))):
+            z_tools.addWidget(QLabel(label), 0, index)
+            z_tools.addWidget(widget, 1, index)
         apply_z = QPushButton("Apply")
         apply_z.clicked.connect(self._apply_z)
-        z_tools.addWidget(apply_z)
+        z_tools.addWidget(apply_z, 2, 0)
         fit_z = QPushButton("Fit Z")
         fit_z.clicked.connect(self._fit_z)
-        z_tools.addWidget(fit_z)
-        right.addLayout(z_tools)
-        self._build_analysis(right)
+        z_tools.addWidget(fit_z, 2, 1)
+        view_layout.addLayout(z_tools)
+        view_layout.addStretch()
+        self._build_analysis(self._tool_page())
+        self._build_calculus(self._tool_page())
+        self.tool_choice.currentIndexChanged.connect(self._panel_changed)
+        self.analysis_toggle.toggled.connect(self._analysis_opened)
         self.message = QLabel("Drag to rotate · Scroll to zoom · Plot to sample")
         self.message.setWordWrap(True)
         self.message.setObjectName("muted")
@@ -267,12 +294,47 @@ class SurfaceWorkspace(QWidget):
         root.addLayout(right, 1)
         self._refresh_parameter_scopes()
         self._refresh_analysis_sources()
+        self._refresh_calculus_sources()
+
+    def _tool_page(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(8)
+        scroll.setWidget(page)
+        self.tool_pages.addWidget(scroll)
+        return layout
+
+    def _panel_changed(self, index):
+        self.tool_pages.setCurrentIndex(index)
+        if index != 1:
+            self._stop_animation()
+        if index == 3:
+            self.analysis_toggle.setChecked(True)
+        elif index == 4:
+            self.analysis_toggle.setChecked(False)
+            self._refresh_differential_overlay()
+
+    def _analysis_opened(self, checked):
+        if checked:
+            self.panel_toggle.setChecked(True)
+            self.tool_choice.setCurrentIndex(3)
+        elif self.tool_choice.currentIndex() == 3:
+            self.tool_choice.setCurrentIndex(0)
+
+    def focus_expression(self):
+        self.panel_toggle.setChecked(True)
+        self.tool_choice.setCurrentIndex(0)
+        self.expression.setFocus()
 
     def _build_analysis(self, right):
         self.analysis_panel = QWidget()
         layout = QVBoxLayout(self.analysis_panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        controls = QHBoxLayout()
+        controls = QGridLayout()
         self.analysis_mode = QComboBox()
         self.analysis_mode.addItems(
             ["Point probe", "X section", "Y section", "Z level", "Intersection"]
@@ -283,23 +345,19 @@ class SurfaceWorkspace(QWidget):
         self.analysis_y = self._bound("Probe Y", 0, MAX_X)
         self.analysis_x_label = QLabel("x")
         self.analysis_y_label = QLabel("y")
-        for widget in (
-            self.analysis_mode,
-            self.analysis_source,
-            self.analysis_other,
-            self.analysis_x_label,
-            self.analysis_x,
-            self.analysis_y_label,
-            self.analysis_y,
-        ):
-            controls.addWidget(widget)
+        controls.addWidget(self.analysis_mode, 0, 0, 1, 2)
+        controls.addWidget(self.analysis_source, 1, 0, 1, 2)
+        controls.addWidget(self.analysis_other, 2, 0, 1, 2)
+        controls.addWidget(self.analysis_x_label, 3, 0)
+        controls.addWidget(self.analysis_x, 3, 1)
+        controls.addWidget(self.analysis_y_label, 4, 0)
+        controls.addWidget(self.analysis_y, 4, 1)
         layout.addLayout(controls)
         self.analysis_result = QLabel("Choose a sampled surface.")
         self.analysis_result.setWordWrap(True)
         layout.addWidget(self.analysis_result)
         right.addWidget(self.analysis_panel)
-        self.analysis_panel.hide()
-        self.analysis_toggle.toggled.connect(self.analysis_panel.setVisible)
+        right.addStretch()
         self.analysis_toggle.toggled.connect(self._refresh_analysis)
         for combo in (self.analysis_mode, self.analysis_source, self.analysis_other):
             combo.currentIndexChanged.connect(self._refresh_analysis)
@@ -331,7 +389,9 @@ class SurfaceWorkspace(QWidget):
         self.analysis_y.setVisible(mode == 0)
         self.analysis_y_label.setVisible(mode == 0)
         if not self.analysis_toggle.isChecked():
-            if hasattr(self.canvas, "set_overlay"):
+            if self._differential is not None:
+                self._refresh_differential_overlay()
+            elif hasattr(self.canvas, "set_overlay"):
                 self.canvas.set_overlay(np.empty((0, 2, 3)))
             return
         empty = np.empty((0, 2, 3))
@@ -374,10 +434,118 @@ class SurfaceWorkspace(QWidget):
             text += " · coincident patches omitted"
         self.analysis_result.setText(text + ". Tangencies and fine features may be missed.")
 
+    def _build_calculus(self, layout):
+        self.calculus_source = QComboBox()
+        self.calculus_source.setAccessibleName("Calculus surface")
+        layout.addWidget(self.calculus_source)
+        xy = QGridLayout()
+        self.calculus_x = self._bound("Calculus X", 0, MAX_X)
+        self.calculus_y = self._bound("Calculus Y", 0, MAX_X)
+        for i, (name, box) in enumerate((("x", self.calculus_x), ("y", self.calculus_y))):
+            xy.addWidget(QLabel(name), 0, i)
+            xy.addWidget(box, 1, i)
+            box.valueChanged.connect(self._clear_calculus)
+        layout.addLayout(xy)
+        self.calculus_mode = QComboBox()
+        self.calculus_mode.addItems(["Tangent plane", "Gradient", "Normal", "No overlay"])
+        self.calculus_mode.setAccessibleName("Calculus overlay")
+        self.calculus_mode.currentIndexChanged.connect(self._refresh_differential_overlay)
+        layout.addWidget(self.calculus_mode)
+        self.calculus_run = QPushButton("Calculate derivatives")
+        self.calculus_run.setObjectName("primaryButton")
+        self.calculus_run.clicked.connect(self._start_calculus)
+        layout.addWidget(self.calculus_run)
+        self.calculus_result = QPlainTextEdit()
+        self.calculus_result.setReadOnly(True)
+        self.calculus_result.setMinimumHeight(220)
+        self.calculus_result.setPlaceholderText(
+            "Partials, gradient, Hessian and point classification."
+        )
+        layout.addWidget(self.calculus_result, 1)
+        self.calculus_source.currentIndexChanged.connect(self._clear_calculus)
+
+    def _refresh_calculus_sources(self):
+        key = self.calculus_source.currentData()
+        with QSignalBlocker(self.calculus_source):
+            self.calculus_source.clear()
+            for i, row in enumerate(self.rows, 1):
+                self.calculus_source.addItem(f"Surface {i}", row.key)
+            self.calculus_source.setCurrentIndex(max(0, self.calculus_source.findData(key)))
+        if self._calculus_row not in self.rows:
+            self._clear_calculus()
+
+    def _clear_calculus(self, *_):
+        had_result = self._differential is not None
+        self._differential = None
+        self._calculus_row = None
+        if hasattr(self, "calculus_result"):
+            self.calculus_result.clear()
+        if had_result and not self.analysis_toggle.isChecked():
+            self.canvas.set_overlay(np.empty((0, 2, 3)))
+
+    def _start_calculus(self):
+        if self._busy or self._playing:
+            return
+        row = next((r for r in self.rows if r.key == self.calculus_source.currentData()), None)
+        if row is None or not row.expression.text().strip():
+            self.calculus_result.setPlainText("Choose a nonempty surface.")
+            return
+        self._live_timer.stop()
+        self.analysis_toggle.setChecked(False)
+        self._clear_calculus()
+        self._calculus_row = row
+        self._request = CalculationRequest(
+            row.expression.text(),
+            CalculationOperation.SURFACE_CALCULUS,
+            surface_parameters=self._row_parameters(row),
+            surface_point=(self.calculus_x.value(), self.calculus_y.value()),
+        )
+        self._cancelled = False
+        self._set_busy(True)
+        self.calculus_result.setPlainText("Computing derivatives locally…")
+        self.requested.emit(self._request)
+
+    def _finish_calculus(self, request, result):
+        self._set_busy(False)
+        data = result.surface_differential
+        if self._cancelled or result.status is CalculationStatus.CANCELLED:
+            self._clear_calculus()
+            self.calculus_result.setPlainText("Calculation cancelled.")
+        elif (
+            result.status is CalculationStatus.EXACT
+            and data is not None
+            and (data.x, data.y) == request.surface_point
+        ):
+            self._differential = data
+            self.calculus_result.setPlainText(result.text + "\n\n" + result.note)
+            self._refresh_differential_overlay()
+        else:
+            self._clear_calculus()
+            self.calculus_result.setPlainText(
+                result.text
+                if result.status is not CalculationStatus.EXACT
+                else "Invalid calculus response."
+            )
+        if self.analysis_toggle.isChecked():
+            self._refresh_analysis()
+        self._schedule_live()
+
+    def _refresh_differential_overlay(self, *_):
+        if self.analysis_toggle.isChecked() or self._differential is None:
+            return
+        row = self._calculus_row
+        overlay = np.empty((0, 2, 3))
+        if row is not None and row.mesh is not None and row.visible_surface.isChecked():
+            overlay = differential_overlay(
+                self._differential,
+                self.calculus_mode.currentText(),
+                row.mesh.bounds,
+                self.canvas.get_z_limits(),
+            )
+        self.canvas.set_overlay(overlay)
+
     def _build_parameters(self, left):
-        self.parameter_toggle = QPushButton("Parameters · a, b, c")
-        self.parameter_toggle.setCheckable(True)
-        left.addWidget(self.parameter_toggle)
+        left.addWidget(QLabel("Shared or surface-specific values"))
         self.parameter_panel = QWidget()
         grid = QGridLayout(self.parameter_panel)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -395,6 +563,8 @@ class SurfaceWorkspace(QWidget):
             box = QDoubleSpinBox()
             box.setRange(-1000, 1000)
             box.setDecimals(1)
+            box.setMinimumWidth(0)
+            box.setMaximumWidth(105)
             box.setSingleStep(0.1)
             box.setKeyboardTracking(False)
             box.setAccessibleName(f"Parameter {name} value")
@@ -419,12 +589,8 @@ class SurfaceWorkspace(QWidget):
         self.parameter_reset = QPushButton("Reset a, b, c")
         self.parameter_reset.clicked.connect(self._reset_parameters)
         grid.addWidget(self.parameter_reset, 6, 0, 1, 3)
-        self.parameter_toggle.toggled.connect(self.parameter_panel.setVisible)
-        self.parameter_toggle.toggled.connect(
-            lambda shown: None if shown else self._stop_animation()
-        )
-        self.parameter_panel.hide()
         left.addWidget(self.parameter_panel)
+        left.addStretch()
 
     def _scope_row(self):
         key = self.parameter_scope.currentData()
@@ -496,6 +662,8 @@ class SurfaceWorkspace(QWidget):
             for r in self._affected_rows()
             if surface_parameter_names(r.expression.text()) & changed
         ]
+        if self._calculus_row in affected:
+            self._clear_calculus()
         for item in affected:
             item.mesh = None
             item.note.setText("Parameters changed; plot to sample.")
@@ -626,6 +794,8 @@ class SurfaceWorkspace(QWidget):
         self._sync_z()
         if self.analysis_toggle.isChecked():
             self._refresh_analysis()
+        else:
+            self._refresh_differential_overlay()
         self._show_renderer_status(
             f"Using Matplotlib: {reason} Camera reset; surfaces and Z limits retained."
         )
@@ -668,10 +838,10 @@ class SurfaceWorkspace(QWidget):
         self._row_buttons()
         if hasattr(self, "parameter_scope"):
             self._refresh_parameter_scopes()
-            if surface_parameter_names(expression):
-                self.parameter_toggle.setChecked(True)
         if hasattr(self, "analysis_source"):
             self._refresh_analysis_sources()
+        if hasattr(self, "calculus_source"):
+            self._refresh_calculus_sources()
         if hasattr(self, "save_button"):
             self._update_plot_button()
             self._schedule_live()
@@ -688,12 +858,14 @@ class SurfaceWorkspace(QWidget):
         self._row_buttons()
         self._refresh_parameter_scopes()
         self._refresh_analysis_sources()
+        self._refresh_calculus_sources()
         self._restyle()
         self._update_plot_button()
 
     def _row_buttons(self):
         for index, row in enumerate(self.rows, 1):
-            row.label.setText(f"Surface {index}")
+            names = ", ".join(sorted(surface_parameter_names(row.expression.text())))
+            row.label.setText(f"Surface {index}" + (f" · {names}" if names else ""))
             row.expression.setAccessibleName(f"Surface {index} expression")
             row.remove.setAccessibleName(f"Remove surface {index}")
             row.remove.setVisible(index != 1)
@@ -708,12 +880,15 @@ class SurfaceWorkspace(QWidget):
             self._sync_z()
             if self.analysis_toggle.isChecked():
                 self._refresh_analysis()
+            elif self._differential is not None:
+                self._refresh_differential_overlay()
 
     def _invalidate_row(self, row):
         self._stop_animation()
-        if surface_parameter_names(row.expression.text()):
-            self.parameter_toggle.setChecked(True)
+        if row is self._calculus_row:
+            self._clear_calculus()
         row.mesh = None
+        self._row_buttons()
         row.note.setText("Changed; plot to sample." if row.expression.text().strip() else "")
         self._render()
         self._update_plot_button()
@@ -721,6 +896,7 @@ class SurfaceWorkspace(QWidget):
 
     def _invalidate(self, *_):
         self._stop_animation()
+        self._clear_calculus()
         for row in self.rows:
             row.mesh = None
             row.note.clear()
@@ -784,6 +960,8 @@ class SurfaceWorkspace(QWidget):
             return
         self._stop_animation()
         self._live_timer.stop()
+        self._clear_calculus()
+        self.analysis_toggle.setChecked(False)
         self._restoring = True
         try:
             for row in self.rows[1:]:
@@ -836,10 +1014,9 @@ class SurfaceWorkspace(QWidget):
         self._render()
         self._row_buttons()
         self._refresh_parameter_scopes()
-        self.parameter_toggle.setChecked(
-            any(surface_parameter_names(row.expression.text()) for row in self.rows)
-        )
+        self.tool_choice.setCurrentIndex(0)
         self._refresh_analysis_sources()
+        self._refresh_calculus_sources()
         self._update_plot_button()
         self.message.setText("Scene restored; plot to sample.")
 
@@ -854,6 +1031,8 @@ class SurfaceWorkspace(QWidget):
         )
         self.plot_button.setEnabled(enabled)
         self.save_button.setEnabled(enabled)
+        if hasattr(self, "calculus_run"):
+            self.calculus_run.setEnabled(not self._busy and not self._playing)
 
     def _sync_z(self):
         lo, hi = self.canvas.get_z_limits()
@@ -868,11 +1047,13 @@ class SurfaceWorkspace(QWidget):
             return
         self._auto_fit = False
         self.canvas.set_z_limits(self.z_min.value(), self.z_max.value())
+        self._refresh_differential_overlay()
 
     def _fit_z(self):
         self._auto_fit = True
         self.canvas.fit_z()
         self._sync_z()
+        self._refresh_differential_overlay()
 
     def plot(self):
         self._live_timer.stop()
@@ -929,6 +1110,9 @@ class SurfaceWorkspace(QWidget):
 
     def _set_busy(self, busy):
         self._busy = busy
+        self.calculus_run.setEnabled(not busy and not self._playing)
+        for widget in (self.calculus_source, self.calculus_x, self.calculus_y):
+            widget.setEnabled(not busy)
         if busy and self.analysis_toggle.isChecked():
             self._refresh_analysis()
         self._sync_parameter_controls()
@@ -949,6 +1133,9 @@ class SurfaceWorkspace(QWidget):
 
     def finish(self, result):
         request, self._request = self._request, None
+        if request is not None and request.operation is CalculationOperation.SURFACE_CALCULUS:
+            self._finish_calculus(request, result)
+            return
         row = self._active_row
         if self._cancelled or result.status is CalculationStatus.CANCELLED:
             self._stop_animation()

@@ -99,3 +99,58 @@ def surface_intersection(first: SurfaceMesh, second: SurfaceMesh) -> SurfaceLine
     triangles, indices = _triangles(first, mask)
     other = np.asarray(second.values, dtype=float).ravel()[indices]
     return _zero_lines(triangles, triangles[:, :, 2] - other)
+
+
+def differential_overlay(data, mode, bounds, z_limits):
+    """Local tangent patch and scaled vectors in world coordinates."""
+    x0, x1, y0, y1 = bounds
+    z0, z1 = z_limits
+    origin = np.array([data.x, data.y, data.z], dtype=float)
+    lower, upper = np.array([x0, y0, z0]), np.array([x1, y1, z1])
+    span = upper - lower
+    if not np.all((origin >= lower) & (origin <= upper)):
+        return np.empty((0, 2, 3))
+    if mode == "Tangent plane":
+        # Shrink the patch for steep slopes; no misleading extrapolation.
+        half = span[:2] * 0.12
+        height = abs(data.dx) * half[0] + abs(data.dy) * half[1]
+        if height > span[2] * 0.22:
+            half *= span[2] * 0.22 / height
+        xa, xb = max(x0, data.x - half[0]), min(x1, data.x + half[0])
+        ya, yb = max(y0, data.y - half[1]), min(y1, data.y + half[1])
+
+        def point(x, y):
+            return (x, y, data.z + data.dx * (x - data.x) + data.dy * (y - data.y))
+
+        lines = [(point(x, ya), point(x, yb)) for x in np.linspace(xa, xb, 5)]
+        lines += [(point(xa, y), point(xb, y)) for y in np.linspace(ya, yb, 5)]
+        return np.array(lines)
+    if mode == "Gradient":
+        direction = np.array([data.dx, data.dy, 0.0])
+    elif mode == "Normal":
+        direction = np.array([-data.dx, -data.dy, 1.0])
+    else:
+        return np.empty((0, 2, 3))
+    display = direction / span
+    length = np.linalg.norm(display)
+    if length == 0:
+        return np.empty((0, 2, 3))
+    unit = display / length
+    direction = unit * span
+    # Clip the arrow length to the plot box, keeping its direction.
+    room = [
+        ((upper[i] - origin[i]) if d > 0 else (lower[i] - origin[i])) / d
+        for i, d in enumerate(direction)
+        if d != 0
+    ]
+    length = min(0.22, *room)
+    if length <= 0:
+        return np.empty((0, 2, 3))
+    tip = origin + length * direction
+    side = np.cross(unit, [0, 0, 1])
+    if np.linalg.norm(side) < 1e-8:
+        side = np.cross(unit, [1, 0, 0])
+    side /= np.linalg.norm(side)
+    back = tip - length * 0.23 * direction
+    fins = length * 0.1 * side * span
+    return np.array([(origin, tip), (tip, back + fins), (tip, back - fins)])
