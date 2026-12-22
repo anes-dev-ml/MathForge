@@ -101,12 +101,23 @@ class Builder:
             r"\longrightarrow": "→",
         }.get(relation, relation)
         if isinstance(left, MatrixBase) or isinstance(right, MatrixBase):
-            text = (
-                pretty(left, use_unicode=True, wrap_line=False)
-                + "\n"
-                + text_relation
-                + "\n"
-                + pretty(right, use_unicode=True, wrap_line=False)
+            left_lines = pretty(left, use_unicode=True, wrap_line=False).splitlines()
+            right_lines = pretty(right, use_unicode=True, wrap_line=False).splitlines()
+            height = max(len(left_lines), len(right_lines))
+
+            def centered(lines):
+                top = (height - len(lines)) // 2
+                return [""] * top + lines + [""] * (height - len(lines) - top)
+
+            left_lines, right_lines = centered(left_lines), centered(right_lines)
+            width = max(map(len, left_lines), default=0)
+            text = "\n".join(
+                (
+                    f"{a:<{width}} "
+                    + (text_relation if i == height // 2 else " " * len(text_relation))
+                    + f" {b}"
+                ).rstrip()
+                for i, (a, b) in enumerate(zip(left_lines, right_lines, strict=True))
             )
         else:
             text = f"{left} {text_relation} {right}"
