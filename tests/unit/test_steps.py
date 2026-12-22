@@ -29,7 +29,6 @@ from mathforge.application.protocol import (
         ("sin(x^2)", Op.DERIVATIVE, {}, "chain"),
         ("x/(1+x^2)", Op.DERIVATIVE, {}, "quotient"),
         ("3*x^4", Op.DERIVATIVE, {"order": 2}, "derivative_order"),
-        ("x^4", Op.DERIVATIVE_AT, {"order": 2, "point": "2"}, "derivative_order"),
         ("(x^2-1)/(x-1)", Op.LIMIT, {"point": "1"}, "cancel_limit"),
         ("x^2", Op.DERIVATIVE_AT, {"point": "2"}, "evaluate_derivative"),
         ("x*exp(2*x)", Op.ANTIDERIVATIVE, {}, "parts"),
@@ -119,3 +118,10 @@ def test_saved_request_does_not_persist_explain_flag():
     request = CalculationRequest("x^2", Op.DERIVATIVE)
     assert encode_saved_request(request) == encode_saved_request(replace(request, explain=True))
     assert decode_saved_request(encode_saved_request(request)) == request
+
+
+def test_higher_order_derivative_at_preserves_existing_restriction():
+    request = CalculationRequest("x^4", Op.DERIVATIVE_AT, order=2, point="2")
+    plain = calculate(request)
+    assert plain.status.value == "invalid"
+    assert calculate(replace(request, explain=True)) == plain
