@@ -26,6 +26,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
+from mathforge.engine.surface_calculus import SurfaceDifferential, validate_surface_point
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
     SURFACE_SIZE,
@@ -34,7 +35,7 @@ from mathforge.engine.surfaces import (
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 22
+PROTOCOL_VERSION = 23
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -45,6 +46,7 @@ GRAPH_WORKER_OPERATIONS = frozenset(
     {
         CalculationOperation.GRAPH,
         CalculationOperation.SURFACE,
+        CalculationOperation.SURFACE_CALCULUS,
         CalculationOperation.GRAPH_ANALYSIS,
         CalculationOperation.GRAPH_DERIVATIVE,
         CalculationOperation.GRAPH_TANGENT,
@@ -178,8 +180,19 @@ def _request(data: dict) -> CalculationRequest:
         parameters = validate_surface_parameters(data["surface_parameters"])
     except ValueError as error:
         raise ProtocolError(str(error)) from error
-    if op is not CalculationOperation.SURFACE and parameters != DEFAULT_SURFACE_PARAMETERS:
+    if (
+        op not in (CalculationOperation.SURFACE, CalculationOperation.SURFACE_CALCULUS)
+        and parameters != DEFAULT_SURFACE_PARAMETERS
+    ):
         raise ProtocolError("Surface parameters require a surface request.")
+    point = data["surface_point"]
+    if op is CalculationOperation.SURFACE_CALCULUS:
+        try:
+            point = validate_surface_point(point)
+        except ValueError as error:
+            raise ProtocolError(str(error)) from error
+    elif point is not None:
+        raise ProtocolError("Surface calculus point requires a calculus request.")
     matrices = {}
     for name in ("matrix_a", "matrix_b"):
         matrix = data[name]
@@ -216,6 +229,7 @@ def _request(data: dict) -> CalculationRequest:
             "operation": op,
             "graph_functions": tuple(functions),
             "surface_parameters": parameters,
+            "surface_point": point,
         }
     )
 
@@ -245,6 +259,27 @@ def _result(data: dict) -> CalculationResult:
     surface = _surface(data["surface"])
     if surface is not None and (series or landmarks or status is not CalculationStatus.APPROXIMATE):
         raise ProtocolError("Surface payload does not match its result status.")
+    differential = data["surface_differential"]
+    if differential is not None:
+        if (
+            status is not CalculationStatus.EXACT
+            or series
+            or landmarks
+            or surface
+            or data["matrix_values"]
+            or not isinstance(differential, dict)
+            or set(differential) != {"x", "y", "z", "dx", "dy"}
+        ):
+            raise ProtocolError("Invalid surface differential payload.")
+        try:
+            validate_surface_point((differential["x"], differential["y"]))
+        except ValueError as error:
+            raise ProtocolError(str(error)) from error
+        if any(
+            type(v) not in (int, float) or not -MAX_Y <= v <= MAX_Y for v in differential.values()
+        ):
+            raise ProtocolError("Invalid surface differential values.")
+        differential = SurfaceDifferential(**differential)
     matrix_values = _matrix_result(data["matrix_values"])
     if matrix_values and (status is not CalculationStatus.EXACT or series or landmarks or surface):
         raise ProtocolError("Matrix payload does not match its result status.")
@@ -262,6 +297,7 @@ def _result(data: dict) -> CalculationResult:
             "graph_landmarks": landmarks,
             "surface": surface,
             "matrix_values": matrix_values,
+            "surface_differential": differential,
         }
     )
 

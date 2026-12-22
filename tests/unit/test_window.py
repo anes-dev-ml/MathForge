@@ -2242,3 +2242,20 @@ def test_surface_quality_live_and_scene_restore(window):
     _wait_until(lambda: not surface._busy)
     assert all(row.mesh is not None for row in surface.rows)
     assert surface.canvas.get_z_limits() == (-2, 6)
+
+
+def test_surface_calculus_worker_round_trip(window):
+    window.surface_nav.click()
+    surface = window.surface_workspace
+    surface.expression.setText("x^2+y^2")
+    surface.tool_choice.setCurrentText("Calculus")
+    surface.calculus_x.setValue(1)
+    surface.calculus_y.setValue(2)
+    surface.calculus_run.click()
+    _wait_until(lambda: not surface._busy)
+    assert "Gradient: (2, 4)" in surface.calculus_result.toPlainText()
+    assert surface.rows[0].mesh is None
+    surface.tool_choice.setCurrentText("Surfaces")
+    surface.plot()
+    _wait_until(lambda: not surface._busy)
+    assert surface.rows[0].mesh is not None

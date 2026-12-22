@@ -315,7 +315,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit
 real surfaces, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `4` or
 `sqrt(9-x^2-y^2)`. Set increasing shared X/Y sampling bounds (±10000)
-and select **Plot surfaces**. Choose Standard (65 × 65), Fine (129 × 129)
+in **View & quality** and select **Plot surfaces**. Choose Standard (65 × 65), Fine (129 × 129)
 or High (257 × 257) sampling. Standard is the default; higher quality uses
 more memory and may slow the raster renderer. Enable **Live** to sample
 changed inputs after a short pause. The isolated, reusable worker samples
@@ -327,6 +327,9 @@ interval estimates can omit valid boundary cells and finite sampling can
 miss small or high-frequency features. This is not a proof of continuity.
 
 Drag to rotate, scroll or use +/− to zoom, and reset the camera at any time.
+Choose the control panel from **Surfaces**, **Parameters**, **View & quality**,
+**Analyze** or **Calculus**. Live, Plot and Save remain available below the
+selected panel. Use Controls to hide the sidebar.
 Change color, opacity, visibility or wireframe without resampling.
 Fit Z uses visible resolved sample heights; enter Z bounds and Apply to
 change the displayed range. Transparency and clipping are approximate.
@@ -347,8 +350,17 @@ Results use piecewise-linear mesh geometry, not exact analytic solutions;
 unresolved cells, isolated tangencies and coincident patches are not reported
 as crossing curves. Analysis refreshes after resampling.
 
+Open **Calculus** and select a surface and a point to obtain exact partial
+derivatives, gradient, Hessian, tangent plane, normal and the local Hessian
+test. A nonsingular quadratic also reports its unique stationary candidate.
+Choose an optional numerical tangent-plane, gradient or normal overlay after
+plotting the selected surface. Arrows are scaled for display; reduce surface
+opacity if an overlay is obscured. The calculus engine conservatively rejects
+singularities and potentially nonsmooth domain boundaries. It does not search
+for all stationary points of general functions.
+
 Constant powers within ±128 are supported. Variable coordinate powers,
-implicit 3D relations, parametric surfaces and symbolic 3D calculus are deferred.
+implicit 3D relations and parametric surfaces are deferred.
 The existing 2D workspace and its history remain separate. The GPU backend
 remains opt-in via `MATHFORGE_SURFACE_RENDERER=gpu` with the optional GPU extra;
 the normal raster backend and fallback remain available.

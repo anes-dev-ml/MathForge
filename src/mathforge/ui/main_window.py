@@ -793,7 +793,7 @@ class MainWindow(QMainWindow):
         if self._workspace == "library":
             self.library_workspace.search.setFocus()
         elif self._workspace == "surface":
-            self.surface_workspace.expression.setFocus()
+            self.surface_workspace.focus_expression()
         elif self._workspace == "graphing":
             self.graph_workspace.inputs[0].setFocus()
         elif self._workspace == "linear algebra":
@@ -1012,7 +1012,11 @@ class MainWindow(QMainWindow):
 
     def _start_surface(self, request: CalculationRequest) -> None:
         self._set_navigation_busy(True)
-        self.statusBar().showMessage("Sampling surface…")
+        self.statusBar().showMessage(
+            "Computing surface…"
+            if request.operation is CalculationOperation.SURFACE_CALCULUS
+            else "Sampling surface…"
+        )
         self._worker.start(request)
 
     def _start_graph(self, request: CalculationRequest) -> None:

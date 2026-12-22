@@ -120,6 +120,7 @@ def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
         surface_size=65,
         surface_scene=None,
         surface_parameters=[10, 10, 0],
+        surface_point=None,
     )
     assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
@@ -307,6 +308,7 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
             Op.GRAPH_INTEGRAL,
             Op.GRAPH_AREA,
             Op.SURFACE,
+            Op.SURFACE_CALCULUS,
         )
     ],
 )
@@ -320,6 +322,7 @@ def test_legacy_codec_matches_worker_shape(operation):
         "surface_size",
         "surface_scene",
         "surface_parameters",
+        "surface_point",
     ):
         del envelope["request"][field]
     assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
@@ -332,6 +335,7 @@ def test_legacy_codec_matches_worker_shape(operation):
         surface_size=65,
         surface_scene=None,
         surface_parameters=[10, 10, 0],
+        surface_point=None,
     )
     assert protocol.decode_request(json.dumps(saved).encode()) == request
 
