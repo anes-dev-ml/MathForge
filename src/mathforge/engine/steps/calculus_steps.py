@@ -1,6 +1,6 @@
 """Build explanations only for supported, successfully verified calculus results."""
 
-from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, S, Symbol, cancel
+from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, Pow, S, Symbol, cancel, radsimp
 
 from mathforge.engine.calculus import _target
 from mathforge.engine.functions import parse_function, real_continuous_on_interval
@@ -139,24 +139,57 @@ def explain_calculus(request, exact, status, note):
                                     value,
                                 )
                                 continue
+                if request.operation == "limit" and point.is_finite is True:
+                    rationalized = cancel(radsimp(f)) if any(p.exp == S.Half for p in f.atoms(Pow)) else f
+                    if rationalized != f and equivalent(rationalized, f):
+                        edge = point + (S.One if side == "+" else -S.One) / 16
+                        interval = Interval(min(point, edge), max(point, edge))
+                        from sympy.calculus.util import continuous_domain
+
+                        if interval.is_subset(continuous_domain(rationalized, x, S.Reals)) is True:
+                            value = rationalized.subs(x, point)
+                            if value.is_finite is True and equivalent(value, exact):
+                                builder.add(
+                                    "rationalize_limit",
+                                    "Rationalize and simplify",
+                                    "The equivalent expression is continuous on the approach "
+                                    "interval. The original domain restriction still applies.",
+                                    Limit(f, x, point, dir=side),
+                                    Limit(rationalized, x, point, dir=side),
+                                )
+                                builder.add(
+                                    "continuous_limit",
+                                    "Evaluate the simplified expression",
+                                    "Use continuity at the approach point.",
+                                    Limit(rationalized, x, point, dir=side),
+                                    value,
+                                )
+                                continue
                 if request.operation == "limit" and point in (S.Infinity, S.NegativeInfinity):
                     n, d = f.as_numer_denom()
                     if n.is_polynomial(x) and d.is_polynomial(x) and n != 0:
                         pn, pd = Poly(n, x), Poly(d, x)
-                        if pn.degree() <= pd.degree():
-                            degree = pd.degree()
-                            value = pn.LC() / pd.LC() if pn.degree() == degree else S.Zero
-                            if equivalent(value, exact):
-                                builder.add(
-                                    "dominant_terms",
-                                    "Compare leading polynomial terms",
-                                    f"Numerator degree {pn.degree()}, denominator degree {degree}. "
-                                    "Divide both by the highest denominator power; lower powers "
-                                    "vanish at infinity.",
-                                    Limit(f, x, point, dir=side),
-                                    value,
-                                )
-                                continue
+                        degree = pd.degree()
+                        delta = pn.degree() - degree
+                        ratio = pn.LC() / pd.LC()
+                        if delta > 0:
+                            sign = ratio * (-1 if point == S.NegativeInfinity and delta % 2 else 1)
+                            value = S.Infinity if sign.is_positive else (
+                                S.NegativeInfinity if sign.is_negative else None
+                            )
+                        else:
+                            value = ratio if delta == 0 else S.Zero
+                        if value is not None and equivalent(value, exact):
+                            builder.add(
+                                "dominant_terms",
+                                "Compare leading polynomial terms",
+                                f"Numerator degree {pn.degree()}, denominator degree {degree}. "
+                                "Compare the leading coefficient ratio and degree difference; "
+                                "at negative infinity, odd powers reverse the sign.",
+                                Limit(f, x, point, dir=side),
+                                value,
+                            )
+                            continue
                 trace = []
                 checked = lhopital_limit(f, x, point, side, trace=trace)
                 if checked is None or not equivalent(checked[0], exact):
