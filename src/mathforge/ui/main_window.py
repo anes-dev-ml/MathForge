@@ -1169,7 +1169,14 @@ class MainWindow(QMainWindow):
         self.step_viewer.reset()
         self.steps_button.setVisible(
             self.operation_choice.currentData() in SUPPORTED_OPERATIONS
-            and result.status in (CalculationStatus.EXACT, CalculationStatus.CONDITIONAL)
+            and (
+                result.status in (CalculationStatus.EXACT, CalculationStatus.CONDITIONAL)
+                or (
+                    self.operation_choice.currentData() == "limit"
+                    and result.status is CalculationStatus.DIVERGENT
+                    and result.text in ("oo", "-oo")
+                )
+            )
         )
         if self._workspace == "equations":
             self.graph_input_button.setEnabled(self._equation_graph_available())
