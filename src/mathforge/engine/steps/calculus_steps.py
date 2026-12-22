@@ -1,7 +1,18 @@
 """Build explanations only for supported, successfully verified calculus results."""
 
 from sympy import (
-    Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, Pow, S, Symbol, cancel, radsimp,
+    Abs,
+    Derivative,
+    Integral,
+    Interval,
+    Limit,
+    Piecewise,
+    Poly,
+    Pow,
+    S,
+    Symbol,
+    cancel,
+    radsimp,
 )
 from sympy.calculus.util import continuous_domain
 
