@@ -139,9 +139,10 @@ Supported examples:
   `exp(x)*sin(x)`) and supported definite integrals with bound evaluations.
 - Limits: direct substitution or checked L’Hôpital applications, e.g. `sin(x)/x`
   at 0 or `(exp(x)-1-x)/x^2` at 0.
-- Equations: linear/quadratic real or complex polynomial roots and low-degree
-  rational equations with original nonzero restrictions, e.g.
-  `(x^2-1)/(x-1)=2` has no solution.
+- Equations: linear/quadratic roots, polynomials with linear or quadratic factors,
+  real pure-power equations, and supported rational equations with original nonzero
+  restrictions. Rational identities such as `(x^2-1)/(x-1)=x+1` exclude the
+  cancelled denominator zero; `(x^2-1)/(x-1)=2` has no solution.
 - Algebra: simplify, expand, factor, substitute and rational cancellation for
   supported expressions.
 - Linear systems, RREF, rank and inverse: actual elementary row operations,
@@ -161,11 +162,12 @@ Derivations use normalized symbolic expressions, not the exact written syntax.
 A complete explanation means the supported rules and final result passed symbolic
 checks under the stated conditions; it does not prove the full real domain.
 Unsupported rules, unresolved domain checks and over-budget derivations are
-reported as unavailable; the original calculation remains. General higher-degree
-equations, rational identities, special-function integrals
-are not yet covered. Complex spectral expressions can exceed verification budgets. Large
-finite sums, complicated Taylor rules and some LU pivot patterns can exceed scope. Up to 64 bounded steps are
-generated, with at most 12 nesting levels. No model, internet or new dependencies.
+reported as unavailable; the original calculation remains. General irreducible
+higher-degree equations beyond the supported real power case, rational identities with
+unsupported restriction equations, and special-function integrals are not yet covered.
+Complex spectral expressions can exceed verification budgets. Large finite sums,
+complicated Taylor rules and some LU pivot patterns can exceed scope. Up to 64 bounded
+steps are generated, with at most 12 nesting levels. No model, internet or new dependencies.
 
 Benchmark the opt-in path separately:
 
