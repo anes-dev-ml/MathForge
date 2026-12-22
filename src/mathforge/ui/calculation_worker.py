@@ -1,4 +1,4 @@
-"""Supervise isolated calculations, with bounded reuse for 2D graph requests."""
+"""Supervise isolated calculations, with bounded reuse for graph and surface requests."""
 
 import sys
 from pathlib import Path

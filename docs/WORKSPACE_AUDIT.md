@@ -353,3 +353,41 @@ python benchmarks/gpu_surface_preview.py --extra-expression "x^2+y^2" --extra-ex
 ```
 Local sampling and CPU-side scene setup are reported separately from frame swaps.
 The benchmark excludes application worker IPC latency.
+
+## 3D graphing — milestone 8A.2: quality, live updates and scene presets
+
+The maintainer measured 60.02 FPS (one surface) and 59.98 FPS (four surfaces)
+at 65×65 on AMD Radeon graphics, with 3.27/8.07 ms sampling and 10.41/31.21 ms
+CPU-side scene setup respectively. These are preview frame swaps, not full
+application latency. The default stays 65×65; selectable 129 and 257 grids
+have respectively 16,641 and 66,049 vertices per surface. Protocol v21
+validates the three permitted sizes and existing byte limit; no unbounded
+resolution input. Both renderers receive the same numeric geometry.
+
+The existing bounded reusable graph process now accepts explicit surface
+sampling requests. Live is opt-in, activates after a 250 ms quiet period,
+samples missing meshes only, and stops when leaving the workspace. Editing
+is locked during a sampling batch; this is not continuous parameter animation.
+The normal Plot and Cancel actions remain available.
+
+V2 document v13 stores a validated scene: up to four expressions with styles,
+visibility, opacity, shared bounds, quality and manual Z limits. No database
+schema migration is necessary. Older document encodings are unchanged.
+Restoration clears sampled geometry and disables Live; users explicitly plot
+again. Geometry, camera orientation and automatic history are not persisted.
+
+Windows QA: run the app with the GPU environment flag and repeat on raster.
+Enable Live, edit one row, change quality, navigate away before the debounce,
+then return. Save a scene with distinct styles, a hidden layer and manual Z
+limits; reopen from Library and plot. Confirm cancellation, invalid input,
+camera interaction and other saved workspaces still work. At larger resolutions
+measure native frame swaps and memory; do not assume 60 FPS for High quality.
+
+```powershell
+python benchmarks/gpu_surface_preview.py --size 129 --extra-expression "x^2+y^2" --extra-expression "4"
+python benchmarks/gpu_surface_preview.py --size 257 --extra-expression "x^2+y^2" --extra-expression "4"
+```
+
+Next: parameter bindings and surface analysis, with independent correctness
+tests and rendering overlays. General implicit/parametric geometry remains
+separate.

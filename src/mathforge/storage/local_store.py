@@ -37,6 +37,7 @@ WORKSPACES = (
     "equations",
     "linear algebra",
     "graphing",
+    "surface",
     "advanced",
 )
 RECORDABLE = frozenset(
@@ -82,6 +83,8 @@ def workspace_for(operation: CalculationOperation) -> str:
         return "calculator"
     if operation is CalculationOperation.GRAPH:
         return "graphing"
+    if operation is CalculationOperation.SURFACE:
+        return "surface"
     for workspace, enum in (
         ("algebra", AlgebraOperation),
         ("calculus", CalculusOperation),
@@ -101,6 +104,13 @@ def request_summary(request: CalculationRequest) -> str:
         return (
             f"{expressions}  |  x: {request.graph_lower:g} to {request.graph_upper:g}"
             f"; y: {request.graph_y_lower:g} to {request.graph_y_upper:g}"
+        )
+    if operation is CalculationOperation.SURFACE and request.surface_scene:
+        scene = request.surface_scene
+        x0, x1, y0, y1 = scene.bounds
+        return (
+            "; ".join(row.expression for row in scene.rows if row.expression.strip())
+            + f" | {scene.size} × {scene.size}; x: {x0:g} to {x1:g}; y: {y0:g} to {y1:g}"
         )
     if workspace_for(operation) == "linear algebra":
         summary = f"A = {request.matrix_a}"
@@ -164,7 +174,7 @@ def _validate_request(
         for matrix in matrices:
             if not matrix or not matrix[0] or any(len(row) != len(matrix[0]) for row in matrix):
                 raise StorageError("Save a nonempty rectangular matrix.")
-    elif workspace != "graphing" and not request.expression.strip():
+    elif workspace not in ("graphing", "surface") and not request.expression.strip():
         raise StorageError("Enter mathematical input before saving.")
     if request.operation is CalculationOperation.SUBSTITUTE and (
         request.variable not in ALLOWED_SYMBOLS or not request.point.strip()
@@ -315,7 +325,7 @@ class LocalStore:
     def record(
         self, request: CalculationRequest, result: CalculationResult, colors=()
     ) -> int | None:
-        if result.status not in RECORDABLE:
+        if request.operation is CalculationOperation.SURFACE or result.status not in RECORDABLE:
             return None
         if len(result.text) > MAX_RESULT_TEXT or len(result.note) > MAX_NOTE:
             raise StorageError("Result exceeds storage limits.")

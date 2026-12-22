@@ -114,7 +114,9 @@ def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
     envelope["version"] = protocol.PROTOCOL_VERSION
     with pytest.raises(protocol.ProtocolError):
         protocol.decode_request(json.dumps(envelope).encode())
-    envelope["request"].update(graph_y_lower=-10.0, graph_y_upper=10.0)
+    envelope["request"].update(
+        graph_y_lower=-10.0, graph_y_upper=10.0, surface_size=65, surface_scene=None
+    )
     assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
     with pytest.raises(protocol.ProtocolError):
@@ -308,12 +310,15 @@ def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
     envelope = json.loads(protocol.encode_request(request))
     envelope["version"] = 3
-    del envelope["request"]["graph_y_lower"], envelope["request"]["graph_y_upper"]
+    for field in ("graph_y_lower", "graph_y_upper", "surface_size", "surface_scene"):
+        del envelope["request"][field]
     assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
     saved = json.loads(encode_saved_request(request, legacy=True))
     assert saved == envelope
     saved["version"] = protocol.PROTOCOL_VERSION
-    saved["request"].update(graph_y_lower=-10.0, graph_y_upper=10.0)
+    saved["request"].update(
+        graph_y_lower=-10.0, graph_y_upper=10.0, surface_size=65, surface_scene=None
+    )
     assert protocol.decode_request(json.dumps(saved).encode()) == request
 
 
@@ -592,3 +597,41 @@ def test_new_advanced_document_roundtrip(operation):
             decode_saved_request(
                 raw.replace(b'"document_version":12', f'"document_version":{version}'.encode())
             )
+
+
+def test_surface_scene_persistence_is_separate_from_worker(tmp_path):
+    from mathforge.engine.surfaces import SurfaceScene, SurfaceSpec
+
+    scene = SurfaceScene(
+        (SurfaceSpec("x+y"), SurfaceSpec("4", "#66C7DF", True, False, 0.5)),
+        (-4, 8, -3, 5),
+        129,
+        (-1, 6),
+    )
+    request = CalculationRequest("", Op.SURFACE, surface_scene=scene)
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 13
+    assert decode_saved_request(raw) == request
+    with pytest.raises(protocol.ProtocolError):
+        protocol.encode_request(request)
+    with pytest.raises(SavedRequestError):
+        encode_saved_request(request, legacy=True)
+    path = tmp_path / "scenes.sqlite"
+    store = PreviewStore(path)
+    store.save_preset("Layers", request)
+    store.close()
+    store = PreviewStore(path)
+    try:
+        assert store.entries("preset")[0].request == request
+        assert store.record(request, CalculationResult(Status.APPROXIMATE, "sampled")) is None
+    finally:
+        store.close()
+    for field, value in (("size", 513), ("bounds", [0, 0, -5, 5]), ("rows", [])):
+        data = json.loads(raw)
+        data["calculation"][field] = value
+        with pytest.raises(SavedRequestError):
+            decode_saved_request(json.dumps(data).encode())
+    data = json.loads(raw)
+    data["calculation"]["rows"][0]["opacity"] = True
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(json.dumps(data).encode())

@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.surface_workspace = SurfaceWorkspace(prefer_gpu=prefer_gpu)
         self.surface_workspace.requested.connect(self._start_surface)
         self.surface_workspace.cancel_requested.connect(self._cancel_calculation)
+        self.surface_workspace.save_preset_requested.connect(self._save_preset)
         self.pages.addWidget(self.surface_workspace)
         self.library_workspace = LibraryWorkspace(self._store, self._preferences, storage_warning)
         self.library_workspace.restore_requested.connect(self._restore_entry)
@@ -450,10 +451,11 @@ class MainWindow(QMainWindow):
                 self._result,
                 self.expression_input.cursorPosition(),
             )
-        if workspace != "graphing":
+        if workspace not in ("graphing", "surface"):
             self._worker.release_idle()
         self._workspace = workspace
         self.graph_workspace.set_active(workspace == "graphing")
+        self.surface_workspace.set_active(workspace == "surface")
         self.navigation.focus_workspace(workspace)
         if workspace == "library":
             self.pages.setCurrentWidget(self.library_scroll)
@@ -932,10 +934,12 @@ class MainWindow(QMainWindow):
             self._show_result(calculate(request))
 
     def _save_preset(self) -> None:
-        if self._worker.busy or self._workspace in ("library", "surface"):
+        if self._worker.busy or self._workspace == "library":
             return
         if self._workspace == "graphing":
             request, colors = self.graph_workspace.capture()
+        elif self._workspace == "surface":
+            request, colors = self.surface_workspace.capture(), ()
         else:
             request, colors = self._capture_math_request(), ()
         title, accepted = QInputDialog.getText(self, "Save preset", "Preset name:")
@@ -956,6 +960,8 @@ class MainWindow(QMainWindow):
         self._select_workspace(workspace)
         if workspace == "graphing":
             self.graph_workspace.restore(request, entry.colors)
+        elif workspace == "surface":
+            self.surface_workspace.restore(request)
         else:
             if workspace != "calculator":
                 self.operation_choice.setCurrentIndex(
