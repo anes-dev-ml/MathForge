@@ -22,7 +22,13 @@ from mathforge.engine.calculus import CalculusOperation
 from mathforge.engine.equations import EquationOperation
 from mathforge.engine.functions import VARIABLES
 from mathforge.engine.matrices import BINARY_OPERATIONS, MatrixOperation
-from mathforge.engine.surfaces import VOLUME_SIZES, is_implicit_surface
+from mathforge.engine.surfaces import (
+    CURVE_SIZES,
+    PARAMETRIC_SIZES,
+    VOLUME_SIZES,
+    is_implicit_surface,
+    parametric_kind,
+)
 from mathforge.storage.codec import SavedRequestError, decode_saved_request, encode_saved_request
 
 SCHEMA_VERSION = 1
@@ -110,7 +116,11 @@ def request_summary(request: CalculationRequest) -> str:
         scene = request.surface_scene
         x0, x1, y0, y1 = scene.bounds
         volume = False
+        parametric = set()
         for row in scene.rows:
+            kind = parametric_kind(row.expression)
+            if kind:
+                parametric.add(kind)
             try:
                 volume |= is_implicit_surface(row.expression)
             except ValueError:
@@ -121,6 +131,10 @@ def request_summary(request: CalculationRequest) -> str:
             if volume
             else ""
         )
+        if "param" in parametric:
+            description += f"; parametric {PARAMETRIC_SIZES[scene.size]}²"
+        if "curve" in parametric:
+            description += f"; curve {CURVE_SIZES[scene.size]} samples"
         return (
             "; ".join(row.expression for row in scene.rows if row.expression.strip())
             + f" | {scene.size} × {scene.size}; x: {x0:g} to {x1:g}; y: {y0:g} to {y1:g}"

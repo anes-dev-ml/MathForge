@@ -312,8 +312,8 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
 
 ### 3D graphing (preview)
 
-Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit or implicit
-real surfaces, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `4` or
+Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit, implicit or parametric
+real surfaces / spatial curves, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `4` or
 `sqrt(9-x^2-y^2)`. Set increasing shared X/Y sampling bounds (±10000)
 in **View & quality** and select **Plot surfaces**. Choose Standard (65 × 65), Fine (129 × 129)
 or High (257 × 257) sampling. Standard is the default; higher quality uses
@@ -381,8 +381,35 @@ and transport budgets reject overly complex geometry rather than freezing the
 app. Saving implicit scenes uses a new document version; old scenes remain
 readable.
 
+Parametric geometry has independent, per-expression parameter domains:
+- `param(x(u,v),y(u,v),z(u,v),u_min,u_max,v_min,v_max)` for a surface.
+- `curve(x(t),y(t),z(t),t_min,t_max)` for a spatial curve.
+
+For example, use `param(v*cos(u),v*sin(u),u/2,-2*pi,2*pi,-2,2)` for a
+helicoid, or `curve(cos(t),sin(t),t/2,0,4*pi)` for a helix. Torus, Möbius
+strip and trefoil examples are available in the Surfaces panel. All coordinate
+expressions support a/b/c parameters. Domains must be finite, increasing
+constant expressions within ±10000; `pi` is supported. They do not use a/b/c.
+The shared X/Y bounds clip complete cells/segments outside the view domain;
+adjust these bounds if a parametric object is cut off. Display Z bounds are
+independent. Parameter quality presets use 65²/97²/129² points for surfaces
+and 257/513/1025 points for curves. Parameter grids are uniform and do not
+guarantee complete or welded periodic geometry. Singular, degenerate, and
+unresolved pieces can be omitted.
+
+**Analyze → Measure geometry** reports the approximate area of all resolved
+surface triangles or length of resolved curve segments, regardless of
+displayed Z clipping. Overlapping parameterized patches count with
+multiplicity. X/Y/Z sections of parametric surfaces are drawn as lines; curve
+plane crossings are marked with crosses and counted. Tangencies and
+coincident segments can be missed or omitted. Single-valued point probing,
+general pairwise intersections and symbolic differential calculus remain
+height-surface-only. Parametric scenes use document v16; older scene documents
+remain readable. All four geometry types may coexist with shared world-unit
+scaling whenever any non-height geometry is present.
+
 Constant powers within ±128 are supported. Variable coordinate powers,
-3D inequalities and parametric surfaces are deferred.
+3D inequalities and general implicit/parametric symbolic calculus are deferred.
 The existing 2D workspace and its history remain separate. The GPU backend
 remains opt-in via `MATHFORGE_SURFACE_RENDERER=gpu` with the optional GPU extra;
 the normal raster backend and fallback remain available.

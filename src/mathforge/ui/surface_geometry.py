@@ -3,7 +3,7 @@
 import numpy as np
 
 from mathforge.engine.graphing import MAX_Y, validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
+from mathforge.engine.surfaces import Geometry3D, ParametricMesh, SurfaceMesh, VolumeMesh
 
 
 def triangulate_surface(
@@ -57,6 +57,14 @@ def triangulate_surface(
         raise ValueError("A valid surface cell references a nonfinite vertex.")
 
     return vertices, remapped.reshape(-1, 3).astype(np.uint32)
+
+
+def geometry_arrays(mesh: Geometry3D) -> tuple[np.ndarray, np.ndarray]:
+    if isinstance(mesh, ParametricMesh):
+        return np.asarray(mesh.vertices, dtype=np.float64), np.asarray(
+            mesh.elements, dtype=np.uint32
+        )
+    return triangulate_surface(mesh)
 
 
 def fit_surface_z_limits(vertices: np.ndarray) -> tuple[float, float]:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
+from mathforge.engine.surfaces import ParametricMesh, SurfaceMesh, VolumeMesh
 
 
 @dataclass(frozen=True)
@@ -83,11 +83,17 @@ def _zero_lines(triangles, values):
     return SurfaceLines(lines, int(coincident.sum()))
 
 
-def surface_section(mesh: SurfaceMesh | VolumeMesh, axis: str, value: float) -> SurfaceLines:
+def surface_section(
+    mesh: SurfaceMesh | VolumeMesh | ParametricMesh, axis: str, value: float
+) -> SurfaceLines:
     """Intersect valid triangles with x, y or z = value."""
     if axis not in ("x", "y", "z") or not np.isfinite(value):
         raise ValueError("Choose a finite section coordinate.")
-    if isinstance(mesh, VolumeMesh):
+    if isinstance(mesh, ParametricMesh):
+        if mesh.kind == "curve":
+            raise ValueError("Spatial curves have point crossings, not section curves.")
+        triangles = np.asarray(mesh.vertices)[np.asarray(mesh.elements)]
+    elif isinstance(mesh, VolumeMesh):
         triangles = np.asarray(mesh.vertices)[np.asarray(mesh.faces)]
     else:
         triangles, _ = _triangles(mesh, np.asarray(mesh.cells))
@@ -157,3 +163,39 @@ def differential_overlay(data, mode, bounds, z_limits):
     back = tip - length * 0.23 * direction
     fins = length * 0.1 * side * span
     return np.array([(origin, tip), (tip, back + fins), (tip, back - fins)])
+
+
+def geometry_measure(mesh: SurfaceMesh | VolumeMesh | ParametricMesh) -> float:
+    """Numerical length or area of the resolved, displayed-domain sample."""
+    if isinstance(mesh, ParametricMesh):
+        points = np.asarray(mesh.vertices)[np.asarray(mesh.elements)]
+        if mesh.kind == "curve":
+            return float(np.linalg.norm(points[:, 1] - points[:, 0], axis=1).sum())
+    elif isinstance(mesh, VolumeMesh):
+        points = np.asarray(mesh.vertices)[np.asarray(mesh.faces)]
+    else:
+        points, _ = _triangles(mesh, np.asarray(mesh.cells))
+    return float(
+        np.linalg.norm(
+            np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=1
+        ).sum()
+        / 2
+    )
+
+
+def curve_plane_crossings(mesh: ParametricMesh, axis: str, value: float):
+    """Return deduplicated sampled crossing points and coincident segment count."""
+    if mesh.kind != "curve" or axis not in ("x", "y", "z") or not np.isfinite(value):
+        raise ValueError("Choose a curve and a finite plane coordinate.")
+    points = np.asarray(mesh.vertices)[np.asarray(mesh.elements)]
+    levels = points[:, :, "xyz".index(axis)] - value
+    a, b = levels.T
+    coincident = (a == 0) & (b == 0)
+    crossing = ((a <= 0) & (b >= 0) | (a >= 0) & (b <= 0)) & ~coincident
+    a, b = a[crossing], b[crossing]
+    lines = points[crossing]
+    ratio = a / (a - b)
+    crossings = lines[:, 0] + ratio[:, None] * (lines[:, 1] - lines[:, 0])
+    # Exact endpoint crossings must be counted once; near contacts remain approximate.
+    crossings[ratio == 1] = lines[ratio == 1, 1]
+    return np.unique(crossings, axis=0), int(coincident.sum())

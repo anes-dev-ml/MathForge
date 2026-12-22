@@ -27,22 +27,29 @@ from mathforge.application.calculator import (
 )
 from mathforge.engine.graphing import MAX_X, MAX_Y, validate_viewport, validate_y_viewport
 from mathforge.engine.surface_analysis import (
+    curve_plane_crossings,
     differential_overlay,
+    geometry_measure,
     probe_surface,
     surface_intersection,
     surface_section,
 )
 from mathforge.engine.surfaces import (
+    CURVE_SIZES,
     DEFAULT_SURFACE_PARAMETERS,
     DEFAULT_VOLUME_Z,
     MAX_SURFACES,
+    PARAMETRIC_SIZES,
     SURFACE_COLORS,
     SURFACE_SIZES,
     VOLUME_SIZES,
+    ParametricMesh,
+    SurfaceMesh,
     SurfaceScene,
     SurfaceSpec,
     VolumeMesh,
     is_implicit_surface,
+    parametric_kind,
     surface_parameter_names,
 )
 from mathforge.ui.parameter_animation import AnimationDialog, AnimationSettings
@@ -71,6 +78,11 @@ class SurfaceRow(QFrame):
         layout.addLayout(header)
         self.expression = QLineEdit(expression)
         self.expression.setMaxLength(512)
+        self.expression.setToolTip(
+            "Height z=f(x,y), implicit F(x,y,z)=0, "
+            "param(x,y,z,u_min,u_max,v_min,v_max), or curve(x,y,z,t_min,t_max). "
+            "Use u,v for surfaces and t for curves."
+        )
         self.expression.setPlaceholderText("e.g. x^2+y^2 or x^2+y^2+z^2=4")
         layout.addWidget(self.expression)
         styles = QHBoxLayout()
@@ -160,7 +172,7 @@ class SurfaceWorkspace(QWidget):
         surfaces_layout = QVBoxLayout(surfaces_page)
         surfaces_layout.setContentsMargins(0, 0, 0, 0)
         surfaces_layout.setSpacing(5)
-        surfaces_layout.addWidget(QLabel("Surfaces · explicit or implicit"))
+        surfaces_layout.addWidget(QLabel("Geometry · surfaces and curves"))
         self.tool_pages.addWidget(surfaces_page)
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setWidgetResizable(True)
@@ -172,7 +184,7 @@ class SurfaceWorkspace(QWidget):
         self.rows_layout.addStretch()
         self.rows_scroll.setWidget(row_content)
         surfaces_layout.addWidget(self.rows_scroll, 1)
-        self.add_button = QPushButton("+ Surface")
+        self.add_button = QPushButton("+ Geometry")
         self.add_button.clicked.connect(self._add_surface)
         surfaces_layout.addWidget(self.add_button)
         first = self.add_row("sin(x)*cos(y)")
@@ -189,6 +201,14 @@ class SurfaceWorkspace(QWidget):
             ("Sphere", "x^2+y^2+z^2=4"),
             ("Cylinder", "x^2+y^2=4"),
             ("Torus", "(x^2+y^2+z^2+3)^2=16*(x^2+y^2)"),
+            ("Parametric torus", "param((2+cos(v))*cos(u),(2+cos(v))*sin(u),sin(v),0,2*pi,0,2*pi)"),
+            (
+                "Möbius strip",
+                "param((2+v*cos(u/2))*cos(u),(2+v*cos(u/2))*sin(u),v*sin(u/2),0,2*pi,-1,1)",
+            ),
+            ("Helicoid", "param(v*cos(u),v*sin(u),u/2,-2*pi,2*pi,-2,2)"),
+            ("Helix", "curve(cos(t),sin(t),t/2,0,4*pi)"),
+            ("Trefoil knot", "curve(sin(t)+2*sin(2*t),cos(t)-2*cos(2*t),-sin(3*t),0,2*pi)"),
         ):
             self.examples.addItem(name, value)
         self.examples.activated.connect(
@@ -229,7 +249,8 @@ class SurfaceWorkspace(QWidget):
             self.quality.addItem(f"{name} · {size}² / {VOLUME_SIZES[size]}³", size)
         self.quality.setAccessibleName("Sampling quality")
         self.quality.setToolTip(
-            "Explicit XY grid / implicit XYZ volume grid. Higher quality uses more memory."
+            "Explicit XY / implicit XYZ grid. Parametric surfaces: 65², 97², 129²; "
+            "curves: 257, 513, 1025 samples. Higher quality uses more memory."
         )
         self.quality.currentIndexChanged.connect(self._invalidate_quality)
         view_layout.addWidget(self.quality)
@@ -356,7 +377,7 @@ class SurfaceWorkspace(QWidget):
         controls = QGridLayout()
         self.analysis_mode = QComboBox()
         self.analysis_mode.addItems(
-            ["Point probe", "X section", "Y section", "Z level", "Intersection"]
+            ["Point probe", "X section", "Y section", "Z level", "Intersection", "Measure geometry"]
         )
         self.analysis_source = QComboBox()
         self.analysis_other = QComboBox()
@@ -410,9 +431,9 @@ class SurfaceWorkspace(QWidget):
     def _refresh_analysis(self, *_):
         mode = self.analysis_mode.currentIndex()
         self.analysis_other.setVisible(mode == 4)
-        self.analysis_x.setVisible(mode != 4)
-        self.analysis_x_label.setVisible(mode != 4)
-        self.analysis_x_label.setText(("x", "x", "y", "z", "")[mode])
+        self.analysis_x.setVisible(mode < 4)
+        self.analysis_x_label.setVisible(mode < 4)
+        self.analysis_x_label.setText(("x", "x", "y", "z", "", "")[mode])
         self.analysis_y.setVisible(mode == 0)
         self.analysis_y_label.setVisible(mode == 0)
         if not self.analysis_toggle.isChecked():
@@ -430,8 +451,19 @@ class SurfaceWorkspace(QWidget):
         if row is None or row.mesh is None or not row.visible_surface.isChecked():
             self.analysis_result.setText("Plot and show the selected surface first.")
             return
+        if mode == 5:
+            name = (
+                "length"
+                if isinstance(row.mesh, ParametricMesh) and row.mesh.kind == "curve"
+                else "area"
+            )
+            self.analysis_result.setText(
+                f"Sampled {name} ≈ {geometry_measure(row.mesh):.8g}. "
+                "Resolved geometry only; independent of displayed Z limits."
+            )
+            return
         if mode == 0:
-            if isinstance(row.mesh, VolumeMesh):
+            if not isinstance(row.mesh, SurfaceMesh):
                 self.analysis_result.setText(
                     "Point probe requires a single-valued height surface. "
                     "Try X/Y/Z sections instead."
@@ -454,13 +486,33 @@ class SurfaceWorkspace(QWidget):
             ):
                 self.analysis_result.setText("Select two distinct, plotted and visible surfaces.")
                 return
-            if isinstance(row.mesh, VolumeMesh) or isinstance(other.mesh, VolumeMesh):
+            if not isinstance(row.mesh, SurfaceMesh) or not isinstance(other.mesh, SurfaceMesh):
                 self.analysis_result.setText(
                     "Pairwise intersections currently require two "
                     "explicit height surfaces. Try a plane section."
                 )
                 return
             result = surface_intersection(row.mesh, other.mesh)
+        elif isinstance(row.mesh, ParametricMesh) and row.mesh.kind == "curve":
+            axis = mode - 1
+            points, coincident = curve_plane_crossings(
+                row.mesh, "xyz"[axis], self.analysis_x.value()
+            )
+            # Draw small in-plane crosses rather than disconnected points joined by lines.
+            if len(points):
+                x0, x1, y0, y1 = row.mesh.bounds
+                z0, z1 = self.canvas.get_z_limits()
+                extent = min(x1 - x0, y1 - y0, z1 - z0) * 0.015
+                offsets = np.eye(3)[[i for i in range(3) if i != axis]] * extent
+                segments = np.stack(
+                    (points[:, None, :] - offsets, points[:, None, :] + offsets), axis=2
+                )
+                self.canvas.set_overlay(segments.reshape(-1, 2, 3))
+            text = f"{len(points)} sampled plane crossing(s)."
+            if coincident:
+                text += f" {coincident} coincident segment(s) omitted."
+            self.analysis_result.setText(text + " Tangencies may be missed.")
+            return
         else:
             result = surface_section(row.mesh, "xyz"[mode - 1], self.analysis_x.value())
         self.canvas.set_overlay(result.segments)
@@ -530,7 +582,9 @@ class SurfaceWorkspace(QWidget):
             self.calculus_result.setPlainText("Choose a nonempty surface.")
             return
         try:
-            implicit = is_implicit_surface(row.expression.text())
+            implicit = is_implicit_surface(row.expression.text()) or parametric_kind(
+                row.expression.text()
+            )
         except ValueError:
             implicit = False
         if implicit:
@@ -912,10 +966,19 @@ class SurfaceWorkspace(QWidget):
         for index, row in enumerate(self.rows, 1):
             names = ", ".join(sorted(surface_parameter_names(row.expression.text())))
             try:
-                kind = " · Implicit" if is_implicit_surface(row.expression.text()) else ""
+                param = parametric_kind(row.expression.text())
+                kind = (
+                    (" · Curve" if param == "curve" else " · Parametric")
+                    if param
+                    else (" · Implicit" if is_implicit_surface(row.expression.text()) else "")
+                )
             except ValueError:
                 kind = ""
             row.label.setText(f"Surface {index}" + kind + (f" · {names}" if names else ""))
+            row.style.setEnabled(parametric_kind(row.expression.text()) != "curve")
+            row.style.setToolTip(
+                "Spatial curves render as lines." if not row.style.isEnabled() else ""
+            )
             row.expression.setAccessibleName(f"Surface {index} expression")
             row.remove.setAccessibleName(f"Remove surface {index}")
             row.remove.setVisible(index != 1)
@@ -1197,6 +1260,28 @@ class SurfaceWorkspace(QWidget):
         self._cancelled = True
         self.cancel_button.setEnabled(False)
 
+    @staticmethod
+    def _matches_geometry(mesh, request):
+        kind = parametric_kind(request.expression)
+        if kind:
+            sizes = CURVE_SIZES if kind == "curve" else PARAMETRIC_SIZES
+            return (
+                isinstance(mesh, ParametricMesh)
+                and mesh.kind == kind
+                and mesh.resolution == sizes[request.surface_size]
+            )
+        try:
+            implicit = is_implicit_surface(request.expression)
+        except ValueError:
+            return False
+        if implicit:
+            return (
+                isinstance(mesh, VolumeMesh)
+                and mesh.resolution == VOLUME_SIZES[request.surface_size]
+                and mesh.z_bounds == request.volume_z
+            )
+        return isinstance(mesh, SurfaceMesh) and len(mesh.values) == request.surface_size
+
     def finish(self, result):
         request, self._request = self._request, None
         if request is not None and request.operation is CalculationOperation.SURFACE_CALCULUS:
@@ -1217,13 +1302,7 @@ class SurfaceWorkspace(QWidget):
             and result.status is CalculationStatus.APPROXIMATE
             and mesh is not None
             and mesh.expression == request.expression
-            and isinstance(mesh, VolumeMesh) == is_implicit_surface(request.expression)
-            and (
-                mesh.resolution == VOLUME_SIZES[request.surface_size]
-                and mesh.z_bounds == request.volume_z
-                if isinstance(mesh, VolumeMesh)
-                else len(mesh.values) == request.surface_size
-            )
+            and self._matches_geometry(mesh, request)
             and mesh.bounds
             == (
                 request.graph_lower,

@@ -30,6 +30,8 @@ DEFAULT_VOLUME_Z = (-5.0, 5.0)
 VOLUME_SIZES = {65: 33, 129: 49, 257: 65}
 MAX_VOLUME_VERTICES = 28000
 MAX_VOLUME_FACES = 50000
+PARAMETRIC_SIZES = {65: 65, 129: 97, 257: 129}
+CURVE_SIZES = {65: 257, 129: 513, 257: 1025}
 
 
 def validate_surface_parameters(values):
@@ -42,8 +44,35 @@ def validate_surface_parameters(values):
     return tuple(values)
 
 
+def parametric_kind(expression):
+    """Recognize 3D parametric expressions before ordinary equality parsing."""
+    match = re.match(r"^(param|curve)\s*\(", expression.strip())
+    return match[1] if match else None
+
+
+def normalize_parametric_parts(expression):
+    kind = parametric_kind(expression)
+    source = expression.strip()
+    if len(source) > 512:
+        raise CalculationLimit("Expression exceeds 512 characters.")
+    expected = 7 if kind == "param" else 5
+    parts = source[source.find("(") + 1 : -1].split(",")
+    if kind is None or not source.endswith(")") or len(parts) != expected:
+        raise InvalidExpression(
+            "Use param(x(u,v),y(u,v),z(u,v),u_min,u_max,v_min,v_max) "
+            "or curve(x(t),y(t),z(t),t_min,t_max)."
+        )
+    variables = frozenset("uvabc" if kind == "param" else "tabc")
+    return kind, tuple(
+        inspect_math_input(part, variables=variables if i < 3 else frozenset()).normalized
+        for i, part in enumerate(parts)
+    )
+
+
 def is_implicit_surface(expression):
     """An equation other than z = f(x,y) is a volumetric level set."""
+    if parametric_kind(expression):
+        return False
     relation = split_relation(expression)
     if relation is None:
         return False
@@ -59,6 +88,8 @@ def is_implicit_surface(expression):
 
 
 def normalize_surface(expression):
+    if parametric_kind(expression):
+        raise InvalidExpression("This operation requires an explicit surface z = f(x,y).")
     relation = split_relation(expression)
     if relation is None:
         return normalize_graph_side(expression, parameters=True)
@@ -75,7 +106,10 @@ def normalize_volume_side(source):
 
 def surface_parameter_names(expression):
     try:
-        if is_implicit_surface(expression):
+        if parametric_kind(expression):
+            _, parts = normalize_parametric_parts(expression)
+            source = " ".join(parts[:3])
+        elif is_implicit_surface(expression):
             lhs, _, rhs = split_relation(expression)
             source = normalize_volume_side(lhs) + " - " + normalize_volume_side(rhs)
         else:
@@ -121,6 +155,19 @@ class VolumeMesh:
     resolution: int
     vertices: tuple[tuple[float, float, float], ...]
     faces: tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ParametricMesh:
+    expression: str
+    bounds: tuple[float, float, float, float]
+    kind: str
+    resolution: int
+    vertices: tuple[tuple[float, float, float], ...]
+    elements: tuple[tuple[int, ...], ...]
+
+
+Geometry3D = SurfaceMesh | VolumeMesh | ParametricMesh
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +273,8 @@ def _evaluate(node, source, x, y, parameters, z=None):
             return z
         if node.id in parameters:
             value = parameters[node.id]
+            if isinstance(value, _Range):
+                return value
         elif node.id in ("pi", "e"):
             value = np.pi if node.id == "pi" else np.e
         else:

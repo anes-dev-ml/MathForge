@@ -20,6 +20,7 @@ from mathforge.engine.graph_analysis import GraphLandmark, analyze_graph
 from mathforge.engine.graph_calculus import GraphCalculusOperation, visual_calculus
 from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
+from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
 from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
@@ -27,10 +28,10 @@ from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
     DEFAULT_VOLUME_Z,
     SURFACE_SIZE,
-    SurfaceMesh,
+    Geometry3D,
     SurfaceScene,
-    VolumeMesh,
     is_implicit_surface,
+    parametric_kind,
     sample_surface,
 )
 from mathforge.engine.volume_surfaces import sample_volume_surface
@@ -160,7 +161,7 @@ class CalculationResult:
     note: str = ""
     graph_series: tuple[GraphSeries, ...] = ()
     graph_landmarks: tuple[GraphLandmark, ...] = ()
-    surface: SurfaceMesh | VolumeMesh | None = None
+    surface: Geometry3D | None = None
     matrix_values: tuple[tuple[str, ...], ...] = ()
     surface_differential: SurfaceDifferential | None = None
 
@@ -230,6 +231,27 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         if request.operation is CalculationOperation.SURFACE:
             if request.surface_scene is not None:
                 raise InvalidExpression("Load the scene into 3D graphing before sampling.")
+            if parametric_kind(request.expression):
+                mesh = sample_parametric_geometry(
+                    request.expression,
+                    (
+                        request.graph_lower,
+                        request.graph_upper,
+                        request.graph_y_lower,
+                        request.graph_y_upper,
+                    ),
+                    size=request.surface_size,
+                    parameters=request.surface_parameters,
+                )
+                label = "segments" if mesh.kind == "curve" else "triangles"
+                grid = str(mesh.resolution) if mesh.kind == "curve" else f"{mesh.resolution}²"
+                return CalculationResult(
+                    CalculationStatus.APPROXIMATE,
+                    "Sampled 3D parametric geometry",
+                    note=f"{len(mesh.elements)} {label} · {grid} parameter samples. "
+                    "Unresolved or out-of-bounds pieces omitted.",
+                    surface=mesh,
+                )
             if is_implicit_surface(request.expression):
                 mesh = sample_volume_surface(
                     request.expression,

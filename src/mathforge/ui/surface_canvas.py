@@ -10,8 +10,8 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
-from mathforge.ui.surface_geometry import fit_surface_z_limits, triangulate_surface
+from mathforge.engine.surfaces import Geometry3D, ParametricMesh, SurfaceMesh
+from mathforge.ui.surface_geometry import fit_surface_z_limits, geometry_arrays
 from mathforge.ui.surface_renderer import SurfaceLayer
 from mathforge.ui.theme import COLORS
 
@@ -19,7 +19,7 @@ from mathforge.ui.theme import COLORS
 @dataclass
 class _RasterLayer:
     layer: SurfaceLayer
-    artist: Poly3DCollection
+    artist: Poly3DCollection | Line3DCollection
     faces: np.ndarray
     colors: np.ndarray
     limits: tuple[float, float]
@@ -90,20 +90,25 @@ class SurfaceCanvas(FigureCanvasQTAgg):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: Geometry3D, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
     def _create_layer(self, layer):
-        vertices, triangles = triangulate_surface(layer.mesh)
-        if isinstance(layer.mesh, VolumeMesh):
+        vertices, triangles = geometry_arrays(layer.mesh)
+        curve = isinstance(layer.mesh, ParametricMesh) and layer.mesh.kind == "curve"
+        if not isinstance(layer.mesh, SurfaceMesh):
             faces = vertices[triangles]
         else:
             pairs = triangles.reshape(-1, 2, 3)
             faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
         lo, hi = fit_surface_z_limits(vertices)
         colors = self.palette((faces[:, :, 2].mean(axis=1) - lo) / (hi - lo))
-        artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
+        artist = (
+            Line3DCollection(faces, linewidths=2, axlim_clip=True)
+            if curve
+            else Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
+        )
         self.axes.add_collection3d(artist)
         return _RasterLayer(layer, artist, faces, colors, (lo, hi))
 
@@ -129,7 +134,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
             if updated.get(key) is not previous:
                 previous.artist.remove()
         self._layers = updated
-        self._equal_scale = any(isinstance(layer.mesh, VolumeMesh) for layer in layers)
+        self._equal_scale = any(not isinstance(layer.mesh, SurfaceMesh) for layer in layers)
         if layers:
             x0, x1, y0, y1 = layers[0].mesh.bounds
             self.axes.set_xlim(x0, x1)
@@ -147,7 +152,15 @@ class SurfaceCanvas(FigureCanvasQTAgg):
         layer = state.layer
         artist = state.artist
         artist.set_visible(layer.visible)
-        if layer.wireframe:
+        if isinstance(layer.mesh, ParametricMesh) and layer.mesh.kind == "curve":
+            colors = (
+                np.tile(to_rgba(layer.color), (len(state.faces), 1))
+                if layer.color
+                else state.colors.copy()
+            )
+            colors[:, 3] = layer.opacity
+            artist.set_color(colors)
+        elif layer.wireframe:
             artist.set_facecolor((0, 0, 0, 0))
             artist.set_edgecolor(to_rgba(layer.color or COLORS["accent"], layer.opacity))
         else:
