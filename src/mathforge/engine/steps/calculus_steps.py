@@ -1,6 +1,9 @@
 """Build explanations only for supported, successfully verified calculus results."""
 
-from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, Pow, S, Symbol, cancel, radsimp
+from sympy import (
+    Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, Pow, S, Symbol, cancel, radsimp,
+)
+from sympy.calculus.util import continuous_domain
 
 from mathforge.engine.calculus import _target
 from mathforge.engine.functions import parse_function, real_continuous_on_interval
@@ -140,12 +143,19 @@ def explain_calculus(request, exact, status, note):
                                 )
                                 continue
                 if request.operation == "limit" and point.is_finite is True:
-                    rationalized = cancel(radsimp(f)) if any(p.exp == S.Half for p in f.atoms(Pow)) else f
+                    rationalized = f
+                    if any(p.exp == S.Half for p in f.atoms(Pow)):
+                        rationalized = cancel(radsimp(f))
+                        if rationalized == f:
+                            n, d = f.as_numer_denom()
+                            if n.is_Add and len(n.args) == 2:
+                                a, b = n.args
+                                conjugate = a - b
+                                if conjugate != 0:
+                                    rationalized = cancel((a**2 - b**2) / (d * conjugate))
                     if rationalized != f and equivalent(rationalized, f):
                         edge = point + (S.One if side == "+" else -S.One) / 16
                         interval = Interval(min(point, edge), max(point, edge))
-                        from sympy.calculus.util import continuous_domain
-
                         if interval.is_subset(continuous_domain(rationalized, x, S.Reals)) is True:
                             value = rationalized.subs(x, point)
                             if value.is_finite is True and equivalent(value, exact):
@@ -174,9 +184,11 @@ def explain_calculus(request, exact, status, note):
                         ratio = pn.LC() / pd.LC()
                         if delta > 0:
                             sign = ratio * (-1 if point == S.NegativeInfinity and delta % 2 else 1)
-                            value = S.Infinity if sign.is_positive else (
-                                S.NegativeInfinity if sign.is_negative else None
-                            )
+                            value = None
+                            if sign.is_positive:
+                                value = S.Infinity
+                            elif sign.is_negative:
+                                value = S.NegativeInfinity
                         else:
                             value = ratio if delta == 0 else S.Zero
                         if value is not None and equivalent(value, exact):
