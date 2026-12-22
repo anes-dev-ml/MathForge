@@ -1,6 +1,6 @@
 """Build explanations only for supported, successfully verified calculus results."""
 
-from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, S, Symbol
+from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, S, Symbol, cancel
 
 from mathforge.engine.calculus import _target
 from mathforge.engine.functions import parse_function, real_continuous_on_interval
@@ -21,8 +21,16 @@ def explain_calculus(request, exact, status, note):
         builder.check(f)
         if request.operation in ("derivative", "derivative_at"):
             value = f
-            for _ in range(request.order):
+            for order in range(1, request.order + 1):
                 value = differentiate(value, x, builder)
+                if request.order > 1:
+                    builder.add(
+                        "derivative_order",
+                        f"Derivative of order {order}",
+                        "Differentiate the preceding derivative to obtain this order.",
+                        Derivative(f, (x, order), evaluate=False),
+                        value,
+                    )
             if request.operation == "derivative_at":
                 point = _target(request.point, infinity=False)
                 substituted = value.subs(x, point)
@@ -30,7 +38,7 @@ def explain_calculus(request, exact, status, note):
                     "evaluate_derivative",
                     "Evaluate at the point",
                     f"Substitute {x} = {point}. The solver checked the ordinary derivative.",
-                    Derivative(f, x, evaluate=False).subs(x, point),
+                    Derivative(f, (x, request.order), evaluate=False).subs(x, point),
                     substituted,
                 )
                 value = substituted
@@ -108,6 +116,29 @@ def explain_calculus(request, exact, status, note):
                             continue
                 if domain_approach(parsed, x, point, side) is not True:
                     raise UnsupportedStep("Could not verify a real approach domain for L'Hôpital.")
+                if request.operation == "limit" and point.is_finite is True:
+                    numerator, denominator = f.as_numer_denom()
+                    if numerator.is_polynomial(x) and denominator.is_polynomial(x):
+                        reduced = cancel(f)
+                        if reduced != f and equivalent(reduced, f):
+                            value = reduced.subs(x, point)
+                            if value.is_finite is True and equivalent(value, exact):
+                                builder.add(
+                                    "cancel_limit",
+                                    "Cancel common polynomial factors",
+                                    "The expressions agree on the verified punctured approach "
+                                    "domain; the original point need not be defined.",
+                                    Limit(f, x, point, dir=side),
+                                    Limit(reduced, x, point, dir=side),
+                                )
+                                builder.add(
+                                    "continuous_limit",
+                                    "Evaluate the reduced rational function",
+                                    "The reduced denominator is nonzero at the approach point.",
+                                    Limit(reduced, x, point, dir=side),
+                                    value,
+                                )
+                                continue
                 trace = []
                 checked = lhopital_limit(f, x, point, side, trace=trace)
                 if checked is None or not equivalent(checked[0], exact):
