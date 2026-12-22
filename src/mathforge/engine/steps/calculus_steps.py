@@ -10,6 +10,7 @@ from sympy import (
     Poly,
     Pow,
     S,
+    Subs,
     Symbol,
     cancel,
     radsimp,
@@ -97,6 +98,14 @@ def explain_calculus(request, exact, status, note):
                 if not equivalent(evaluated, exact):
                     raise UnsupportedStep(
                         "The evaluated primitive differs from the definite integral."
+                    )
+                for label, bound in (("upper", b), ("lower", a)):
+                    builder.add(
+                        f"integral_{label}_bound",
+                        f"Evaluate the {label} bound",
+                        f"Substitute {x} = {bound} into the antiderivative.",
+                        Subs(value, x, bound),
+                        value.subs(x, bound),
                     )
                 builder.add(
                     "fundamental_theorem",

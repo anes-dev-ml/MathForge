@@ -135,7 +135,8 @@ Supported examples:
 - Derivatives: `x^2*sin(x)`, `sin(x^2)`, `x/(1+x^2)`, including higher orders
   and derivatives at a point.
 - Integrals: `x*exp(2*x)`, `2*x*cos(x^2)`, `1/(x*(x+1))`, elementary rules,
-  substitutions, rewrites, parts and supported definite integrals.
+  substitutions, rewrites, parts (including checked cyclic cases such as
+  `exp(x)*sin(x)`) and supported definite integrals with bound evaluations.
 - Limits: direct substitution or checked L’Hôpital applications, e.g. `sin(x)/x`
   at 0 or `(exp(x)-1-x)/x^2` at 0.
 - Equations: linear/quadratic real or complex polynomial roots and low-degree
