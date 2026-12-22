@@ -45,6 +45,11 @@ from mathforge.application.protocol import (
         ("sin(x)^2", Op.ANTIDERIVATIVE, {}, "RewriteRule"),
         ("x^2", Op.DEFINITE_INTEGRAL, {"lower": "3", "upper": "1"}, "fundamental_theorem"),
         ("sin(x)", Op.LIMIT, {"point": "0"}, "continuous_limit"),
+        ("(sqrt(x+1)-1)/x", Op.LIMIT, {"point": "0"}, "rationalize_limit"),
+        ("(x^2+1)/(sqrt(x^2+1)+1)", Op.LIMIT, {"point": "0"}, "continuous_limit"),
+        ("x^3/(1+x^2)", Op.LIMIT, {"point": "oo"}, "dominant_terms"),
+        ("x^3/(1+x^2)", Op.LIMIT, {"point": "-oo"}, "dominant_terms"),
+        ("-x^4/(1+x^2)", Op.LIMIT, {"point": "-oo"}, "dominant_terms"),
         ("sin(x)/x", Op.LIMIT_LHOPITAL, {"point": "0"}, "lhopital"),
         ("(exp(x)-1-x)/x^2", Op.LIMIT, {"point": "0"}, "lhopital"),
         ("2*x+3=7", Op.SOLVE, {}, "divide"),
@@ -131,3 +136,12 @@ def test_higher_order_derivative_at_preserves_existing_restriction():
     plain = calculate(request)
     assert plain.status.value == "invalid"
     assert calculate(replace(request, explain=True)) == plain
+
+
+def test_protocol_rejects_complete_derivation_for_unsigned_divergence():
+    result = calculate(CalculationRequest("x^3/(1+x^2)", Op.LIMIT, point="oo", explain=True))
+    assert result.status.value == "divergent"
+    assert result.text == "oo"
+    assert decode_result(encode_result(result)) == result
+    with pytest.raises(ProtocolError):
+        encode_result(replace(result, text="zoo"))
