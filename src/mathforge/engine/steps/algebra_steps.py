@@ -1,6 +1,6 @@
 """Verified educational steps for bounded algebra operations."""
 
-from sympy import Symbol, factor, factor_terms
+from sympy import Subs, Symbol, factor, factor_terms
 
 from mathforge.engine.algebra import parse_polynomial, parse_rational
 from mathforge.engine.steps.models import Builder, Derivation, UnsupportedStep, equivalent
@@ -58,7 +58,7 @@ def explain_algebra(request, exact, note):
                     "evaluate_substitution",
                     "Evaluate the polynomial",
                     "Combine terms after substitution.",
-                    expanded.subs(variable, number, simultaneous=True),
+                    Subs(expanded, variable, number),
                     value,
                 )
             elif request.operation == "factor":

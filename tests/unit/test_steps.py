@@ -86,6 +86,33 @@ def test_complete_explanation_does_not_change_answer(expression, op, fields, rul
     assert decode_request(encode_request(replace(request, explain=True))).explain
 
 
+def test_substitution_shows_the_expression_before_evaluation():
+    request = CalculationRequest("x^2+y", Op.SUBSTITUTE, point="2", explain=True)
+    result = calculate(request)
+    step = next(s for s in result.derivation.steps if s.rule == "evaluate_substitution")
+    assert "Subs(x**2 + y, x, 2)" in step.text
+    assert step.text.endswith("= y + 4")
+
+
+def test_rational_equation_steps_reject_an_excluded_root():
+    request = CalculationRequest("(x^2-1)/(x-1)=2", Op.SOLVE_RATIONAL, explain=True)
+    result = calculate(request)
+    assert result.text == "EmptySet"
+    assert result.derivation.status == "complete"
+    rules = {step.rule for step in result.derivation.steps}
+    assert {"domain", "excluded_root", "solution_set"} <= rules
+
+
+def test_improper_integral_is_not_given_a_false_fundamental_theorem_step():
+    request = CalculationRequest("1/x", Op.DEFINITE_INTEGRAL, lower="-1", upper="1")
+    plain = calculate(request)
+    explained = calculate(replace(request, explain=True))
+    assert plain.status.value == "unevaluated"
+    assert explained.derivation.status == "unsupported"
+    assert not explained.derivation.steps
+    assert replace(explained, derivation=None) == plain
+
+
 @pytest.mark.parametrize(
     ("expression", "op", "fields"),
     [

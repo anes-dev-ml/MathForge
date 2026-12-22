@@ -1,5 +1,7 @@
 """Lazy, keyboard-accessible step presentation with a plain-text fallback."""
 
+from math import ceil
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -25,6 +28,7 @@ class StepViewer(QFrame):
         self.setObjectName("card")
         self._derivation = None
         self._rendered_index = -1
+        self._has_formula = False
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         title = QLabel("Solution steps")
@@ -39,6 +43,11 @@ class StepViewer(QFrame):
         self.copy = QPushButton("Copy steps")
         self.copy.clicked.connect(self._copy_steps)
         controls.addWidget(self.copy)
+        self.text_toggle = QPushButton("Show text")
+        self.text_toggle.setCheckable(True)
+        self.text_toggle.setToolTip("Show selectable plain text for the current formula")
+        self.text_toggle.toggled.connect(self._update_text_visibility)
+        controls.addWidget(self.text_toggle)
         self.close_button = QPushButton("Hide")
         self.close_button.clicked.connect(self.hide)
         controls.addWidget(self.close_button)
@@ -73,13 +82,21 @@ class StepViewer(QFrame):
         body.addWidget(self.explanation)
         self.formula = QLabel()
         self.formula.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.formula.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        body.addWidget(self.formula)
+        self.formula_scroll = QScrollArea()
+        self.formula_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.formula_scroll.setWidgetResizable(True)
+        self.formula_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.formula_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.formula_scroll.setWidget(self.formula)
+        body.addWidget(self.formula_scroll)
         self.text = QPlainTextEdit()
+        self.text.setObjectName("stepText")
         self.text.setReadOnly(True)
         self.text.setAccessibleName("Step expression in text")
-        self.text.setFixedHeight(76)
-        self.text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        font.setPointSize(12)
+        self.text.setFont(font)
         body.addWidget(self.text)
         layout.addWidget(self.content)
         self.hide()
@@ -87,9 +104,11 @@ class StepViewer(QFrame):
     def reset(self):
         self._derivation = None
         self._rendered_index = -1
+        self._has_formula = False
         self.selector.clear()
         self.formula.clear()
         self.text.clear()
+        self.text_toggle.setChecked(False)
         self.explanation.clear()
         self.hide()
 
@@ -101,6 +120,7 @@ class StepViewer(QFrame):
         self.content.setVisible(has_steps)
         self.level.setEnabled(has_steps)
         self.copy.setEnabled(has_steps)
+        self.text_toggle.setVisible(False)
         for i, step in enumerate(derivation.steps, 1):
             self.selector.addItem(f"{i}. " + "  " * step.depth + step.title)
         self._refresh()
@@ -118,14 +138,33 @@ class StepViewer(QFrame):
         if index != self._rendered_index:
             pixmap = render_math(step.formula)
             self.formula.clear()
-            if pixmap is not None and pixmap.deviceIndependentSize().width() > 520:
+            if pixmap is not None and (
+                pixmap.deviceIndependentSize().width() > 520
+                or pixmap.deviceIndependentSize().height() > 180
+            ):
                 pixmap = None  # Keep long mathematics selectable instead of stretching the page.
-            self.formula.setVisible(pixmap is not None)
+            self.formula_scroll.setVisible(pixmap is not None)
             if pixmap is not None:
                 self.formula.setPixmap(pixmap)
+                self.formula.setMinimumSize(
+                    ceil(pixmap.deviceIndependentSize().width()),
+                    ceil(pixmap.deviceIndependentSize().height()),
+                )
+                self.formula_scroll.setFixedHeight(
+                    ceil(pixmap.deviceIndependentSize().height()) + 24
+                )
             self.text.setPlainText(step.text)
-            self.text.setFixedHeight(min(240, max(76, 24 * len(step.text.splitlines()) + 12)))
+            lines = max(1, len(step.text.splitlines()))
+            height = self.text.fontMetrics().lineSpacing() * lines + 32
+            self.text.setFixedHeight(min(280, max(64, height)))
+            self._has_formula = pixmap is not None
+            self.text_toggle.setVisible(pixmap is not None)
+            self._update_text_visibility()
             self._rendered_index = index
+
+    def _update_text_visibility(self, *_):
+        self.text.setVisible(not self._has_formula or self.text_toggle.isChecked())
+        self.text_toggle.setText("Hide text" if self.text_toggle.isChecked() else "Show text")
 
     def _copy_steps(self):
         if self._derivation:

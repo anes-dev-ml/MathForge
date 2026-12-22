@@ -298,7 +298,8 @@ def stylesheet() -> str:
     QScrollArea#mathView QWidget {{
         background: {COLORS["input"]};
     }}
-    QPlainTextEdit#resultOutput, QPlainTextEdit#libraryDetails, QPlainTextEdit#systemInput {{
+    QPlainTextEdit#resultOutput, QPlainTextEdit#libraryDetails, QPlainTextEdit#systemInput,
+    QPlainTextEdit#stepText {{
         background: {COLORS["input"]};
         color: {COLORS["text"]};
         border: 1px solid {COLORS["border"]};

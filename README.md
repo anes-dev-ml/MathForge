@@ -125,8 +125,9 @@ Open **Calculus** and select the operation with its relevant parameters.
 After calculating an exact or supported conditional result, click **Show steps**.
 The separate, cancellable worker generates a checked explanation without changing
 the answer or creating a second history entry. Use Previous/Next or the step
-selector, choose Concise or Detailed, and copy the derivation. Long formulas or
-matrices use a selectable text fallback.
+selector, choose Concise or Detailed, and copy the derivation. Choose **Show text**
+for a selectable version of a rendered formula. Long formulas or matrices use
+a readable, scrollable text fallback automatically.
 
 Supported examples:
 
