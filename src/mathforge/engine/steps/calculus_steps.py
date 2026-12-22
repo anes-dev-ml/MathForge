@@ -26,7 +26,12 @@ from mathforge.engine.steps.models import Builder, Derivation, UnsupportedStep, 
 
 def explain_calculus(request, exact, status, note):
     builder = Builder()
-    if status not in ("exact", "conditional"):
+    signed_infinite_limit = (
+        request.operation == "limit"
+        and status == "divergent"
+        and exact in (S.Infinity, S.NegativeInfinity)
+    )
+    if status not in ("exact", "conditional") and not signed_infinite_limit:
         return Derivation("unsupported", note="No verified exact derivation for this result.")
     try:
         x = Symbol(request.variable, real=True)
