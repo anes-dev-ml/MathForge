@@ -13,6 +13,11 @@ MAX_STEP_OPS = 160
 
 SUPPORTED_OPERATIONS = frozenset(
     {
+        "simplify",
+        "expand",
+        "factor",
+        "cancel_rational",
+        "substitute",
         "derivative",
         "derivative_at",
         "antiderivative",
