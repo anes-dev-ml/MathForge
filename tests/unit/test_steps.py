@@ -136,3 +136,12 @@ def test_higher_order_derivative_at_preserves_existing_restriction():
     plain = calculate(request)
     assert plain.status.value == "invalid"
     assert calculate(replace(request, explain=True)) == plain
+
+
+def test_protocol_rejects_complete_derivation_for_unsigned_divergence():
+    result = calculate(CalculationRequest("x^3/(1+x^2)", Op.LIMIT, point="oo", explain=True))
+    assert result.status.value == "divergent"
+    assert result.text == "oo"
+    assert decode_result(encode_result(result)) == result
+    with pytest.raises(ProtocolError):
+        encode_result(replace(result, text="zoo"))
