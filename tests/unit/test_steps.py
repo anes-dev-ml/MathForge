@@ -25,6 +25,11 @@ from mathforge.application.protocol import (
 @pytest.mark.parametrize(
     ("expression", "op", "fields", "rule"),
     [
+        ("(x+2)^2", Op.EXPAND, {}, "collect_terms"),
+        ("x^2-9", Op.FACTOR, {}, "factor_polynomial"),
+        ("2*x+4", Op.SIMPLIFY, {}, "common_factor"),
+        ("(x^2-1)/(x-1)", Op.CANCEL_RATIONAL, {}, "domain"),
+        ("x^2+y", Op.SUBSTITUTE, {"point": "2"}, "evaluate_substitution"),
         ("x^2*sin(x)", Op.DERIVATIVE, {}, "product"),
         ("sin(x^2)", Op.DERIVATIVE, {}, "chain"),
         ("(1+x^2)^x", Op.DERIVATIVE, {}, "logarithmic_power"),

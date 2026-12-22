@@ -421,6 +421,10 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                     from mathforge.engine.steps.row_reduction import explain_rows
 
                     derivation = explain_rows(request, exact, note)
+                elif request.operation.value in {op.value for op in AlgebraOperation}:
+                    from mathforge.engine.steps.algebra_steps import explain_algebra
+
+                    derivation = explain_algebra(request, exact, note)
                 else:
                     from mathforge.engine.steps.calculus_steps import explain_calculus
 
