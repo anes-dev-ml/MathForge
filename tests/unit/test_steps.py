@@ -27,6 +27,9 @@ from mathforge.application.protocol import (
     [
         ("x^2*sin(x)", Op.DERIVATIVE, {}, "product"),
         ("sin(x^2)", Op.DERIVATIVE, {}, "chain"),
+        ("(1+x^2)^x", Op.DERIVATIVE, {}, "logarithmic_power"),
+        ("(3*x^2+1)/(2*x^2+4)", Op.LIMIT, {"point": "oo"}, "dominant_terms"),
+        ("x/(1+x^2)", Op.LIMIT, {"point": "-oo"}, "dominant_terms"),
         ("x/(1+x^2)", Op.DERIVATIVE, {}, "quotient"),
         ("3*x^4", Op.DERIVATIVE, {"order": 2}, "derivative_order"),
         ("(x^2-1)/(x-1)", Op.LIMIT, {"point": "1"}, "cancel_limit"),
