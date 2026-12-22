@@ -10,7 +10,7 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 from mathforge.ui.surface_geometry import fit_surface_z_limits, triangulate_surface
 from mathforge.ui.surface_renderer import SurfaceLayer
 from mathforge.ui.theme import COLORS
@@ -47,6 +47,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
         self._overlay = None
         self._zoom = 1.0
         self._fit_z = (-1.0, 1.0)
+        self._equal_scale = False
         self.mpl_connect("scroll_event", lambda e: self.zoom(1.12 if e.step > 0 else 1 / 1.12))
         self.reset_camera()
 
@@ -57,13 +58,22 @@ class SurfaceCanvas(FigureCanvasQTAgg):
     def reset_camera(self):
         self._zoom = 1.0
         self.axes.view_init(elev=27, azim=-55)
-        self.axes.set_box_aspect((1, 1, 0.8), zoom=self._zoom)
+        self._apply_aspect()
         self.draw_idle()
 
     def zoom(self, factor):
         self._zoom = min(1.8, max(0.5, self._zoom * factor))
-        self.axes.set_box_aspect((1, 1, 0.8), zoom=self._zoom)
+        self._apply_aspect()
         self.draw_idle()
+
+    def _apply_aspect(self):
+        aspect = (1, 1, 0.8)
+        if self._equal_scale:
+            aspect = tuple(
+                hi - lo
+                for lo, hi in (self.axes.get_xlim(), self.axes.get_ylim(), self.axes.get_zlim())
+            )
+        self.axes.set_box_aspect(aspect, zoom=self._zoom)
 
     @property
     def _first(self):
@@ -80,14 +90,17 @@ class SurfaceCanvas(FigureCanvasQTAgg):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
     def _create_layer(self, layer):
         vertices, triangles = triangulate_surface(layer.mesh)
-        pairs = triangles.reshape(-1, 2, 3)
-        faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
+        if isinstance(layer.mesh, VolumeMesh):
+            faces = vertices[triangles]
+        else:
+            pairs = triangles.reshape(-1, 2, 3)
+            faces = vertices[np.column_stack((pairs[:, 0, :], pairs[:, 1, 2]))]
         lo, hi = fit_surface_z_limits(vertices)
         colors = self.palette((faces[:, :, 2].mean(axis=1) - lo) / (hi - lo))
         artist = Poly3DCollection(faces, linewidths=0.35, axlim_clip=True)
@@ -116,6 +129,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
             if updated.get(key) is not previous:
                 previous.artist.remove()
         self._layers = updated
+        self._equal_scale = any(isinstance(layer.mesh, VolumeMesh) for layer in layers)
         if layers:
             x0, x1, y0, y1 = layers[0].mesh.bounds
             self.axes.set_xlim(x0, x1)
@@ -125,6 +139,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
             self._fit_z = (min(lo for lo, _ in visible), max(hi for _, hi in visible))
             if fit:
                 self.axes.set_zlim(*self._fit_z)
+        self._apply_aspect()
         self.draw_idle()
 
     @staticmethod
@@ -174,6 +189,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
     def set_z_limits(self, lower: float, upper: float) -> None:
         validate_y_viewport(lower, upper)
         self.axes.set_zlim(lower, upper)
+        self._apply_aspect()
         self.draw_idle()
 
     def fit_z(self):

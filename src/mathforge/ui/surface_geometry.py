@@ -3,12 +3,14 @@
 import numpy as np
 
 from mathforge.engine.graphing import MAX_Y, validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 
 
 def triangulate_surface(
-    mesh: SurfaceMesh,
+    mesh: SurfaceMesh | VolumeMesh,
 ) -> tuple[np.ndarray, np.ndarray]:
+    if isinstance(mesh, VolumeMesh):
+        return np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.uint32)
     z = np.asarray(mesh.values, dtype=np.float64)
     cells = np.asarray(mesh.cells, dtype=bool)
 
@@ -82,10 +84,21 @@ def clip_surface_faces(
     return np.ascontiguousarray(pairs[visible].reshape(-1, 3))
 
 
+def surface_display_spans(bounds, z_limits, *, equal_scale=False):
+    if not equal_scale:
+        return np.array((10.0, 10.0, 8.0))
+    x0, x1, y0, y1 = bounds
+    z0, z1 = z_limits
+    spans = np.array((x1 - x0, y1 - y0, z1 - z0), dtype=float)
+    return 10 * spans / spans.max()
+
+
 def normalize_surface_vertices(
     vertices: np.ndarray,
     bounds: tuple[float, float, float, float],
     z_limits: tuple[float, float] | None = None,
+    *,
+    equal_scale=False,
 ) -> np.ndarray:
     """Map world coordinates to a 10 × 10 × 8 display box.
 
@@ -99,7 +112,8 @@ def normalize_surface_vertices(
     spans = np.array([x1 - x0, y1 - y0, z1 - z0], dtype=np.float64)
     if not np.isfinite(spans).all() or np.any(spans <= 0):
         raise ValueError("Surface bounds must be finite and increasing.")
-    normalized = ((vertices - lower) / spans - 0.5) * (10, 10, 8)
+    display_spans = surface_display_spans(bounds, (z0, z1), equal_scale=equal_scale)
+    normalized = ((vertices - lower) / spans - 0.5) * display_spans
     return np.ascontiguousarray(normalized, dtype=np.float32)
 
 
@@ -109,4 +123,17 @@ def quad_wire_edges(faces: np.ndarray) -> np.ndarray:
     a, b, c = pairs[:, 0].T
     d = pairs[:, 1, 2]
     edges = np.stack((a, b, b, c, c, d, d, a), axis=1).reshape(-1, 2)
+    return np.ascontiguousarray(np.unique(np.sort(edges, axis=1), axis=0), dtype=np.uint32)
+
+
+def clip_triangle_faces(vertices, faces, limits):
+    """Keep triangles wholly inside the display Z range."""
+    lower, upper = limits
+    validate_y_viewport(lower, upper)
+    heights = vertices[faces, 2]
+    return np.ascontiguousarray(faces[np.all((heights >= lower) & (heights <= upper), axis=1)])
+
+
+def triangle_wire_edges(faces):
+    edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
     return np.ascontiguousarray(np.unique(np.sort(edges, axis=1), axis=0), dtype=np.uint32)

@@ -8,8 +8,15 @@ from OpenGL.GL import GL_RENDERER, glGetString
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
-from mathforge.engine.surface_analysis import surface_intersection
-from mathforge.engine.surfaces import SURFACE_SIZE, SURFACE_SIZES, sample_surface
+from mathforge.engine.surface_analysis import surface_intersection, surface_section
+from mathforge.engine.surfaces import (
+    SURFACE_SIZE,
+    SURFACE_SIZES,
+    VolumeMesh,
+    is_implicit_surface,
+    sample_surface,
+)
+from mathforge.engine.volume_surfaces import sample_volume_surface
 from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
 from mathforge.ui.surface_renderer import SurfaceLayer
 
@@ -21,7 +28,7 @@ def main():
         "--extra-expression",
         action="append",
         default=[],
-        help="Additional explicit surface (repeat up to three times).",
+        help="Additional explicit or implicit surface (repeat up to three times).",
     )
     parser.add_argument("--size", type=int, choices=SURFACE_SIZES, default=SURFACE_SIZE)
     parser.add_argument("--wireframe", action="store_true")
@@ -30,6 +37,8 @@ def main():
         action="store_true",
         help="Highlight the crossing of the first two sampled surfaces.",
     )
+    parser.add_argument("--volume-z", nargs=2, type=float, default=(-5, 5))
+    parser.add_argument("--section-z", type=float, help="Highlight first surface at z=value.")
     parser.add_argument("--interactive", action="store_true")
     args = parser.parse_args()
 
@@ -38,9 +47,17 @@ def main():
         parser.error("Use at most four surfaces.")
     if args.intersection and len(expressions) < 2:
         parser.error("Intersection needs two surfaces.")
+    implicit = [is_implicit_surface(expression) for expression in expressions]
+    if args.intersection and any(implicit[:2]):
+        parser.error("Pairwise intersections currently require two explicit surfaces.")
+    if args.intersection and args.section_z is not None:
+        parser.error("Choose one analysis overlay.")
     sample_start = perf_counter()
     meshes = [
-        sample_surface(expression, -5, 5, -5, 5, size=args.size) for expression in expressions
+        sample_volume_surface(expression, (-5, 5, -5, 5), args.volume_z, size=args.size)
+        if volume
+        else sample_surface(expression, -5, 5, -5, 5, size=args.size)
+        for expression, volume in zip(expressions, implicit, strict=True)
     ]
     sample_ms = (perf_counter() - sample_start) * 1000
     app = QApplication([])
@@ -66,6 +83,15 @@ def main():
         analysis_ms = (perf_counter() - analysis_start) * 1000
         segments = len(result.segments)
 
+    section_ms = 0.0
+    section_segments = 0
+    if args.section_z is not None:
+        start_section = perf_counter()
+        result = surface_section(meshes[0], "z", args.section_z)
+        view.set_overlay(result.segments)
+        section_ms = (perf_counter() - start_section) * 1000
+        section_segments = len(result.segments)
+
     frames = 0
     start = None
     timer = QTimer()
@@ -87,12 +113,27 @@ def main():
                         "expressions": expressions,
                         "surfaces": len(meshes),
                         "resolution": args.size,
-                        "vertices": len(meshes) * args.size**2,
-                        "valid_cells": sum(sum(sum(row) for row in mesh.cells) for mesh in meshes),
+                        "vertices": sum(
+                            len(m.vertices) if isinstance(m, VolumeMesh) else args.size**2
+                            for m in meshes
+                        ),
+                        "valid_cells": sum(
+                            sum(sum(row) for row in m.cells)
+                            for m in meshes
+                            if not isinstance(m, VolumeMesh)
+                        ),
+                        "implicit_triangles": sum(
+                            len(m.faces) for m in meshes if isinstance(m, VolumeMesh)
+                        ),
+                        "implicit_resolutions": [
+                            m.resolution for m in meshes if isinstance(m, VolumeMesh)
+                        ],
                         "sample_ms": round(sample_ms, 2),
                         "scene_setup_ms": round(scene_ms, 2),
                         "intersection_segments": segments,
                         "intersection_setup_ms": round(analysis_ms, 2),
+                        "section_segments": section_segments,
+                        "section_setup_ms": round(section_ms, 2),
                         "duration_seconds": round(elapsed, 2),
                         "completed_frames": frames,
                         "fps": round(frames / elapsed, 2),

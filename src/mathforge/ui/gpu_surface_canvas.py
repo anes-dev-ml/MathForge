@@ -9,13 +9,15 @@ from PySide6.QtGui import QColor, QPainter, QVector3D
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh
+from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
 from mathforge.ui.surface_axes import build_surface_axes, paint_axis_labels
 from mathforge.ui.surface_geometry import (
     clip_surface_faces,
+    clip_triangle_faces,
     fit_surface_z_limits,
     normalize_surface_vertices,
     quad_wire_edges,
+    triangle_wire_edges,
     triangulate_surface,
 )
 from mathforge.ui.surface_renderer import SurfaceLayer
@@ -76,11 +78,14 @@ class GpuSurfaceCanvas(GLViewWidget):
         self._axis_bounds = (-5.0, 5.0, -5.0, 5.0)
         self._fit_z = self._z_limits = (-1.0, 1.0)
         self._failed = False
+        self._equal_scale = False
         self._context_check = QTimer(self)
         self._context_check.setSingleShot(True)
         self._context_check.timeout.connect(self._check_context)
 
-        self.axis_layout = build_surface_axes(self._axis_bounds, self._z_limits)
+        self.axis_layout = build_surface_axes(
+            self._axis_bounds, self._z_limits, equal_scale=self._equal_scale
+        )
         self.grid = _SurfaceLineItem(
             self._report_failure,
             pos=self.axis_layout.grid,
@@ -216,7 +221,7 @@ class GpuSurfaceCanvas(GLViewWidget):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
@@ -243,20 +248,23 @@ class GpuSurfaceCanvas(GLViewWidget):
             if updated.get(key) is not old:
                 self._remove(old)
         self._layers = updated
-        old_axes = (self._axis_bounds, self._z_limits)
+        old_axes = (self._axis_bounds, self._z_limits, self._equal_scale)
         self._axis_bounds = bounds
+        self._equal_scale = any(isinstance(layer.mesh, VolumeMesh) for layer in layers)
         visible = [state.limits for state in updated.values() if state.layer.visible]
         if visible:
             self._fit_z = (min(lo for lo, _ in visible), max(hi for _, hi in visible))
         if fit and visible:
             self._z_limits = self._fit_z
-        if old_axes != (self._axis_bounds, self._z_limits):
+        if old_axes != (self._axis_bounds, self._z_limits, self._equal_scale):
             self._update_axes()
         self._update_geometry()
         self.update()
 
     def _update_axes(self):
-        self.axis_layout = build_surface_axes(self._axis_bounds, self._z_limits)
+        self.axis_layout = build_surface_axes(
+            self._axis_bounds, self._z_limits, equal_scale=self._equal_scale
+        )
         self.grid.setData(pos=self.axis_layout.grid)
         self.axes_lines.setData(pos=self.axis_layout.lines)
 
@@ -290,26 +298,33 @@ class GpuSurfaceCanvas(GLViewWidget):
         visible = segments[np.all((segments[:, :, 2] >= lo) & (segments[:, :, 2] <= hi), axis=1)]
         if len(visible):
             points = normalize_surface_vertices(
-                visible.reshape(-1, 3), self._axis_bounds, self._z_limits
+                visible.reshape(-1, 3),
+                self._axis_bounds,
+                self._z_limits,
+                equal_scale=self._equal_scale,
             )
             self._overlay.setData(pos=points)
         self._overlay.setVisible(bool(len(visible)))
 
     def _update_layer(self, state):
         layer = state.layer
-        coordinates = (self._axis_bounds, self._z_limits)
+        coordinates = (self._axis_bounds, self._z_limits, self._equal_scale)
         if state.coordinates == coordinates:
             self._apply_style(state)
             return
         state.coordinates = coordinates
-        visible = clip_surface_faces(state.vertices, state.faces, self._z_limits)
+        implicit = isinstance(layer.mesh, VolumeMesh)
+        clip = clip_triangle_faces if implicit else clip_surface_faces
+        visible = clip(state.vertices, state.faces, self._z_limits)
         state.has_cells = bool(len(visible))
         if not state.has_cells:
             self._apply_style(state)
             return
-        display = normalize_surface_vertices(state.vertices, self._axis_bounds, self._z_limits)
+        display = normalize_surface_vertices(
+            state.vertices, self._axis_bounds, self._z_limits, equal_scale=self._equal_scale
+        )
         data = dict(vertexes=display, faces=visible, vertexColors=self._layer_colors(state))
-        edges = quad_wire_edges(visible)
+        edges = triangle_wire_edges(visible) if implicit else quad_wire_edges(visible)
         wire_positions = np.ascontiguousarray(display[edges].reshape(-1, 3))
         color = QColor(layer.color or COLORS["accent"])
         color.setAlphaF(layer.opacity)

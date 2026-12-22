@@ -7,6 +7,7 @@ import numpy as np
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QMatrix4x4, QPainter, QVector4D
 
+from mathforge.ui.surface_geometry import surface_display_spans
 from mathforge.ui.theme import COLORS
 
 
@@ -64,7 +65,10 @@ def world_ticks(lower: float, upper: float, half_width: float) -> tuple[AxisTick
 
 
 def build_surface_axes(
-    bounds: tuple[float, float, float, float], z_limits: tuple[float, float]
+    bounds: tuple[float, float, float, float],
+    z_limits: tuple[float, float],
+    *,
+    equal_scale=False,
 ) -> SurfaceAxes:
     """Build a three-sided coordinate grid, ticks and labels in display units."""
     x0, x1, y0, y1 = bounds
@@ -98,9 +102,17 @@ def build_surface_axes(
         lines.extend(((-5, -5, z), (-5.18, -5.18, z)))
         labels.append(AxisLabel((-5.48, -5.48, z), tick.text))
 
+    scale = surface_display_spans(bounds, z_limits, equal_scale=equal_scale) / (10, 10, 8)
+    if equal_scale:
+        labels = [
+            AxisLabel(
+                tuple(float(v) for v in np.asarray(label.position) * scale), label.text, label.title
+            )
+            for label in labels
+        ]
     return SurfaceAxes(
-        np.asarray(grid, dtype=np.float32).reshape(-1, 3),
-        np.asarray(lines, dtype=np.float32).reshape(-1, 3),
+        np.asarray(np.asarray(grid).reshape(-1, 3) * scale, dtype=np.float32),
+        np.asarray(np.asarray(lines).reshape(-1, 3) * scale, dtype=np.float32),
         tuple(labels),
     )
 

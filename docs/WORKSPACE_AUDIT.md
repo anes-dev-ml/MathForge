@@ -465,3 +465,51 @@ Windows acceptance:
   and x^4+y^4 an inconclusive Hessian test. abs(x) at x=0 is rejected.
 - Check independent parameter values, scene save/restore, and cancellation.
 - Validate both raster and GPU canvases on native Windows.
+
+## 3D graphing — milestone 8D: implicit surfaces
+
+Separate bounded marching tetrahedra extract F(x,y,z)=0 from a shared volume
+grid (33³/49³/65³), using the original restricted AST and interval domain
+guards for crossing cubes. Six conforming tetrahedra per cube, canonical
+edge vertices and consistent face winding allow closed sphere/torus meshes
+without seam cracks. A 28,000 vertex and 50,000 triangle cap bounds complex
+geometry; no new dependencies. Samples and JSON transport run in the existing
+cancellable worker (protocol v24). Existing explicit height geometry retains
+the old resolution and rendering path.
+
+The raster and GPU adapters accept triangle meshes alongside height quads.
+The GPU clips individual triangles rather than paired height triangles.
+Mixed or implicit scenes use equal world-unit scaling for meshes, axes and
+overlays in both renderers; explicit-only aspect behavior is unchanged.
+X/Y/Z sections use the rendered mesh; single-valued probes, general surface
+intersections and explicit symbolic derivatives are not claimed for implicit
+geometry. Sign-change sampling can miss small features, isolated tangencies,
+non-sign-changing level sets, coincident regions and exact boundary contacts.
+This is an approximation, not global continuity certification.
+
+Independent sampling Z bounds default to −5..5; displayed Z remains a camera
+range. Scene documents v15 preserve implicit expressions and their volume
+bounds. Older explicit documents v13/v14 are unchanged.
+
+Local source-only sphere sampling and protocol smoke (one run, not a native
+GPU performance claim):
+- 33³: 2,234 vertices / 4,464 triangles; 25 ms sampling.
+- 49³: 5,210 vertices / 10,416 triangles; 34 ms sampling.
+- 65³: 9,206 vertices / 18,408 triangles; 70 ms sampling, 95 ms encode,
+  30 ms decode, 698 KB response.
+Topology oracles verify Euler characteristics 2 and 0 for closed sphere
+and torus respectively, with exactly two incident triangles per edge.
+
+Windows acceptance:
+- Plot x^2+y^2+z^2=4 (closed sphere), x^2+y^2=4 (vertical cylinder),
+  x=0 (plane), and (x^2+y^2+z^2+3)^2=16*(x^2+y^2) (torus).
+- Combine a sphere and explicit height function 1; change styles, zoom and
+  rotate. Select Analyze > Z level, and check unsupported tools explain
+  why they require explicit heights.
+- Plot x^2+y^2+z^2=a^2, adjust parameter a, set independent values, save and
+  restore. Change sampling Z bounds; compare with displayed Z limits.
+- 1/x=0 must not create a plane at the pole. Try a complex high-frequency
+  equation at High quality; a bounded error is acceptable.
+- Run native GPU previews at different qualities:
+  python benchmarks/gpu_surface_preview.py --size 129 --expression "x^2+y^2+z^2=4" --section-z 0
+  python benchmarks/gpu_surface_preview.py --size 257 --expression "(x^2+y^2+z^2+3)^2=16*(x^2+y^2)" --extra-expression "1"

@@ -25,11 +25,15 @@ from mathforge.engine.scientific import evaluate_scientific
 from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
+    DEFAULT_VOLUME_Z,
     SURFACE_SIZE,
     SurfaceMesh,
     SurfaceScene,
+    VolumeMesh,
+    is_implicit_surface,
     sample_surface,
 )
+from mathforge.engine.volume_surfaces import sample_volume_surface
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +148,7 @@ class CalculationRequest:
     surface_scene: SurfaceScene | None = None
     surface_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
     surface_point: tuple[float, float] | None = None
+    volume_z: tuple[float, float] = DEFAULT_VOLUME_Z
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +160,7 @@ class CalculationResult:
     note: str = ""
     graph_series: tuple[GraphSeries, ...] = ()
     graph_landmarks: tuple[GraphLandmark, ...] = ()
-    surface: SurfaceMesh | None = None
+    surface: SurfaceMesh | VolumeMesh | None = None
     matrix_values: tuple[tuple[str, ...], ...] = ()
     surface_differential: SurfaceDifferential | None = None
 
@@ -225,6 +230,26 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         if request.operation is CalculationOperation.SURFACE:
             if request.surface_scene is not None:
                 raise InvalidExpression("Load the scene into 3D graphing before sampling.")
+            if is_implicit_surface(request.expression):
+                mesh = sample_volume_surface(
+                    request.expression,
+                    (
+                        request.graph_lower,
+                        request.graph_upper,
+                        request.graph_y_lower,
+                        request.graph_y_upper,
+                    ),
+                    request.volume_z,
+                    size=request.surface_size,
+                    parameters=request.surface_parameters,
+                )
+                return CalculationResult(
+                    CalculationStatus.APPROXIMATE,
+                    "Sampled implicit 3D surface",
+                    note=f"{len(mesh.faces)} triangles · {mesh.resolution}³ volume grid. "
+                    "Approximate crossing surface; unresolved regions omitted.",
+                    surface=mesh,
+                )
             mesh = sample_surface(
                 request.expression,
                 request.graph_lower,
