@@ -147,7 +147,7 @@ Supported examples:
 - Matrix arithmetic, transpose, trace, powers, determinants, characteristic
   polynomials, row/column/nullspace bases, AX = B and supported LU traces.
 - Advanced mathematics: vector operations, population/sample statistics,
-  permutations and combinations, binomial probabilities, Taylor polynomials,
+  linear regression, permutations and combinations, binomial probabilities, Taylor polynomials,
   finite sequences/sums, polynomial interpolation and complex conjugate/polar form.
 
 Derivations use normalized symbolic expressions, not the exact written syntax.
@@ -156,7 +156,7 @@ checks under the stated conditions; it does not prove the full real domain.
 Unsupported rules, unresolved domain checks and over-budget derivations are
 reported as unavailable; the original calculation remains. General higher-degree
 equations, rational identities, special-function integrals, eigenvalue/eigenvector
-explanations, numerical methods and linear regression are not yet covered. Large
+explanations and numerical methods are not yet covered. Large
 finite sums, complicated Taylor rules and some LU pivot patterns can exceed scope. Up to 64 bounded steps are
 generated, with at most 12 nesting levels. No model, internet or new dependencies.
 

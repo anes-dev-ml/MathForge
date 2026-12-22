@@ -51,6 +51,7 @@ SUPPORTED_OPERATIONS = frozenset(
         "vector_project",
         "statistics",
         "sample_statistics",
+        "linear_regression",
         "combinations",
         "permutations",
         "binomial_pmf",
