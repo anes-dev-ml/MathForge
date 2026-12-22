@@ -1,6 +1,6 @@
 """Build explanations only for supported, successfully verified calculus results."""
 
-from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, S, Symbol, cancel
+from sympy import Abs, Derivative, Integral, Interval, Limit, Piecewise, Poly, S, Symbol, cancel
 
 from mathforge.engine.calculus import _target
 from mathforge.engine.functions import parse_function, real_continuous_on_interval
@@ -136,6 +136,24 @@ def explain_calculus(request, exact, status, note):
                                     "Evaluate the reduced rational function",
                                     "The reduced denominator is nonzero at the approach point.",
                                     Limit(reduced, x, point, dir=side),
+                                    value,
+                                )
+                                continue
+                if request.operation == "limit" and point in (S.Infinity, S.NegativeInfinity):
+                    n, d = f.as_numer_denom()
+                    if n.is_polynomial(x) and d.is_polynomial(x) and n != 0:
+                        pn, pd = Poly(n, x), Poly(d, x)
+                        if pn.degree() <= pd.degree():
+                            degree = pd.degree()
+                            value = pn.LC() / pd.LC() if pn.degree() == degree else S.Zero
+                            if equivalent(value, exact):
+                                builder.add(
+                                    "dominant_terms",
+                                    "Compare leading polynomial terms",
+                                    f"Numerator degree {pn.degree()}, denominator degree {degree}. "
+                                    "Divide both by the highest denominator power; lower powers "
+                                    "vanish at infinity.",
+                                    Limit(f, x, point, dir=side),
                                     value,
                                 )
                                 continue
