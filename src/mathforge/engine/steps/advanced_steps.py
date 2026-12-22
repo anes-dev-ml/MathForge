@@ -376,6 +376,90 @@ def _interpolate(request, builder):
     return value
 
 
+def _regression(request, builder):
+    xs, ys = _paired_values(request.expression)
+    n = len(xs)
+    mx, my = sum(xs) / n, sum(ys) / n
+    builder.add(
+        "regression_mean_x",
+        "Mean of x",
+        "Add the x values and divide by their count.",
+        Mul(_sum(xs), S.One / n, evaluate=False),
+        mx,
+    )
+    builder.add(
+        "regression_mean_y",
+        "Mean of y",
+        "Add the y values and divide by their count.",
+        Mul(_sum(ys), S.One / n, evaluate=False),
+        my,
+    )
+    xx = sum((x - mx) ** 2 for x in xs)
+    yy = sum((y - my) ** 2 for y in ys)
+    xy = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
+    builder.add(
+        "regression_xx",
+        "Variation in x",
+        "Sum the squared x deviations from their mean.",
+        _sum([Pow(Add(x, -mx, evaluate=False), 2, evaluate=False) for x in xs]),
+        xx,
+    )
+    builder.add(
+        "regression_xy",
+        "Joint variation",
+        "Sum each product of paired deviations.",
+        _sum(
+            [
+                Mul(Add(x, -mx, evaluate=False), Add(y, -my, evaluate=False), evaluate=False)
+                for x, y in zip(xs, ys, strict=True)
+            ]
+        ),
+        xy,
+    )
+    slope = xy / xx
+    intercept = my - slope * mx
+    builder.add(
+        "regression_slope",
+        "Calculate the slope",
+        "Divide joint variation by x variation.",
+        Mul(xy, Pow(xx, -1, evaluate=False), evaluate=False),
+        slope,
+    )
+    builder.add(
+        "regression_intercept",
+        "Calculate the intercept",
+        "Subtract slope times mean x from mean y.",
+        Add(my, -slope * mx, evaluate=False),
+        intercept,
+    )
+    if yy == 0:
+        builder.add(
+            "regression_r2_undefined",
+            "R² is undefined",
+            "All y values are equal, so total y variation is zero.",
+            Symbol("S_yy"),
+            S.Zero,
+        )
+        r2 = S.NaN
+    else:
+        builder.add(
+            "regression_yy",
+            "Variation in y",
+            "Sum the squared y deviations from their mean.",
+            _sum([Pow(Add(y, -my, evaluate=False), 2, evaluate=False) for y in ys]),
+            yy,
+        )
+        r2 = xy**2 / (xx * yy)
+        builder.add(
+            "regression_r2",
+            "Calculate R²",
+            "Divide squared joint variation by the product of the variations.",
+            Mul(Pow(xy, 2, evaluate=False), Pow(xx * yy, -1, evaluate=False), evaluate=False),
+            r2,
+        )
+    return Tuple(slope, intercept, r2)
+
+
 def explain_advanced(request, exact, note):
     builder = Builder()
     try:
@@ -384,6 +468,8 @@ def explain_advanced(request, exact, note):
             value = _vectors(request, builder)
         elif op in ("statistics", "sample_statistics"):
             value = _statistics(request, builder)
+        elif op == "linear_regression":
+            value = _regression(request, builder)
         elif op in ("combinations", "permutations", "binomial_pmf", "binomial_cdf"):
             value = _combinatorics(request, builder)
         elif op in ("taylor", "sequence", "summation"):
