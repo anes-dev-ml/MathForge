@@ -107,3 +107,26 @@ def test_surface_rejects_unbounded_or_noninteger_quality(size):
 def test_other_operations_cannot_request_high_surface_quality():
     with pytest.raises(ProtocolError):
         encode_request(CalculationRequest("1", surface_size=129))
+
+
+def test_surface_parameter_bindings_preserve_original_expression_and_domains():
+    from mathforge.engine.surfaces import surface_parameter_names
+
+    source = "z = a*x + b*y + c"
+    assert surface_parameter_names(source) == frozenset("abc")
+    request = CalculationRequest(
+        source, CalculationOperation.SURFACE, surface_parameters=(20, -30, 45)
+    )
+    assert decode_request(encode_request(request)) == request
+    result = calculate(request)
+    assert result.surface.expression == source
+    assert result.surface.values[32][32] == 4.5
+    assert result.surface.values[-1][-1] == -5.5
+    first = sample_surface("1/(x-a)", -2, 2, -2, 2, parameters=(5, 10, 0))
+    assert all(not row[40] for row in first.cells)
+    with pytest.raises(ProtocolError):
+        encode_request(replace(request, surface_parameters=(True, 0, 0)))
+    with pytest.raises(ProtocolError):
+        encode_request(replace(request, surface_parameters=(10001, 0, 0)))
+    with pytest.raises(ProtocolError):
+        encode_request(CalculationRequest("1", surface_parameters=(20, 0, 0)))

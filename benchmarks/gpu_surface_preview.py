@@ -8,6 +8,7 @@ from OpenGL.GL import GL_RENDERER, glGetString
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
+from mathforge.engine.surface_analysis import surface_intersection
 from mathforge.engine.surfaces import SURFACE_SIZE, SURFACE_SIZES, sample_surface
 from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
 from mathforge.ui.surface_renderer import SurfaceLayer
@@ -24,12 +25,19 @@ def main():
     )
     parser.add_argument("--size", type=int, choices=SURFACE_SIZES, default=SURFACE_SIZE)
     parser.add_argument("--wireframe", action="store_true")
+    parser.add_argument(
+        "--intersection",
+        action="store_true",
+        help="Highlight the crossing of the first two sampled surfaces.",
+    )
     parser.add_argument("--interactive", action="store_true")
     args = parser.parse_args()
 
     expressions = [args.expression, *args.extra_expression]
     if len(expressions) > 4:
         parser.error("Use at most four surfaces.")
+    if args.intersection and len(expressions) < 2:
+        parser.error("Intersection needs two surfaces.")
     sample_start = perf_counter()
     meshes = [
         sample_surface(expression, -5, 5, -5, 5, size=args.size) for expression in expressions
@@ -49,6 +57,14 @@ def main():
         fit=True,
     )
     scene_ms = (perf_counter() - scene_start) * 1000
+    analysis_ms = 0.0
+    segments = 0
+    if args.intersection:
+        analysis_start = perf_counter()
+        result = surface_intersection(meshes[0], meshes[1])
+        view.set_overlay(result.segments)
+        analysis_ms = (perf_counter() - analysis_start) * 1000
+        segments = len(result.segments)
 
     frames = 0
     start = None
@@ -75,6 +91,8 @@ def main():
                         "valid_cells": sum(sum(sum(row) for row in mesh.cells) for mesh in meshes),
                         "sample_ms": round(sample_ms, 2),
                         "scene_setup_ms": round(scene_ms, 2),
+                        "intersection_segments": segments,
+                        "intersection_setup_ms": round(analysis_ms, 2),
                         "duration_seconds": round(elapsed, 2),
                         "completed_frames": frames,
                         "fps": round(frames / elapsed, 2),

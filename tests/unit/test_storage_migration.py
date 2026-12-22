@@ -115,7 +115,11 @@ def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
     with pytest.raises(protocol.ProtocolError):
         protocol.decode_request(json.dumps(envelope).encode())
     envelope["request"].update(
-        graph_y_lower=-10.0, graph_y_upper=10.0, surface_size=65, surface_scene=None
+        graph_y_lower=-10.0,
+        graph_y_upper=10.0,
+        surface_size=65,
+        surface_scene=None,
+        surface_parameters=[10, 10, 0],
     )
     assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
@@ -310,14 +314,24 @@ def test_legacy_codec_matches_worker_shape(operation):
     request = CalculationRequest("π + 1", operation)
     envelope = json.loads(protocol.encode_request(request))
     envelope["version"] = 3
-    for field in ("graph_y_lower", "graph_y_upper", "surface_size", "surface_scene"):
+    for field in (
+        "graph_y_lower",
+        "graph_y_upper",
+        "surface_size",
+        "surface_scene",
+        "surface_parameters",
+    ):
         del envelope["request"][field]
     assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
     saved = json.loads(encode_saved_request(request, legacy=True))
     assert saved == envelope
     saved["version"] = protocol.PROTOCOL_VERSION
     saved["request"].update(
-        graph_y_lower=-10.0, graph_y_upper=10.0, surface_size=65, surface_scene=None
+        graph_y_lower=-10.0,
+        graph_y_upper=10.0,
+        surface_size=65,
+        surface_scene=None,
+        surface_parameters=[10, 10, 0],
     )
     assert protocol.decode_request(json.dumps(saved).encode()) == request
 
@@ -635,3 +649,29 @@ def test_surface_scene_persistence_is_separate_from_worker(tmp_path):
     data["calculation"]["rows"][0]["opacity"] = True
     with pytest.raises(SavedRequestError):
         decode_saved_request(json.dumps(data).encode())
+
+
+def test_parameterized_surface_document_and_frozen_v13():
+    from mathforge.engine.surfaces import SurfaceScene, SurfaceSpec
+
+    scene = SurfaceScene(
+        (SurfaceSpec("a*x"), SurfaceSpec("a*y", parameters=(25, 10, 0))),
+        (-5, 5, -5, 5),
+        shared_parameters=(15, 20, 5),
+    )
+    request = CalculationRequest("", Op.SURFACE, surface_scene=scene)
+    raw = encode_saved_request(request)
+    assert json.loads(raw)["document_version"] == 14
+    assert decode_saved_request(raw) == request
+    data = json.loads(raw)
+    data["calculation"]["rows"][1]["parameters"] = [0, True, 0]
+    with pytest.raises(SavedRequestError):
+        decode_saved_request(json.dumps(data).encode())
+    old = (
+        b'{"document_version":13,"calculation":{"rows":[{"expression":"x+y","color":null,'
+        b'"wireframe":false,"visible":true,"opacity":1}],"bounds":[-5,5,-5,5],'
+        b'"size":65,"z_limits":null}}'
+    )
+    restored = decode_saved_request(old)
+    assert restored.surface_scene.shared_parameters == (10, 10, 0)
+    assert restored.surface_scene.rows[0].parameters is None

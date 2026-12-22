@@ -331,12 +331,24 @@ Change color, opacity, visibility or wireframe without resampling.
 Fit Z uses visible resolved sample heights; enter Z bounds and Apply to
 change the displayed range. Transparency and clipping are approximate.
 Use **Save** to save the scene to the local V2 library, including expressions,
-styles, shared bounds, quality and manual Z limits. Restore and plot to
+styles, shared bounds, quality, manual Z limits and parameter bindings. Restore and plot to
 regenerate the geometry. Camera orientation, live mode and meshes are not
 saved; no automatic surface history is recorded. V1 storage remains separate.
 
-Constant powers within ±128 are supported. Variable powers, implicit 3D
-relations, parametric surfaces, parameter sliders and 3D calculus are deferred.
+Expressions may use `a`, `b` and `c` (defaults 1, 1 and 0). The Parameters
+panel supports shared values or independent values for each surface, numeric
+entry, sliders, reset and configurable playback. Enable Live for automatic
+manual changes; playback waits for each sampling batch before advancing.
+Higher meshes may update slowly even when camera rotation is fast.
+
+Open **Analyze** to probe a point on a sampled surface, draw an X/Y
+cross-section, a Z level or an intersection between two visible surfaces.
+Results use piecewise-linear mesh geometry, not exact analytic solutions;
+unresolved cells, isolated tangencies and coincident patches are not reported
+as crossing curves. Analysis refreshes after resampling.
+
+Constant powers within ±128 are supported. Variable coordinate powers,
+implicit 3D relations, parametric surfaces and symbolic 3D calculus are deferred.
 The existing 2D workspace and its history remain separate. The GPU backend
 remains opt-in via `MATHFORGE_SURFACE_RENDERER=gpu` with the optional GPU extra;
 the normal raster backend and fallback remain available.

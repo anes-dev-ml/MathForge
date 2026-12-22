@@ -228,3 +228,29 @@ def test_gpu_multi_surface_common_z_and_cached_geometry(app, monkeypatch):
         assert len(canvas.items) == baseline
     finally:
         canvas.close()
+
+
+def test_gpu_analysis_overlay_keeps_camera_and_clips_by_z(app):
+    pytest.importorskip("pyqtgraph.opengl")
+    from mathforge.engine.surface_analysis import surface_section
+    from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+
+    canvas = GpuSurfaceCanvas()
+    mesh = sample_surface("x+y", -2, 2, -2, 2)
+    try:
+        canvas.set_mesh(mesh)
+        artist = canvas.artist
+        canvas.setCameraPosition(distance=13, elevation=40, azimuth=10)
+        lines = surface_section(mesh, "z", 0).segments
+        canvas.set_overlay(lines)
+        assert canvas._overlay.visible()
+        assert canvas.artist is artist
+        canvas.set_z_limits(1, 2)
+        assert not canvas._overlay.visible()
+        canvas.fit_z()
+        assert canvas._overlay.visible()
+        assert canvas.opts["distance"] == 13
+        canvas.set_overlay(np.empty((0, 2, 3)))
+        assert not canvas._overlay.visible()
+    finally:
+        canvas.close()

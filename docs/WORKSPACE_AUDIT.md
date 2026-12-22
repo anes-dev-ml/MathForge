@@ -391,3 +391,44 @@ python benchmarks/gpu_surface_preview.py --size 257 --extra-expression "x^2+y^2"
 Next: parameter bindings and surface analysis, with independent correctness
 tests and rendering overlays. General implicit/parametric geometry remains
 separate.
+
+## 3D graphing — milestone 8B: parameter bindings and sampled analysis
+
+On the maintainer's AMD Radeon GPU, three explicit surfaces maintained
+59.97 FPS at 129×129 (49,923 vertices) and 59.96 FPS at 257×257 (198,147
+vertices). CPU-side scene setup increased from 118.30 ms to 534.05 ms.
+Camera frame swaps therefore must not be equated with animated geometry FPS.
+
+Protocol v22 carries a bounded tuple of three integer tenths, interpreted as
+numeric constants in the original AST. Shared values default to (1,1,0);
+each row can copy shared values into independent bindings. Only dependent
+rows are invalidated. The new v14 scene format saves non-default shared
+values and independent bindings; default scenes retain the v13 shape.
+Playback reuses the 2D animation settings dialog and schedules the next frame
+only after the previous sampling batch completes. Pause, navigation, cancelled
+or invalid sampling stop playback. Playback settings are session-local.
+
+Analyze operates exclusively on validated sampled geometry. A point probe
+interpolates the same diagonal used for rendered triangles. X/Y/Z plane
+sections and pairwise explicit surface intersections use edge crossings of
+valid triangles; shared-grid intersection requires both cell masks. Entire
+coincident triangles and isolated point contacts are not reported as curves.
+These are approximate, bounded, resolution-dependent results, not certified
+symbolic solutions. Overlays are refreshed after each sampling batch; camera
+changes do not resample. No analytic derivative or implicit surface support
+is claimed. Manual analysis may include geometry outside the current Z range;
+renderers apply their existing view clipping policy.
+
+Windows acceptance:
+- Plot a*x^2+b*y^2+c and a*sin(x)*cos(y)+c, enable Live, change a; make the
+  second row independent, change its a, save and restore. Reset and play.
+- Probe x=1,y=2 on x^2+y^2 (approx. 5); section at x=1 and z=4.
+- Intersect x^2+y^2 and 4 (approx. circle of radius 2); compare 65/129/257.
+- Check 1/x vs 0 never crosses the omitted pole, coincident surfaces report
+  omitted patches, and overlays disappear on invalidation or hiding a row.
+- Verify camera and Z clipping on both renderers, and pause during playback.
+
+```powershell
+python benchmarks/gpu_surface_preview.py --size 129 --expression "x^2+y^2" --extra-expression "4" --intersection
+python benchmarks/gpu_surface_preview.py --size 257 --expression "x^2+y^2" --extra-expression "4" --intersection
+```

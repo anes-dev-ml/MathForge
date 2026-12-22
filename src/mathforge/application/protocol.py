@@ -26,9 +26,15 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
-from mathforge.engine.surfaces import SURFACE_SIZE, SURFACE_SIZES, SurfaceMesh
+from mathforge.engine.surfaces import (
+    DEFAULT_SURFACE_PARAMETERS,
+    SURFACE_SIZE,
+    SURFACE_SIZES,
+    SurfaceMesh,
+    validate_surface_parameters,
+)
 
-PROTOCOL_VERSION = 21
+PROTOCOL_VERSION = 22
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -168,6 +174,12 @@ def _request(data: dict) -> CalculationRequest:
         or data["surface_scene"] is not None
     ):
         raise ProtocolError("Invalid surface sampling fields.")
+    try:
+        parameters = validate_surface_parameters(data["surface_parameters"])
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    if op is not CalculationOperation.SURFACE and parameters != DEFAULT_SURFACE_PARAMETERS:
+        raise ProtocolError("Surface parameters require a surface request.")
     matrices = {}
     for name in ("matrix_a", "matrix_b"):
         matrix = data[name]
@@ -198,7 +210,13 @@ def _request(data: dict) -> CalculationRequest:
     except ValueError as error:
         raise ProtocolError(str(error)) from error
     return CalculationRequest(
-        **{**data, **matrices, "operation": op, "graph_functions": tuple(functions)}
+        **{
+            **data,
+            **matrices,
+            "operation": op,
+            "graph_functions": tuple(functions),
+            "surface_parameters": parameters,
+        }
     )
 
 

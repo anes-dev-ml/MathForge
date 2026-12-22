@@ -302,3 +302,52 @@ def test_gpu_fallback_preserves_all_scene_layers(app):
         assert len(workspace.canvas._layers) == 2
     finally:
         workspace.close()
+
+
+def test_surface_parameter_scopes_analysis_and_playback(app):
+    from mathforge.ui.parameter_animation import AnimationSettings
+
+    workspace = SurfaceWorkspace()
+    requests = []
+    workspace.requested.connect(requests.append)
+    try:
+        workspace.expression.setText("a*x")
+        second = workspace.add_row("a*y")
+        workspace.parameter_scope.setCurrentIndex(2)
+        workspace.parameter_independent.setChecked(True)
+        workspace.parameter_boxes[0].setValue(2)
+        workspace.parameter_scope.setCurrentIndex(0)
+        workspace.parameter_boxes[0].setValue(3)
+        workspace.plot()
+        assert requests[-1].surface_parameters == (30, 10, 0)
+        workspace.finish(calculate(requests[-1]))
+        assert requests[-1].surface_parameters == (20, 10, 0)
+        workspace.finish(calculate(requests[-1]))
+        retained = second.mesh
+        workspace.analysis_toggle.setChecked(True)
+        workspace.analysis_mode.setCurrentIndex(4)
+        workspace.analysis_other.setCurrentIndex(1)
+        assert workspace.canvas._overlay is not None
+        assert "Approximate" in workspace.analysis_result.text()
+        workspace.parameter_boxes[0].setValue(4)
+        assert workspace.rows[0].mesh is None
+        assert second.mesh is retained
+        assert workspace.canvas._overlay is None
+        workspace.plot()
+        workspace.finish(calculate(requests[-1]))
+        assert workspace.canvas._overlay is not None
+        scene = workspace.capture()
+        workspace.restore(scene)
+        assert workspace.capture() == scene
+        assert workspace.rows[1].parameters == (20, 10, 0)
+        workspace._animation_settings = AnimationSettings(0, 50, 5, 200, "Once")
+        workspace.animation_play.click()
+        assert workspace._playing and workspace._busy
+        assert requests[-1].surface_parameters == (45, 10, 0)
+        workspace.finish(calculate(requests[-1]))
+        workspace.finish(calculate(requests[-1]))
+        assert workspace._animation_timer.isActive()
+        workspace.set_active(False)
+        assert not workspace._playing and not workspace._animation_timer.isActive()
+    finally:
+        workspace.close()

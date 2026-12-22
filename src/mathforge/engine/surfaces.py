@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,29 @@ SURFACE_SIZES = (65, 129, 257)
 MAX_SURFACES = 4
 SURFACE_COLORS = (None, "#D7B46A", "#66C7DF", "#E88B95", "#8BD5A6")
 SURFACE_OPACITIES = (1.0, 0.75, 0.5, 0.25)
+DEFAULT_SURFACE_PARAMETERS = (10, 10, 0)  # integer tenths
+
+
+def validate_surface_parameters(values):
+    if (
+        not isinstance(values, tuple | list)
+        or len(values) != 3
+        or any(type(v) is not int or not -10000 <= v <= 10000 for v in values)
+    ):
+        raise InvalidExpression("Surface parameters must be within ±1000, in tenths.")
+    return tuple(values)
+
+
+def normalize_surface(expression):
+    source = re.sub(r"^z\s*=\s*", "", expression.strip())
+    return normalize_graph_side(source, parameters=True)
+
+
+def surface_parameter_names(expression):
+    try:
+        return frozenset(re.findall(r"\b[abc]\b", normalize_surface(expression)))
+    except (InvalidExpression, CalculationLimit):
+        return frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +56,7 @@ class SurfaceSpec:
     wireframe: bool = False
     visible: bool = True
     opacity: float = 1.0
+    parameters: tuple[int, int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +65,7 @@ class SurfaceScene:
     bounds: tuple[float, float, float, float]
     size: int = SURFACE_SIZE
     z_limits: tuple[float, float] | None = None
+    shared_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +165,7 @@ def _function(name, arg):
     return _range(fn(hi), fn(lo), valid) if name == "acos" else _range(fn(lo), fn(hi), valid)
 
 
-def _evaluate(node, source, x, y):
+def _evaluate(node, source, x, y, parameters):
     """Evaluate the already validated AST without simplification or executable user code."""
     import numpy as np
 
@@ -149,15 +175,20 @@ def _evaluate(node, source, x, y):
     if isinstance(node, ast.Name):
         if node.id in ("x", "y"):
             return x if node.id == "x" else y
-        value = np.pi if node.id == "pi" else np.e
+        if node.id in parameters:
+            value = parameters[node.id]
+        elif node.id in ("pi", "e"):
+            value = np.pi if node.id == "pi" else np.e
+        else:
+            raise InvalidExpression("Unsupported surface variable.")
         return _range(value, value)
     if isinstance(node, ast.Call):
-        return _function(node.func.id, _evaluate(node.args[0], source, x, y))
+        return _function(node.func.id, _evaluate(node.args[0], source, x, y, parameters))
     if isinstance(node, ast.UnaryOp):
-        value = _evaluate(node.operand, source, x, y)
+        value = _evaluate(node.operand, source, x, y, parameters)
         return value if isinstance(node.op, ast.UAdd) else _range(-value.hi, -value.lo, value.valid)
-    left = _evaluate(node.left, source, x, y)
-    right = _evaluate(node.right, source, x, y)
+    left = _evaluate(node.left, source, x, y, parameters)
+    right = _evaluate(node.right, source, x, y, parameters)
     a, b, c, d = left.lo, left.hi, right.lo, right.hi
     valid = left.valid & right.valid
     if isinstance(node.op, ast.Add):
@@ -175,28 +206,41 @@ def _evaluate(node, source, x, y):
     return _range(np.minimum.reduce(products), np.maximum.reduce(products), valid)
 
 
-def sample_surface(expression, x_min, x_max, y_min, y_max, *, size=SURFACE_SIZE):
+def sample_surface(
+    expression,
+    x_min,
+    x_max,
+    y_min,
+    y_max,
+    *,
+    size=SURFACE_SIZE,
+    parameters=DEFAULT_SURFACE_PARAMETERS,
+):
     import numpy as np
 
     if type(size) is not int or size not in SURFACE_SIZES:
         raise CalculationLimit("Choose a supported surface sampling quality.")
     validate_viewport(x_min, x_max)
     validate_viewport(y_min, y_max)
-    source = expression.strip()
-    if source.startswith("z=") or source.startswith("z ="):
-        source = source.split("=", 1)[1]
-    normalized = normalize_graph_side(source)
+    parameters = dict(
+        zip("abc", (v / 10 for v in validate_surface_parameters(parameters)), strict=True)
+    )
+    normalized = normalize_surface(expression)
     tree, canonical = parse_expression(normalized, symbolic=True)
     xs = np.linspace(x_min, x_max, size)
     ys = np.linspace(y_min, y_max, size)
     x, y = np.meshgrid(xs, ys)
     with np.errstate(all="ignore"):
-        points = _evaluate(tree, canonical, _range(x, x), _range(y, y))
+        points = _evaluate(tree, canonical, _range(x, x), _range(y, y), parameters)
         shape = x.shape
         z = np.broadcast_to(points.lo, shape)
         valid = np.broadcast_to(points.valid, shape) & (abs(z) <= MAX_Y)
         ranges = _evaluate(
-            tree, canonical, _range(x[:-1, :-1], x[:-1, 1:]), _range(y[:-1, :-1], y[1:, :-1])
+            tree,
+            canonical,
+            _range(x[:-1, :-1], x[:-1, 1:]),
+            _range(y[:-1, :-1], y[1:, :-1]),
+            parameters,
         )
         cells = (
             ranges.valid
