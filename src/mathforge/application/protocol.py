@@ -28,19 +28,23 @@ from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
 from mathforge.engine.surface_calculus import SurfaceDifferential, validate_surface_point
 from mathforge.engine.surfaces import (
+    CURVE_SIZES,
     DEFAULT_SURFACE_PARAMETERS,
     DEFAULT_VOLUME_Z,
     MAX_VOLUME_FACES,
     MAX_VOLUME_VERTICES,
+    PARAMETRIC_SIZES,
     SURFACE_SIZE,
     SURFACE_SIZES,
     VOLUME_SIZES,
+    ParametricMesh,
     SurfaceMesh,
     VolumeMesh,
+    parametric_kind,
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 24
+PROTOCOL_VERSION = 25
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -345,6 +349,15 @@ def _surface(raw):
     if isinstance(raw, dict) and set(raw) == {
         "expression",
         "bounds",
+        "kind",
+        "resolution",
+        "vertices",
+        "elements",
+    }:
+        return _parametric_mesh(raw)
+    if isinstance(raw, dict) and set(raw) == {
+        "expression",
+        "bounds",
         "z_bounds",
         "resolution",
         "vertices",
@@ -392,6 +405,62 @@ def _surface(raw):
         raise ProtocolError("Surface mesh contains no resolved cells.")
     return SurfaceMesh(
         raw["expression"], tuple(bounds), tuple(map(tuple, values)), tuple(map(tuple, cells))
+    )
+
+
+def _parametric_mesh(raw):
+    _check_text(raw["expression"], MAX_REQUEST_FIELD, "Parametric expression")
+    bounds = raw["bounds"]
+    if not isinstance(bounds, tuple | list) or len(bounds) != 4:
+        raise ProtocolError("Invalid parametric world bounds.")
+    try:
+        validate_viewport(*bounds[:2])
+        validate_viewport(*bounds[2:])
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    kind, n = raw["kind"], raw["resolution"]
+    if kind not in ("param", "curve") or kind != parametric_kind(raw["expression"]):
+        raise ProtocolError("Invalid parametric geometry kind.")
+    curve = kind == "curve"
+    sizes = CURVE_SIZES if curve else PARAMETRIC_SIZES
+    if type(n) is not int or n not in sizes.values():
+        raise ProtocolError("Invalid parametric resolution.")
+    vertices, elements = raw["vertices"], raw["elements"]
+    width = 2 if curve else 3
+    if not isinstance(vertices, tuple | list) or not width <= len(vertices) <= (
+        n if curve else n * n
+    ):
+        raise ProtocolError("Invalid parametric vertex count.")
+    if not isinstance(elements, tuple | list) or not 1 <= len(elements) <= (
+        n - 1 if curve else 2 * (n - 1) ** 2
+    ):
+        raise ProtocolError("Invalid parametric element count.")
+    limits = (bounds[:2], bounds[2:], (-MAX_Y, MAX_Y))
+    for vertex in vertices:
+        if (
+            not isinstance(vertex, list | tuple)
+            or len(vertex) != 3
+            or any(
+                type(v) not in (float, int) or not lo <= v <= hi
+                for v, (lo, hi) in zip(vertex, limits, strict=True)
+            )
+        ):
+            raise ProtocolError("Invalid parametric vertex.")
+    for element in elements:
+        if (
+            not isinstance(element, tuple | list)
+            or len(element) != width
+            or any(type(i) is not int or not 0 <= i < len(vertices) for i in element)
+            or len(set(element)) != width
+        ):
+            raise ProtocolError("Invalid parametric element.")
+    return ParametricMesh(
+        raw["expression"],
+        tuple(bounds),
+        kind,
+        n,
+        tuple(map(tuple, vertices)),
+        tuple(map(tuple, elements)),
     )
 
 

@@ -2295,3 +2295,33 @@ def test_implicit_surface_mixed_scene_worker_round_trip(window):
     saved = surface.capture()
     surface.restore(saved)
     assert surface.capture() == saved
+
+
+def test_parametric_worker_scene_analysis_and_restore(window):
+    from mathforge.engine.surfaces import ParametricMesh
+
+    window.surface_nav.click()
+    w = window.surface_workspace
+    w.expression.setText("curve(a*cos(t),sin(t),t/2,0,4*pi)")
+    second = w.add_row("param(u,v,u*v,-1,1,-1,1)")
+    w.plot()
+    _wait_until(lambda: not w._busy)
+    assert isinstance(w.rows[0].mesh, ParametricMesh)
+    assert isinstance(second.mesh, ParametricMesh)
+    assert not w.rows[0].style.isEnabled()
+    w.tool_choice.setCurrentText("Analyze")
+    w.analysis_mode.setCurrentIndex(5)
+    assert "Sampled length" in w.analysis_result.text()
+    w.analysis_mode.setCurrentIndex(3)
+    w.analysis_x.setValue(1)
+    assert "1 sampled plane crossing" in w.analysis_result.text()
+    assert w.canvas._overlay is not None
+    w.analysis_source.setCurrentIndex(1)
+    w.analysis_mode.setCurrentIndex(5)
+    assert "Sampled area" in w.analysis_result.text()
+    w.tool_choice.setCurrentText("Calculus")
+    w.calculus_run.click()
+    assert "requires z = f" in w.calculus_result.toPlainText()
+    saved = w.capture()
+    w.restore(saved)
+    assert w.capture() == saved

@@ -9,12 +9,13 @@ from PySide6.QtGui import QColor, QPainter, QVector3D
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
-from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
+from mathforge.engine.surfaces import Geometry3D, ParametricMesh, SurfaceMesh
 from mathforge.ui.surface_axes import build_surface_axes, paint_axis_labels
 from mathforge.ui.surface_geometry import (
     clip_surface_faces,
     clip_triangle_faces,
     fit_surface_z_limits,
+    geometry_arrays,
     normalize_surface_vertices,
     quad_wire_edges,
     triangle_wire_edges,
@@ -58,7 +59,7 @@ class _GpuLayer:
     vertices: np.ndarray
     faces: np.ndarray
     limits: tuple[float, float]
-    artist: GLMeshItem | None = None
+    artist: GLMeshItem | GLLinePlotItem | None = None
     wire: GLLinePlotItem | None = None
     has_cells: bool = False
     coordinates: tuple | None = None
@@ -221,7 +222,7 @@ class GpuSurfaceCanvas(GLViewWidget):
     def clear_mesh(self):
         self.set_scene(())
 
-    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False):
+    def set_mesh(self, mesh: Geometry3D, wireframe: bool = False):
         self.clear_mesh()
         self.set_scene((SurfaceLayer(0, mesh, wireframe=wireframe),), fit=True)
 
@@ -240,7 +241,11 @@ class GpuSurfaceCanvas(GLViewWidget):
                 previous.layer = layer
                 updated[layer.key] = previous
             else:
-                vertices, faces = triangulate_surface(layer.mesh)
+                vertices, faces = (
+                    geometry_arrays(layer.mesh)
+                    if isinstance(layer.mesh, ParametricMesh)
+                    else triangulate_surface(layer.mesh)
+                )
                 updated[layer.key] = _GpuLayer(
                     layer, vertices, faces, fit_surface_z_limits(vertices)
                 )
@@ -250,7 +255,7 @@ class GpuSurfaceCanvas(GLViewWidget):
         self._layers = updated
         old_axes = (self._axis_bounds, self._z_limits, self._equal_scale)
         self._axis_bounds = bounds
-        self._equal_scale = any(isinstance(layer.mesh, VolumeMesh) for layer in layers)
+        self._equal_scale = any(not isinstance(layer.mesh, SurfaceMesh) for layer in layers)
         visible = [state.limits for state in updated.values() if state.layer.visible]
         if visible:
             self._fit_z = (min(lo for lo, _ in visible), max(hi for _, hi in visible))
@@ -313,7 +318,10 @@ class GpuSurfaceCanvas(GLViewWidget):
             self._apply_style(state)
             return
         state.coordinates = coordinates
-        implicit = isinstance(layer.mesh, VolumeMesh)
+        if isinstance(layer.mesh, ParametricMesh) and layer.mesh.kind == "curve":
+            self._update_curve(state)
+            return
+        implicit = not isinstance(layer.mesh, SurfaceMesh)
         clip = clip_triangle_faces if implicit else clip_surface_faces
         visible = clip(state.vertices, state.faces, self._z_limits)
         state.has_cells = bool(len(visible))
@@ -359,12 +367,40 @@ class GpuSurfaceCanvas(GLViewWidget):
         state.wire.setDepthValue(1 if layer.opacity < 1 else 0)
         self._apply_style(state)
 
+    def _update_curve(self, state):
+        lo, hi = self._z_limits
+        heights = state.vertices[state.faces, 2]
+        visible = state.faces[np.all((heights >= lo) & (heights <= hi), axis=1)]
+        state.has_cells = bool(len(visible))
+        if not state.has_cells:
+            self._apply_style(state)
+            return
+        display = normalize_surface_vertices(
+            state.vertices, self._axis_bounds, self._z_limits, equal_scale=self._equal_scale
+        )
+        pos = np.ascontiguousarray(display[visible].reshape(-1, 3))
+        color = np.ascontiguousarray(self._layer_colors(state)[visible].reshape(-1, 4))
+        options = "opaque" if state.layer.opacity == 1 else "translucent"
+        if state.artist is None:
+            state.artist = _SurfaceLineItem(
+                self._report_failure, pos=pos, color=color, width=2, mode="lines", glOptions=options
+            )
+            self.addItem(state.artist)
+        else:
+            state.artist.setData(pos=pos, color=color)
+            state.artist.setGLOptions(options)
+        state.artist.setDepthValue(1 if state.layer.opacity < 1 else 0)
+        self._apply_style(state)
+
     @staticmethod
     def _apply_style(state):
         if state.artist is not None:
             shown = state.has_cells and state.layer.visible
-            state.artist.setVisible(shown and not state.layer.wireframe)
-            state.wire.setVisible(shown and state.layer.wireframe)
+            if isinstance(state.layer.mesh, ParametricMesh) and state.layer.mesh.kind == "curve":
+                state.artist.setVisible(shown)
+            else:
+                state.artist.setVisible(shown and not state.layer.wireframe)
+                state.wire.setVisible(shown and state.layer.wireframe)
 
     def set_wireframe(self, wireframe: bool):
         if self._first:

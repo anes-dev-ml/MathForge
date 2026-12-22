@@ -513,3 +513,48 @@ Windows acceptance:
 - Run native GPU previews at different qualities:
   python benchmarks/gpu_surface_preview.py --size 129 --expression "x^2+y^2+z^2=4" --section-z 0
   python benchmarks/gpu_surface_preview.py --size 257 --expression "(x^2+y^2+z^2+3)^2=16*(x^2+y^2)" --extra-expression "1"
+
+## 3D graphing — milestone 8E: parametric geometry and measurement
+
+Native AMD Radeon Windows preview from milestone 8D maintained 60.00 FPS
+(49³ sphere), 59.54 FPS (65³ sphere), and 59.99 FPS (65³ torus + 257²
+height plane). Sampling / scene setup were 38.81/23.59 ms, 64.88/48.39 ms,
+and 109.62/245.15 ms respectively. These camera frame rates are not live
+geometry rebuilding rates.
+
+3D parametric expressions use a row-local domain:
+- param(x(u,v),y(u,v),z(u,v),u_min,u_max,v_min,v_max)
+- curve(x(t),y(t),z(t),t_min,t_max)
+
+The restricted math input and interval evaluator validate all three coordinates
+on a uniform parameter grid. Domain guards reject cells crossing unresolved
+arithmetic/function domains. X/Y clipping omits entire cells/segments with
+out-of-bounds points; Z clipping remains a view operation. Resolutions are
+65²/97²/129² for surfaces and 257/513/1025 for curves. Indexed geometry is
+bounded, transported by protocol v25 and rendered using the shared triangle
+or line adapter. Scene v16 marks parametric rows without changing older
+scene formats. Per-row parameter ranges are embedded in expressions; a/b/c
+apply to coordinate expressions, not domain bounds. No new dependencies.
+
+Measure geometry sums resolved triangle areas or segment lengths. Area counts
+overlapping parameterizations with multiplicity and includes geometric pieces
+hidden only by display Z clipping. Cross-sections of parametric surfaces and
+plane-crossing markers for paths reuse the existing overlay architecture.
+Sampling is approximate: parameter seams are not welded, high-frequency
+features, tangencies and singular boundary domains may be missed. General
+implicit/parametric pairwise intersections and symbolic parametric calculus
+remain outside V2. The existing implicit and height samplers remain separate.
+
+Windows acceptance:
+- Select Möbius strip, helicoid and parametric torus examples. Rotate and
+  toggle wireframe. Plot helix and trefoil; use color, opacity, visibility.
+- Test curve(a*cos(t),sin(t),t/2,0,4*pi), change a, and restore a mixed scene.
+- Measure a helix (length ≈ 14.05 for the default helix); measure a parametric
+  torus (area ≈ 78.96). Try Z level = 1 on helix for one point crossing.
+- Plot curve(t,1/t,0,-2,2); the pole must not be joined across t=0.
+- Test native GPU preview on Windows:
+  python benchmarks/gpu_surface_preview.py --size 257 --expression "param((2+cos(v))*cos(u),(2+cos(v))*sin(u),sin(v),0,2*pi,0,2*pi)" --extra-expression "curve(cos(t),sin(t),t/2,0,4*pi)"
+  python benchmarks/gpu_surface_preview.py --size 129 --expression "param(v*cos(u),v*sin(u),u/2,-2*pi,2*pi,-2,2)" --section-z 0
+
+Next: feature freeze for V2, application-wide verification, accessibility,
+performance regression and release packaging.

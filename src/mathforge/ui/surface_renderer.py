@@ -6,13 +6,13 @@ from typing import Protocol
 import numpy as np
 from PySide6.QtWidgets import QWidget
 
-from mathforge.engine.surfaces import SurfaceMesh, VolumeMesh
+from mathforge.engine.surfaces import Geometry3D
 
 
 @dataclass(frozen=True, slots=True)
 class SurfaceLayer:
     key: int
-    mesh: SurfaceMesh | VolumeMesh
+    mesh: Geometry3D
     color: str | None = None
     wireframe: bool = False
     visible: bool = True
@@ -30,13 +30,13 @@ class SurfaceRenderer(Protocol):
     def widget(self) -> QWidget: ...
 
     @property
-    def mesh(self) -> SurfaceMesh | VolumeMesh | None: ...
+    def mesh(self) -> Geometry3D | None: ...
 
     def set_scene(self, layers: tuple[SurfaceLayer, ...], *, fit: bool = False) -> None: ...
 
     def set_overlay(self, segments: np.ndarray) -> None: ...
 
-    def set_mesh(self, mesh: SurfaceMesh | VolumeMesh, wireframe: bool = False) -> None: ...
+    def set_mesh(self, mesh: Geometry3D, wireframe: bool = False) -> None: ...
 
     def clear_mesh(self) -> None: ...
 

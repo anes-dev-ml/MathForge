@@ -8,12 +8,16 @@ from OpenGL.GL import GL_RENDERER, glGetString
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
+from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.surface_analysis import surface_intersection, surface_section
 from mathforge.engine.surfaces import (
     SURFACE_SIZE,
     SURFACE_SIZES,
+    ParametricMesh,
+    SurfaceMesh,
     VolumeMesh,
     is_implicit_surface,
+    parametric_kind,
     sample_surface,
 )
 from mathforge.engine.volume_surfaces import sample_volume_surface
@@ -28,7 +32,7 @@ def main():
         "--extra-expression",
         action="append",
         default=[],
-        help="Additional explicit or implicit surface (repeat up to three times).",
+        help="Additional surface or curve (repeat up to three times).",
     )
     parser.add_argument("--size", type=int, choices=SURFACE_SIZES, default=SURFACE_SIZE)
     parser.add_argument("--wireframe", action="store_true")
@@ -48,16 +52,21 @@ def main():
     if args.intersection and len(expressions) < 2:
         parser.error("Intersection needs two surfaces.")
     implicit = [is_implicit_surface(expression) for expression in expressions]
-    if args.intersection and any(implicit[:2]):
+    kinds = [parametric_kind(e) for e in expressions]
+    if args.intersection and (any(implicit[:2]) or any(kinds[:2])):
         parser.error("Pairwise intersections currently require two explicit surfaces.")
     if args.intersection and args.section_z is not None:
         parser.error("Choose one analysis overlay.")
+    if args.section_z is not None and kinds[0] == "curve":
+        parser.error("Curve crosses a plane at points; use Analyze in the workspace.")
     sample_start = perf_counter()
     meshes = [
-        sample_volume_surface(expression, (-5, 5, -5, 5), args.volume_z, size=args.size)
+        sample_parametric_geometry(expression, (-5, 5, -5, 5), size=args.size)
+        if kind
+        else sample_volume_surface(expression, (-5, 5, -5, 5), args.volume_z, size=args.size)
         if volume
         else sample_surface(expression, -5, 5, -5, 5, size=args.size)
-        for expression, volume in zip(expressions, implicit, strict=True)
+        for expression, volume, kind in zip(expressions, implicit, kinds, strict=True)
     ]
     sample_ms = (perf_counter() - sample_start) * 1000
     app = QApplication([])
@@ -114,19 +123,32 @@ def main():
                         "surfaces": len(meshes),
                         "resolution": args.size,
                         "vertices": sum(
-                            len(m.vertices) if isinstance(m, VolumeMesh) else args.size**2
+                            len(m.vertices) if not isinstance(m, SurfaceMesh) else args.size**2
                             for m in meshes
                         ),
                         "valid_cells": sum(
                             sum(sum(row) for row in m.cells)
                             for m in meshes
-                            if not isinstance(m, VolumeMesh)
+                            if isinstance(m, SurfaceMesh)
                         ),
                         "implicit_triangles": sum(
                             len(m.faces) for m in meshes if isinstance(m, VolumeMesh)
                         ),
                         "implicit_resolutions": [
                             m.resolution for m in meshes if isinstance(m, VolumeMesh)
+                        ],
+                        "parametric_triangles": sum(
+                            len(m.elements)
+                            for m in meshes
+                            if isinstance(m, ParametricMesh) and m.kind == "param"
+                        ),
+                        "curve_segments": sum(
+                            len(m.elements)
+                            for m in meshes
+                            if isinstance(m, ParametricMesh) and m.kind == "curve"
+                        ),
+                        "parametric_resolutions": [
+                            m.resolution for m in meshes if isinstance(m, ParametricMesh)
                         ],
                         "sample_ms": round(sample_ms, 2),
                         "scene_setup_ms": round(scene_ms, 2),

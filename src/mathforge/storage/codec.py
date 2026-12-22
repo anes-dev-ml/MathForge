@@ -29,6 +29,7 @@ from mathforge.engine.surfaces import (
     SurfaceScene,
     SurfaceSpec,
     is_implicit_surface,
+    parametric_kind,
     validate_surface_parameters,
 )
 
@@ -49,6 +50,7 @@ ADVANCED_DOCUMENT_VERSION = 12
 SURFACE_DOCUMENT_VERSION = 13
 PARAMETER_SURFACE_DOCUMENT_VERSION = 14
 VOLUME_SURFACE_DOCUMENT_VERSION = 15
+PARAMETRIC_SURFACE_DOCUMENT_VERSION = 16
 _ADVANCED_V12_OPERATIONS = frozenset(
     (
         "vector_angle",
@@ -309,7 +311,9 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             scene = _surface_scene(asdict(request.surface_scene), parameters=True, volume=True)
             payload = asdict(scene)
             version = VOLUME_SURFACE_DOCUMENT_VERSION
-            if scene.volume_z == DEFAULT_VOLUME_Z and not _contains_volume_row(scene):
+            if any(parametric_kind(row.expression) for row in scene.rows):
+                version = PARAMETRIC_SURFACE_DOCUMENT_VERSION
+            elif scene.volume_z == DEFAULT_VOLUME_Z and not _contains_volume_row(scene):
                 version = PARAMETER_SURFACE_DOCUMENT_VERSION
                 payload.pop("volume_z")
             if (
@@ -491,6 +495,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     SURFACE_DOCUMENT_VERSION,
                     PARAMETER_SURFACE_DOCUMENT_VERSION,
                     VOLUME_SURFACE_DOCUMENT_VERSION,
+                    PARAMETRIC_SURFACE_DOCUMENT_VERSION,
                 )
             )
         ):
@@ -499,6 +504,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             SURFACE_DOCUMENT_VERSION,
             PARAMETER_SURFACE_DOCUMENT_VERSION,
             VOLUME_SURFACE_DOCUMENT_VERSION,
+            PARAMETRIC_SURFACE_DOCUMENT_VERSION,
         ):
             return CalculationRequest(
                 "",
@@ -506,7 +512,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                 surface_scene=_surface_scene(
                     envelope[payload_key],
                     parameters=envelope[version_key] >= PARAMETER_SURFACE_DOCUMENT_VERSION,
-                    volume=envelope[version_key] == VOLUME_SURFACE_DOCUMENT_VERSION,
+                    volume=envelope[version_key] >= VOLUME_SURFACE_DOCUMENT_VERSION,
                 ),
             )
         return _request(
