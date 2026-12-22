@@ -172,7 +172,7 @@ def _complex(source):
     return visit(tree)
 
 
-def _numeric_root(parsed, x, lower, upper):
+def _numeric_root(parsed, x, lower, upper, *, trace=None):
     interval = Interval(lower, upper)
     if not real_continuous_on_interval(parsed, x, interval):
         raise InvalidExpression("Could not verify continuity on the root bracket.")
@@ -197,6 +197,8 @@ def _numeric_root(parsed, x, lower, upper):
             ) from error
 
     fa, fb = sign_at(a), sign_at(b)
+    if trace is not None:
+        trace.append((a, b, fa, fb))
     if fa == 0:
         return a.evalf(16), "Approximate endpoint root."
     if fb == 0:
@@ -207,6 +209,8 @@ def _numeric_root(parsed, x, lower, upper):
         mid = (a + b) / 2
         fm = sign_at(mid)
         width = float(b - a)
+        if trace is not None:
+            trace.append((a, b, mid, fm))
         if fm == 0 or width <= 1e-10 * max(1.0, abs(float(mid))):
             return (
                 mid.evalf(16),
@@ -294,7 +298,7 @@ def _binomial_probability(expression, cumulative):
 
 
 def evaluate_advanced(
-    expression, operation, *, variable="x", order=1, lower="", upper="", point=""
+    expression, operation, *, variable="x", order=1, lower="", upper="", point="", trace=None
 ):
     """Return (mathematical object, note, approximate flag)."""
     if operation in (
@@ -476,7 +480,7 @@ def evaluate_advanced(
     if operation is AdvancedOperation.NUMERIC_ROOT:
         if (b - a).is_positive is not True:
             raise InvalidExpression("Root bounds must be strictly increasing.")
-        value, note = _numeric_root(parsed, x, a, b)
+        value, note = _numeric_root(parsed, x, a, b, trace=trace)
         return value, note, True
     lo, hi = (a, b) if (b - a).is_nonnegative is True else (b, a)
     if not real_continuous_on_interval(parsed, x, Interval(lo, hi)):

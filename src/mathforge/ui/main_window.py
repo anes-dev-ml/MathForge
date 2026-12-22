@@ -1172,6 +1172,11 @@ class MainWindow(QMainWindow):
             and (
                 result.status in (CalculationStatus.EXACT, CalculationStatus.CONDITIONAL)
                 or (
+                    self.operation_choice.currentData()
+                    in ("numeric_root", "numeric_integral", "numeric_definite_integral")
+                    and result.status is CalculationStatus.APPROXIMATE
+                )
+                or (
                     self.operation_choice.currentData() == "limit"
                     and result.status is CalculationStatus.DIVERGENT
                     and result.text in ("oo", "-oo")

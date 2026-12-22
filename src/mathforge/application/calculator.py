@@ -174,6 +174,11 @@ def calculate(request: CalculationRequest) -> CalculationResult:
     try:
         if request.explain and request.operation not in SUPPORTED_OPERATIONS:
             raise InvalidExpression("Steps are not available for this operation.")
+        trace = (
+            []
+            if request.explain and request.operation == CalculationOperation.NUMERIC_ROOT
+            else None
+        )
         status = CalculationStatus.EXACT
         note = ""
         if request.operation.value in {op.value for op in GraphCalculusOperation}:
@@ -336,6 +341,7 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 lower=request.lower,
                 upper=request.upper,
                 point=request.point,
+                trace=trace,
             )
             if approximate:
                 status = CalculationStatus.APPROXIMATE
@@ -406,6 +412,14 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         if request.explain:
             try:
                 if request.operation in (
+                    CalculationOperation.NUMERIC_ROOT,
+                    CalculationOperation.NUMERIC_INTEGRAL,
+                    CalculationOperation.NUMERIC_DEFINITE_INTEGRAL,
+                ):
+                    from mathforge.engine.steps.numerical_steps import explain_numerical
+
+                    derivation = explain_numerical(request, exact, status, note, trace)
+                elif request.operation in (
                     CalculationOperation.SOLVE,
                     CalculationOperation.SOLVE_RATIONAL,
                 ):

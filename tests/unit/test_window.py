@@ -2356,3 +2356,30 @@ def test_solution_steps_worker_preserves_answer_and_invalidates_on_edit(window):
     window.expression_input.setText("x")
     assert not window.step_viewer.isVisible()
     assert not window.steps_button.isVisible()
+
+
+def test_numerical_root_steps_available_and_preserve_approximate_result(window):
+    from mathforge.application.calculator import CalculationStatus
+
+    window.advanced_nav.click()
+    window.operation_choice.setCurrentText("Numerical root (bisection)")
+    window.expression_input.setText("x^2-2")
+    window.advanced_fields.lower.setText("0")
+    window.advanced_fields.upper.setText("2")
+    window.calculate_button.click()
+    for _ in range(300):
+        if not window._worker.busy:
+            break
+        QTest.qWait(30)
+    assert window._result.status is CalculationStatus.APPROXIMATE
+    assert window.steps_button.isVisible()
+    before = window._result.text
+    window.steps_button.click()
+    for _ in range(300):
+        if not window._worker.busy:
+            break
+        QTest.qWait(30)
+    assert window.step_viewer.isVisible()
+    assert window._result.derivation.status == "approximate"
+    assert window._result.text == before
+    assert window.step_viewer.selector.count() > 2

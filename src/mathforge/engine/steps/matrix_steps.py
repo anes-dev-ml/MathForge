@@ -230,6 +230,79 @@ def _lu(a, builder):
     return Tuple(*(ImmutableMatrix(m) for m in (permutation, lower, upper)))
 
 
+def _spectrum(a, exact, builder, vectors):
+    lam = a.charpoly().gen
+    shifted = lam * eye(a.rows) - a
+    polynomial = shifted.det().expand()
+    builder.add(
+        "eigen_characteristic",
+        "Construct the characteristic matrix",
+        "Eigenvalues make the determinant of λI − A zero.",
+        Symbol("M"),
+        shifted,
+    )
+    builder.add(
+        "eigen_polynomial",
+        "Characteristic polynomial",
+        "Expand the determinant.",
+        Symbol("p"),
+        polynomial,
+    )
+    factors = []
+    for entry in exact:
+        value, count = entry[:2]
+        factors.append((lam - value) ** count)
+    if (
+        sum(int(entry[1]) for entry in exact) != a.rows
+        or simplify(Mul(*factors).expand() - polynomial) != 0
+    ):
+        raise UnsupportedStep(
+            "The eigenvalues could not be verified against the characteristic polynomial."
+        )
+    builder.add(
+        "eigen_factor",
+        "Factor the characteristic polynomial",
+        "The verified factors give the eigenvalues and their algebraic multiplicities.",
+        polynomial,
+        Mul(*factors, evaluate=False),
+    )
+    for entry in exact:
+        value, count = entry[:2]
+        builder.add(
+            "eigen_root", "Read an eigenvalue", f"Algebraic multiplicity: {count}.", lam, value
+        )
+        if not vectors:
+            continue
+        basis = entry[2]
+        system = a - value * eye(a.rows)
+        builder.add(
+            "eigen_system",
+            "Construct the eigenspace system",
+            "Solve (A − λI)v = 0.",
+            Symbol("A-λI"),
+            system,
+        )
+        if all(cell.is_Rational for cell in system):
+            _, pivots = reduce_rows(system, builder)
+            if len(basis) != a.cols - len(pivots):
+                raise UnsupportedStep("Eigenspace dimension differs from the row reduction.")
+        elif len(basis) != len(system.nullspace()):
+            raise UnsupportedStep("Eigenspace dimension could not be verified.")
+        if not basis or Matrix.hstack(*basis).rank() != len(basis):
+            raise UnsupportedStep("Eigenspace basis is not independent.")
+        for i, v in enumerate(basis, 1):
+            if any(simplify(cell) != 0 for cell in system * v):
+                raise UnsupportedStep("An eigenvector failed substitution.")
+            builder.add(
+                "eigenvector_basis",
+                f"Basis vector {i}",
+                "This nonzero vector satisfies Av = λv.",
+                Symbol(f"v_{i}"),
+                v,
+            )
+    return exact
+
+
 def explain_matrix(request, exact, note):
     builder = Builder()
     try:
@@ -249,6 +322,8 @@ def explain_matrix(request, exact, note):
             )
         elif op == "determinant":
             value = _determinant(a, builder)
+        elif op in ("eigenvalues", "eigenvectors"):
+            value = _spectrum(a, exact, builder, op == "eigenvectors")
         elif op == "matrix_trace":
             terms = list(a.diagonal())
             value = sum(terms)
