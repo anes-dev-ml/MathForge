@@ -19,6 +19,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.piecewise import is_piecewise
 from mathforge.engine.surfaces import (
+    DEFAULT_SURFACE_PARAMETERS,
     MAX_SURFACES,
     SURFACE_COLORS,
     SURFACE_OPACITIES,
@@ -26,6 +27,7 @@ from mathforge.engine.surfaces import (
     SURFACE_SIZES,
     SurfaceScene,
     SurfaceSpec,
+    validate_surface_parameters,
 )
 
 MAX_LEGACY_BYTES = 16 * 1024
@@ -43,6 +45,7 @@ EQUATIONS_DOCUMENT_VERSION = 10
 MATRIX_DOCUMENT_VERSION = 11
 ADVANCED_DOCUMENT_VERSION = 12
 SURFACE_DOCUMENT_VERSION = 13
+PARAMETER_SURFACE_DOCUMENT_VERSION = 14
 _ADVANCED_V12_OPERATIONS = frozenset(
     (
         "vector_angle",
@@ -210,21 +213,27 @@ def _request(
     )
 
 
-def _surface_scene(data) -> SurfaceScene:
-    if not isinstance(data, dict) or set(data) != {"rows", "bounds", "size", "z_limits"}:
+def _surface_scene(data, *, parameters=False) -> SurfaceScene:
+    expected = {"rows", "bounds", "size", "z_limits"}
+    if parameters:
+        expected.add("shared_parameters")
+    if not isinstance(data, dict) or set(data) != expected:
         raise SavedRequestError("Invalid saved surface scene.")
     rows = data["rows"]
     if not isinstance(rows, list | tuple) or not 1 <= len(rows) <= MAX_SURFACES:
         raise SavedRequestError("Invalid surface count.")
     specs = []
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {
-            "expression",
-            "color",
-            "wireframe",
-            "visible",
-            "opacity",
-        }:
+        if not isinstance(row, dict) or set(row) != (
+            {
+                "expression",
+                "color",
+                "wireframe",
+                "visible",
+                "opacity",
+            }
+            | ({"parameters"} if parameters else set())
+        ):
             raise SavedRequestError("Invalid surface settings.")
         _text(row["expression"], 512)
         if (
@@ -235,7 +244,15 @@ def _surface_scene(data) -> SurfaceScene:
             or row["opacity"] not in SURFACE_OPACITIES
         ):
             raise SavedRequestError("Invalid surface display settings.")
-        specs.append(SurfaceSpec(**row))
+        bound = row.get("parameters")
+        specs.append(
+            SurfaceSpec(
+                **{
+                    **row,
+                    "parameters": validate_surface_parameters(bound) if bound is not None else None,
+                }
+            )
+        )
     if not any(row.expression.strip() for row in specs):
         raise SavedRequestError("Enter at least one surface.")
     bounds = data["bounds"]
@@ -251,7 +268,13 @@ def _surface_scene(data) -> SurfaceScene:
         if not isinstance(z, list | tuple) or len(z) != 2:
             raise SavedRequestError("Invalid surface Z limits.")
         validate_y_viewport(*z)
-    return SurfaceScene(tuple(specs), tuple(bounds), size, tuple(z) if z is not None else None)
+    return SurfaceScene(
+        tuple(specs),
+        tuple(bounds),
+        size,
+        tuple(z) if z is not None else None,
+        validate_surface_parameters(data.get("shared_parameters", DEFAULT_SURFACE_PARAMETERS)),
+    )
 
 
 def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -> bytes:
@@ -262,9 +285,18 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 "", CalculationOperation.SURFACE, surface_scene=request.surface_scene
             ):
                 raise SavedRequestError("Invalid surface preset request.")
-            scene = _surface_scene(asdict(request.surface_scene))
+            scene = _surface_scene(asdict(request.surface_scene), parameters=True)
+            payload = asdict(scene)
+            version = PARAMETER_SURFACE_DOCUMENT_VERSION
+            if scene.shared_parameters == DEFAULT_SURFACE_PARAMETERS and all(
+                row.parameters is None for row in scene.rows
+            ):
+                version = SURFACE_DOCUMENT_VERSION
+                payload.pop("shared_parameters")
+                for row in payload["rows"]:
+                    row.pop("parameters")
             raw = json.dumps(
-                {"document_version": SURFACE_DOCUMENT_VERSION, "calculation": asdict(scene)},
+                {"document_version": version, "calculation": payload},
                 ensure_ascii=False,
                 allow_nan=False,
                 separators=(",", ":"),
@@ -273,11 +305,15 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
             if len(raw) > MAX_SAVED_BYTES:
                 raise SavedRequestError("Saved scene exceeds its byte budget.")
             return raw
-        if request.surface_size != SURFACE_SIZE:
+        if (
+            request.surface_size != SURFACE_SIZE
+            or request.surface_parameters != DEFAULT_SURFACE_PARAMETERS
+        ):
             raise SavedRequestError("Only complete surface scenes can be saved.")
         data = asdict(request)
         data.pop("surface_size")
         data.pop("surface_scene")
+        data.pop("surface_parameters")
         piecewise = any(is_piecewise(f) for f in request.graph_functions)
         if piecewise and (legacy or request.operation is not CalculationOperation.GRAPH):
             raise SavedRequestError("Piecewise functions require graph document v7.")
@@ -422,15 +458,22 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     MATRIX_DOCUMENT_VERSION,
                     ADVANCED_DOCUMENT_VERSION,
                     SURFACE_DOCUMENT_VERSION,
+                    PARAMETER_SURFACE_DOCUMENT_VERSION,
                 )
             )
         ):
             raise SavedRequestError("Unsupported saved request version.")
-        if not legacy and envelope[version_key] == SURFACE_DOCUMENT_VERSION:
+        if not legacy and envelope[version_key] in (
+            SURFACE_DOCUMENT_VERSION,
+            PARAMETER_SURFACE_DOCUMENT_VERSION,
+        ):
             return CalculationRequest(
                 "",
                 CalculationOperation.SURFACE,
-                surface_scene=_surface_scene(envelope[payload_key]),
+                surface_scene=_surface_scene(
+                    envelope[payload_key],
+                    parameters=envelope[version_key] == PARAMETER_SURFACE_DOCUMENT_VERSION,
+                ),
             )
         return _request(
             envelope[payload_key],

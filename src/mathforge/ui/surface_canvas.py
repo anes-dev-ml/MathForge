@@ -6,7 +6,7 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.colors import LinearSegmentedColormap, to_rgba
 from matplotlib.figure import Figure
-from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from PySide6.QtWidgets import QWidget
 
 from mathforge.engine.graphing import validate_y_viewport
@@ -44,6 +44,7 @@ class SurfaceCanvas(FigureCanvasQTAgg):
             "forge", ["#6257B8", "#A5A6FF", "#D4B16A", "#FFF0B2"]
         )
         self._layers: dict[int, _RasterLayer] = {}
+        self._overlay = None
         self._zoom = 1.0
         self._fit_z = (-1.0, 1.0)
         self.mpl_connect("scroll_event", lambda e: self.zoom(1.12 if e.step > 0 else 1 / 1.12))
@@ -143,6 +144,22 @@ class SurfaceCanvas(FigureCanvasQTAgg):
             colors[:, 3] = layer.opacity
             artist.set_facecolor(colors)
             artist.set_edgecolor((0.08, 0.09, 0.12, 0.35 * layer.opacity))
+
+    def set_overlay(self, segments):
+        if not len(segments):
+            if self._overlay is not None:
+                self._overlay.remove()
+                self._overlay = None
+                self.draw_idle()
+            return
+        if self._overlay is None:
+            self._overlay = Line3DCollection(
+                segments, colors="#FFF3AA", linewidths=2, axlim_clip=True
+            )
+            self.axes.add_collection3d(self._overlay, autolim=False)
+        else:
+            self._overlay.set_segments(segments)
+        self.draw_idle()
 
     def set_wireframe(self, wireframe: bool) -> None:
         if self._first:

@@ -97,6 +97,18 @@ class GpuSurfaceCanvas(GLViewWidget):
         )
         self.addItem(self.grid)
         self.addItem(self.axes_lines)
+        self._overlay_segments = np.empty((0, 2, 3))
+        self._overlay = _SurfaceLineItem(
+            self._report_failure,
+            pos=np.empty((0, 3)),
+            mode="lines",
+            color=QColor("#FFF3AA"),
+            width=2,
+            glOptions="opaque",
+        )
+        self._overlay.setDepthValue(2)
+        self.addItem(self._overlay)
+        self._overlay.setVisible(False)
         self.reset_camera()
 
     @property
@@ -266,6 +278,22 @@ class GpuSurfaceCanvas(GLViewWidget):
     def _update_geometry(self):
         for state in self._layers.values():
             self._update_layer(state)
+        self._update_overlay()
+
+    def set_overlay(self, segments):
+        self._overlay_segments = np.asarray(segments, dtype=float).reshape(-1, 2, 3)
+        self._update_overlay()
+
+    def _update_overlay(self):
+        lo, hi = self._z_limits
+        segments = self._overlay_segments
+        visible = segments[np.all((segments[:, :, 2] >= lo) & (segments[:, :, 2] <= hi), axis=1)]
+        if len(visible):
+            points = normalize_surface_vertices(
+                visible.reshape(-1, 3), self._axis_bounds, self._z_limits
+            )
+            self._overlay.setData(pos=points)
+        self._overlay.setVisible(bool(len(visible)))
 
     def _update_layer(self, state):
         layer = state.layer

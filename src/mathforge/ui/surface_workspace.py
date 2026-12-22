@@ -1,5 +1,6 @@
 """Independent, local 3D workspace using the shared calculation worker."""
 
+import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -22,13 +24,17 @@ from mathforge.application.calculator import (
     CalculationStatus,
 )
 from mathforge.engine.graphing import MAX_X, MAX_Y, validate_viewport, validate_y_viewport
+from mathforge.engine.surface_analysis import probe_surface, surface_intersection, surface_section
 from mathforge.engine.surfaces import (
+    DEFAULT_SURFACE_PARAMETERS,
     MAX_SURFACES,
     SURFACE_COLORS,
     SURFACE_SIZES,
     SurfaceScene,
     SurfaceSpec,
+    surface_parameter_names,
 )
+from mathforge.ui.parameter_animation import AnimationDialog, AnimationSettings
 from mathforge.ui.surface_canvas import SurfaceCanvas
 from mathforge.ui.surface_renderer import SurfaceLayer, SurfaceRenderer
 
@@ -38,6 +44,7 @@ class SurfaceRow(QFrame):
         super().__init__()
         self.key = key
         self.mesh = None
+        self.parameters = None
         self.setObjectName("card")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -109,6 +116,13 @@ class SurfaceWorkspace(QWidget):
         self._next_key = 0
         self._restoring = False
         self._active = True
+        self.shared_parameters = DEFAULT_SURFACE_PARAMETERS
+        self._playing = False
+        self._animation_direction = 1
+        self._animation_settings = AnimationSettings()
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setSingleShot(True)
+        self._animation_timer.timeout.connect(self._animation_step)
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
         self._live_timer.setInterval(250)
@@ -168,6 +182,7 @@ class SurfaceWorkspace(QWidget):
             fields.addWidget(QLabel(label), 2 * (i // 2), i % 2)
             fields.addWidget(box, 2 * (i // 2) + 1, i % 2)
         left.addWidget(self.bounds_panel)
+        self._build_parameters(left)
         self.bounds_panel.hide()
         self.bounds_toggle.toggled.connect(self.bounds_panel.setVisible)
         quality_row = QHBoxLayout()
@@ -213,6 +228,9 @@ class SurfaceWorkspace(QWidget):
             button.setObjectName("graphSmallButton")
             button.clicked.connect(lambda _checked=False, call=fn: call())
             tools.addWidget(button)
+        self.analysis_toggle = QPushButton("Analyze")
+        self.analysis_toggle.setCheckable(True)
+        tools.addWidget(self.analysis_toggle)
         tools.addStretch()
         right.addLayout(tools)
         self._gpu_active = False
@@ -240,12 +258,333 @@ class SurfaceWorkspace(QWidget):
         fit_z.clicked.connect(self._fit_z)
         z_tools.addWidget(fit_z)
         right.addLayout(z_tools)
+        self._build_analysis(right)
         self.message = QLabel("Drag to rotate · Scroll to zoom · Plot to sample")
         self.message.setWordWrap(True)
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         right.addWidget(self.message)
         root.addLayout(right, 1)
+        self._refresh_parameter_scopes()
+        self._refresh_analysis_sources()
+
+    def _build_analysis(self, right):
+        self.analysis_panel = QWidget()
+        layout = QVBoxLayout(self.analysis_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        controls = QHBoxLayout()
+        self.analysis_mode = QComboBox()
+        self.analysis_mode.addItems(
+            ["Point probe", "X section", "Y section", "Z level", "Intersection"]
+        )
+        self.analysis_source = QComboBox()
+        self.analysis_other = QComboBox()
+        self.analysis_x = self._bound("Probe X / section coordinate", 0, MAX_Y)
+        self.analysis_y = self._bound("Probe Y", 0, MAX_X)
+        self.analysis_x_label = QLabel("x")
+        self.analysis_y_label = QLabel("y")
+        for widget in (
+            self.analysis_mode,
+            self.analysis_source,
+            self.analysis_other,
+            self.analysis_x_label,
+            self.analysis_x,
+            self.analysis_y_label,
+            self.analysis_y,
+        ):
+            controls.addWidget(widget)
+        layout.addLayout(controls)
+        self.analysis_result = QLabel("Choose a sampled surface.")
+        self.analysis_result.setWordWrap(True)
+        layout.addWidget(self.analysis_result)
+        right.addWidget(self.analysis_panel)
+        self.analysis_panel.hide()
+        self.analysis_toggle.toggled.connect(self.analysis_panel.setVisible)
+        self.analysis_toggle.toggled.connect(self._refresh_analysis)
+        for combo in (self.analysis_mode, self.analysis_source, self.analysis_other):
+            combo.currentIndexChanged.connect(self._refresh_analysis)
+        self.analysis_x.valueChanged.connect(self._refresh_analysis)
+        self.analysis_y.valueChanged.connect(self._refresh_analysis)
+        self._refresh_analysis()
+
+    def _refresh_analysis_sources(self):
+        for combo in (self.analysis_source, self.analysis_other):
+            key = combo.currentData()
+            with QSignalBlocker(combo):
+                combo.clear()
+                for i, row in enumerate(self.rows, 1):
+                    combo.addItem(f"Surface {i}", row.key)
+                index = combo.findData(key)
+                combo.setCurrentIndex(
+                    index
+                    if index >= 0
+                    else min(int(combo is self.analysis_other), len(self.rows) - 1)
+                )
+        self._refresh_analysis()
+
+    def _refresh_analysis(self, *_):
+        mode = self.analysis_mode.currentIndex()
+        self.analysis_other.setVisible(mode == 4)
+        self.analysis_x.setVisible(mode != 4)
+        self.analysis_x_label.setVisible(mode != 4)
+        self.analysis_x_label.setText(("x", "x", "y", "z", "")[mode])
+        self.analysis_y.setVisible(mode == 0)
+        self.analysis_y_label.setVisible(mode == 0)
+        if not self.analysis_toggle.isChecked():
+            if hasattr(self.canvas, "set_overlay"):
+                self.canvas.set_overlay(np.empty((0, 2, 3)))
+            return
+        empty = np.empty((0, 2, 3))
+        self.canvas.set_overlay(empty)
+        if self._busy:
+            self.analysis_result.setText("Waiting for sampling…")
+            return
+        row = next((r for r in self.rows if r.key == self.analysis_source.currentData()), None)
+        if row is None or row.mesh is None or not row.visible_surface.isChecked():
+            self.analysis_result.setText("Plot and show the selected surface first.")
+            return
+        if mode == 0:
+            z = probe_surface(row.mesh, self.analysis_x.value(), self.analysis_y.value())
+            self.analysis_result.setText(
+                "Outside resolved mesh."
+                if z is None
+                else f"Sampled z ≈ {z:.8g} (triangle interpolation)"
+            )
+            return
+        if mode == 4:
+            other = next((r for r in self.rows if r.key == self.analysis_other.currentData()), None)
+            if (
+                other is None
+                or other is row
+                or other.mesh is None
+                or not other.visible_surface.isChecked()
+            ):
+                self.analysis_result.setText("Select two distinct, plotted and visible surfaces.")
+                return
+            result = surface_intersection(row.mesh, other.mesh)
+        else:
+            result = surface_section(row.mesh, "xyz"[mode - 1], self.analysis_x.value())
+        self.canvas.set_overlay(result.segments)
+        text = (
+            "Approximate mesh curve"
+            if len(result.segments)
+            else "No resolved crossing curve in sampled domain"
+        )
+        if result.coincident_triangles:
+            text += " · coincident patches omitted"
+        self.analysis_result.setText(text + ". Tangencies and fine features may be missed.")
+
+    def _build_parameters(self, left):
+        self.parameter_toggle = QPushButton("Parameters · a, b, c")
+        self.parameter_toggle.setCheckable(True)
+        left.addWidget(self.parameter_toggle)
+        self.parameter_panel = QWidget()
+        grid = QGridLayout(self.parameter_panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.parameter_scope = QComboBox()
+        self.parameter_scope.currentIndexChanged.connect(self._parameter_scope_changed)
+        grid.addWidget(self.parameter_scope, 0, 0, 1, 3)
+        self.parameter_independent = QCheckBox("Independent values")
+        self.parameter_independent.toggled.connect(self._set_parameter_independent)
+        grid.addWidget(self.parameter_independent, 1, 0, 1, 3)
+        self.parameter_sliders = []
+        self.parameter_boxes = []
+        for i, name in enumerate("abc"):
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setAccessibleName(f"Parameter {name} slider")
+            box = QDoubleSpinBox()
+            box.setRange(-1000, 1000)
+            box.setDecimals(1)
+            box.setSingleStep(0.1)
+            box.setKeyboardTracking(False)
+            box.setAccessibleName(f"Parameter {name} value")
+            slider.valueChanged.connect(lambda value, index=i: self._set_parameter(index, value))
+            box.valueChanged.connect(
+                lambda value, index=i: self._set_parameter(index, round(value * 10))
+            )
+            self.parameter_sliders.append(slider)
+            self.parameter_boxes.append(box)
+            grid.addWidget(QLabel(name), i + 2, 0)
+            grid.addWidget(slider, i + 2, 1)
+            grid.addWidget(box, i + 2, 2)
+        self.animation_target = QComboBox()
+        self.animation_target.addItems(list("abc"))
+        self.animation_play = QPushButton("Play")
+        self.animation_play.clicked.connect(self._toggle_animation)
+        self.animation_config = QPushButton("Settings")
+        self.animation_config.clicked.connect(self._configure_animation)
+        grid.addWidget(self.animation_target, 5, 0)
+        grid.addWidget(self.animation_play, 5, 1)
+        grid.addWidget(self.animation_config, 5, 2)
+        self.parameter_reset = QPushButton("Reset a, b, c")
+        self.parameter_reset.clicked.connect(self._reset_parameters)
+        grid.addWidget(self.parameter_reset, 6, 0, 1, 3)
+        self.parameter_toggle.toggled.connect(self.parameter_panel.setVisible)
+        self.parameter_toggle.toggled.connect(
+            lambda shown: None if shown else self._stop_animation()
+        )
+        self.parameter_panel.hide()
+        left.addWidget(self.parameter_panel)
+
+    def _scope_row(self):
+        key = self.parameter_scope.currentData()
+        return next((row for row in self.rows if row.key == key), None)
+
+    def _row_parameters(self, row):
+        return row.parameters if row.parameters is not None else self.shared_parameters
+
+    def _scope_values(self):
+        row = self._scope_row()
+        return self._row_parameters(row) if row is not None else self.shared_parameters
+
+    def _refresh_parameter_scopes(self):
+        key = self.parameter_scope.currentData()
+        with QSignalBlocker(self.parameter_scope):
+            self.parameter_scope.clear()
+            self.parameter_scope.addItem("Shared parameters", None)
+            for i, row in enumerate(self.rows, 1):
+                self.parameter_scope.addItem(f"Surface {i}", row.key)
+            self.parameter_scope.setCurrentIndex(max(0, self.parameter_scope.findData(key)))
+        self._sync_parameter_controls()
+
+    def _parameter_scope_changed(self):
+        self._stop_animation()
+        self._sync_parameter_controls()
+
+    def _sync_parameter_controls(self):
+        row = self._scope_row()
+        editable = (
+            (row is None or row.parameters is not None) and not self._busy and not self._playing
+        )
+        with QSignalBlocker(self.parameter_independent):
+            self.parameter_independent.setVisible(row is not None)
+            self.parameter_independent.setChecked(row is not None and row.parameters is not None)
+        self.parameter_scope.setEnabled(not self._busy and not self._playing)
+        self.parameter_independent.setEnabled(not self._busy and not self._playing)
+        self.animation_target.setEnabled(editable)
+        self.animation_config.setEnabled(editable)
+        self.animation_play.setEnabled(editable or self._playing)
+        self.parameter_reset.setEnabled(editable)
+        for value, slider, box in zip(
+            self._scope_values(), self.parameter_sliders, self.parameter_boxes, strict=True
+        ):
+            with QSignalBlocker(slider), QSignalBlocker(box):
+                slider.setRange(min(-100, value), max(100, value))
+                slider.setValue(value)
+                box.setValue(value / 10)
+            slider.setEnabled(editable)
+            box.setEnabled(editable)
+
+    def _affected_rows(self):
+        row = self._scope_row()
+        if row is None:
+            return [item for item in self.rows if item.parameters is None]
+        return [row] if row.parameters is not None else []
+
+    def _change_values(self, values):
+        before = self._scope_values()
+        row = self._scope_row()
+        if row is None:
+            self.shared_parameters = values
+        elif row.parameters is not None:
+            row.parameters = values
+        else:
+            return False
+        changed = {name for name, old, new in zip("abc", before, values, strict=True) if old != new}
+        affected = [
+            r
+            for r in self._affected_rows()
+            if surface_parameter_names(r.expression.text()) & changed
+        ]
+        for item in affected:
+            item.mesh = None
+            item.note.setText("Parameters changed; plot to sample.")
+        self._sync_parameter_controls()
+        if affected:
+            self._render()
+            self._schedule_live()
+        return bool(affected)
+
+    def _set_parameter(self, index, value):
+        if self._busy or self._playing:
+            return
+        values = list(self._scope_values())
+        values[index] = value
+        self._change_values(tuple(values))
+
+    def _reset_parameters(self):
+        if not self._busy and not self._playing:
+            self._change_values(DEFAULT_SURFACE_PARAMETERS)
+
+    def _set_parameter_independent(self, checked):
+        row = self._scope_row()
+        if row is None or self._busy or self._playing:
+            return
+        before = self._row_parameters(row)
+        row.parameters = self.shared_parameters if checked else None
+        after = self._row_parameters(row)
+        self._sync_parameter_controls()
+        changed = {name for name, old, new in zip("abc", before, after, strict=True) if old != new}
+        if surface_parameter_names(row.expression.text()) & changed:
+            self._invalidate_row(row)
+
+    def _configure_animation(self):
+        dialog = AnimationDialog(
+            self.animation_target.currentText(), self._animation_settings, self
+        )
+        if dialog.exec():
+            self._animation_settings = dialog.settings
+
+    def _toggle_animation(self):
+        if self._playing:
+            self._stop_animation()
+            return
+        if self._busy:
+            return
+        name = self.animation_target.currentText()
+        if not any(
+            name in surface_parameter_names(row.expression.text()) for row in self._affected_rows()
+        ):
+            self.message.setText(f"No surface uses {name} in this scope.")
+            return
+        self._live_timer.stop()
+        self._playing = True
+        self._animation_direction = 1
+        self.animation_play.setText("Pause")
+        self._sync_parameter_controls()
+        self._update_plot_button()
+        self._animation_step()
+
+    def _stop_animation(self):
+        if not self._playing:
+            return
+        self._playing = False
+        self._animation_timer.stop()
+        self.animation_play.setText("Play")
+        self._sync_parameter_controls()
+        self._update_plot_button()
+
+    def _animation_step(self):
+        if not self._playing or self._busy or not self._active:
+            return
+        index = self.animation_target.currentIndex()
+        values = list(self._scope_values())
+        settings = self._animation_settings
+        value = values[index]
+        if not settings.minimum <= value <= settings.maximum:
+            result = (settings.minimum, 1)
+        else:
+            result = settings.advance(value, self._animation_direction)
+        if result is None:
+            self._stop_animation()
+            return
+        values[index], self._animation_direction = result
+        if self._change_values(tuple(values)):
+            self.plot()
+            if not self._busy:
+                self._stop_animation()
+        else:
+            self._animation_timer.start(settings.delay)
 
     def _choose_renderer(self, prefer_gpu: bool) -> SurfaceRenderer:
         if prefer_gpu:
@@ -285,6 +624,8 @@ class SurfaceWorkspace(QWidget):
             replacement.widget.show()
         old.widget.deleteLater()
         self._sync_z()
+        if self.analysis_toggle.isChecked():
+            self._refresh_analysis()
         self._show_renderer_status(
             f"Using Matplotlib: {reason} Camera reset; surfaces and Z limits retained."
         )
@@ -311,6 +652,7 @@ class SurfaceWorkspace(QWidget):
             self.rows_scroll.ensureWidgetVisible(self.rows[-1])
 
     def add_row(self, expression=""):
+        self._stop_animation()
         if len(self.rows) >= MAX_SURFACES or self._busy:
             return None
         row = SurfaceRow(self._next_key, expression, (0, 2, 3, 4)[len(self.rows)])
@@ -324,6 +666,12 @@ class SurfaceWorkspace(QWidget):
             control.currentIndexChanged.connect(self._restyle)
         row.visible_surface.toggled.connect(self._restyle)
         self._row_buttons()
+        if hasattr(self, "parameter_scope"):
+            self._refresh_parameter_scopes()
+            if surface_parameter_names(expression):
+                self.parameter_toggle.setChecked(True)
+        if hasattr(self, "analysis_source"):
+            self._refresh_analysis_sources()
         if hasattr(self, "save_button"):
             self._update_plot_button()
             self._schedule_live()
@@ -332,11 +680,14 @@ class SurfaceWorkspace(QWidget):
     def remove_row(self, row):
         if self._busy or row not in self.rows or row is self.rows[0]:
             return
+        self._stop_animation()
         self.rows.remove(row)
         self.rows_layout.removeWidget(row)
         row.hide()
         row.deleteLater()
         self._row_buttons()
+        self._refresh_parameter_scopes()
+        self._refresh_analysis_sources()
         self._restyle()
         self._update_plot_button()
 
@@ -355,8 +706,13 @@ class SurfaceWorkspace(QWidget):
         if not self._restoring:
             self.canvas.set_scene(self._layers(), fit=fit)
             self._sync_z()
+            if self.analysis_toggle.isChecked():
+                self._refresh_analysis()
 
     def _invalidate_row(self, row):
+        self._stop_animation()
+        if surface_parameter_names(row.expression.text()):
+            self.parameter_toggle.setChecked(True)
         row.mesh = None
         row.note.setText("Changed; plot to sample." if row.expression.text().strip() else "")
         self._render()
@@ -364,6 +720,7 @@ class SurfaceWorkspace(QWidget):
         self._schedule_live()
 
     def _invalidate(self, *_):
+        self._stop_animation()
         for row in self.rows:
             row.mesh = None
             row.note.clear()
@@ -379,6 +736,7 @@ class SurfaceWorkspace(QWidget):
     def set_active(self, active):
         self._active = active
         if not active:
+            self._stop_animation()
             self._live_timer.stop()
         else:
             self._schedule_live()
@@ -394,6 +752,7 @@ class SurfaceWorkspace(QWidget):
             self._active
             and not self._restoring
             and not self._busy
+            and not self._playing
             and self.live.isChecked()
             and any(row.mesh is None and row.expression.text().strip() for row in self.rows)
         ):
@@ -408,12 +767,14 @@ class SurfaceWorkspace(QWidget):
                     row.style.currentIndex() == 1,
                     row.visible_surface.isChecked(),
                     row.opacity.currentData(),
+                    row.parameters,
                 )
                 for row in self.rows
             ),
             tuple(box.value() for box in self.bounds),
             self.quality.currentData(),
             None if self._auto_fit else self.canvas.get_z_limits(),
+            self.shared_parameters,
         )
         return CalculationRequest("", CalculationOperation.SURFACE, surface_scene=scene)
 
@@ -421,6 +782,7 @@ class SurfaceWorkspace(QWidget):
         scene = request.surface_scene
         if self._busy or scene is None:
             return
+        self._stop_animation()
         self._live_timer.stop()
         self._restoring = True
         try:
@@ -430,9 +792,11 @@ class SurfaceWorkspace(QWidget):
                 row.deleteLater()
             self.rows = self.rows[:1]
             first = self.rows[0]
+            self.shared_parameters = scene.shared_parameters
             for index, spec in enumerate(scene.rows):
                 row = first if index == 0 else self.add_row()
                 row.mesh = None
+                row.parameters = spec.parameters
                 row.note.clear()
                 for widget in (
                     row.expression,
@@ -471,6 +835,11 @@ class SurfaceWorkspace(QWidget):
             self._restoring = False
         self._render()
         self._row_buttons()
+        self._refresh_parameter_scopes()
+        self.parameter_toggle.setChecked(
+            any(surface_parameter_names(row.expression.text()) for row in self.rows)
+        )
+        self._refresh_analysis_sources()
         self._update_plot_button()
         self.message.setText("Scene restored; plot to sample.")
 
@@ -478,7 +847,11 @@ class SurfaceWorkspace(QWidget):
         self._render()
 
     def _update_plot_button(self):
-        enabled = not self._busy and any(row.expression.text().strip() for row in self.rows)
+        enabled = (
+            not self._busy
+            and not self._playing
+            and any(row.expression.text().strip() for row in self.rows)
+        )
         self.plot_button.setEnabled(enabled)
         self.save_button.setEnabled(enabled)
 
@@ -527,6 +900,10 @@ class SurfaceWorkspace(QWidget):
             self._active_row = None
             self._queue.clear()
             self._set_busy(False)
+            if self.analysis_toggle.isChecked():
+                self._refresh_analysis()
+            if self._playing:
+                self._animation_timer.start(self._animation_settings.delay)
             if self._cancelled:
                 self.message.setText("Calculation cancelled.")
             elif len(self.rows) > 1:
@@ -544,6 +921,7 @@ class SurfaceWorkspace(QWidget):
             graph_y_lower=y0,
             graph_y_upper=y1,
             surface_size=self.quality.currentData(),
+            surface_parameters=self._row_parameters(row),
         )
         row.note.setText("Sampling…")
         self.message.setText(f"Sampling {row.label.text().lower()} locally…")
@@ -551,6 +929,9 @@ class SurfaceWorkspace(QWidget):
 
     def _set_busy(self, busy):
         self._busy = busy
+        if busy and self.analysis_toggle.isChecked():
+            self._refresh_analysis()
+        self._sync_parameter_controls()
         for widget in (self.examples, self.quality, self.live, *self.bounds):
             widget.setEnabled(not busy)
         for row in self.rows:
@@ -562,6 +943,7 @@ class SurfaceWorkspace(QWidget):
         self.cancel_button.setEnabled(busy)
 
     def mark_cancelled(self):
+        self._stop_animation()
         self._cancelled = True
         self.cancel_button.setEnabled(False)
 
@@ -569,6 +951,7 @@ class SurfaceWorkspace(QWidget):
         request, self._request = self._request, None
         row = self._active_row
         if self._cancelled or result.status is CalculationStatus.CANCELLED:
+            self._stop_animation()
             self._cancelled = True
             if row is not None:
                 row.note.setText("Cancelled.")
@@ -594,6 +977,7 @@ class SurfaceWorkspace(QWidget):
             self._render(fit=self._auto_fit)
             row.note.setText(result.note)
         elif row is not None:
+            self._stop_animation()
             row.note.setText(
                 result.text
                 if result.status is not CalculationStatus.APPROXIMATE

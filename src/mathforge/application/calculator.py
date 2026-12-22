@@ -22,7 +22,13 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
 from mathforge.engine.scientific import evaluate_scientific
-from mathforge.engine.surfaces import SURFACE_SIZE, SurfaceMesh, SurfaceScene, sample_surface
+from mathforge.engine.surfaces import (
+    DEFAULT_SURFACE_PARAMETERS,
+    SURFACE_SIZE,
+    SurfaceMesh,
+    SurfaceScene,
+    sample_surface,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +140,7 @@ class CalculationRequest:
     graph_y_upper: float = 10.0
     surface_size: int = SURFACE_SIZE
     surface_scene: SurfaceScene | None = None
+    surface_parameters: tuple[int, int, int] = DEFAULT_SURFACE_PARAMETERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +216,7 @@ def calculate(request: CalculationRequest) -> CalculationResult:
                 request.graph_y_lower,
                 request.graph_y_upper,
                 size=request.surface_size,
+                parameters=request.surface_parameters,
             )
             count = sum(sum(row) for row in mesh.cells)
             return CalculationResult(
