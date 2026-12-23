@@ -26,7 +26,13 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
-from mathforge.engine.scientific import ANGLE_MODES, DEFAULT_ANGLE_MODE
+from mathforge.engine.scientific import (
+    ANGLE_MODES,
+    DEFAULT_ANGLE_MODE,
+    MAX_DECIMAL_TEXT,
+    reusable_value,
+    valid_decimal_cache,
+)
 from mathforge.engine.steps.models import (
     MAX_DEPTH,
     MAX_STEP_FORMULA,
@@ -54,7 +60,7 @@ from mathforge.engine.surfaces import (
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 27
+PROTOCOL_VERSION = 28
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -277,6 +283,8 @@ def _result(data: dict) -> CalculationResult:
         ("formatted", MAX_FORMATTED),
         ("latex", MAX_LATEX),
         ("note", MAX_NOTE),
+        ("decimal", MAX_DECIMAL_TEXT),
+        ("reuse_expression", MAX_REQUEST_FIELD),
     ):
         _check_text(data[name], budget, name)
     if not data["text"].strip():
@@ -324,6 +332,26 @@ def _result(data: dict) -> CalculationResult:
         )
         if data["text"] != expected:
             raise ProtocolError("Matrix result cells do not match result text.")
+    if data["decimal"] and (
+        status is not CalculationStatus.EXACT
+        or series
+        or landmarks
+        or surface
+        or differential
+        or matrix_values
+        or not valid_decimal_cache(data["decimal"])
+    ):
+        raise ProtocolError("Invalid cached decimal result.")
+    if data["reuse_expression"] and (
+        status is not CalculationStatus.EXACT
+        or series
+        or landmarks
+        or surface
+        or differential
+        or matrix_values
+        or data["reuse_expression"] != reusable_value(data["text"])
+    ):
+        raise ProtocolError("Invalid exact reuse expression.")
     derivation = _derivation(data["derivation"])
     if derivation is not None and (series or landmarks or surface or differential):
         raise ProtocolError("Unexpected derivation alongside another payload.")

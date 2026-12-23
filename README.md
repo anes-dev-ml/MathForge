@@ -653,9 +653,25 @@ cube root, exponential, binary logarithm and ceiling. The Functions menu
 also includes secant, cosecant, cotangent, `log10`, `log2`, `factorial` (0–200),
 `floor`, `ceil` and `abs`. `log` and `ln` remain natural logarithms.
 Results remain exact where supported, with a separately labelled optional
-12-significant-digit numerical approximation. Use result inserts explicit
+numerical approximation (6, 12, 20 or 30 significant digits). Use result inserts explicit
 radian function names such as `sinrad` when necessary, so exact expressions
 can be reused safely regardless of the selected angle mode.
+**Ans** reuses the previous exact answer (type it or insert it from the memory
+controls). Failed calculations leave Ans unchanged. History and presets store
+the expanded expression, not a live reference to Ans. Results outside the
+existing safe input budget cannot be reused.
+
+**MC / MR / MS / M+ / M-** clear, recall, store, add to or subtract from a
+single exact memory register. An empty register starts at zero for M+ and M-.
+Memory arithmetic uses the bounded worker and does not overwrite the answer,
+currently displayed result or calculation history. Ans, memory and display
+preferences are session-local.
+
+Use **Decimal / Exact** to change the displayed representation without
+rerunning the calculation. Decimal copy copies the displayed digits; Use result
+and Ans always reuse the exact value. Precision is a display setting, not a
+change to the mathematical value.
+
 This is a real-valued, bounded grammar, not a universal expression evaluator.
 
 The angle preference is saved locally in a V2-only settings table. Scientific

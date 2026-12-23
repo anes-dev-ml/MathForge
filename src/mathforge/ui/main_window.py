@@ -38,7 +38,10 @@ from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, Invalid
 from mathforge.engine.scientific import (
     ANGLE_MODES,
     DEFAULT_ANGLE_MODE,
-    reusable_scientific_expression,
+    DEFAULT_DISPLAY_PRECISION,
+    DISPLAY_PRECISIONS,
+    decimal_representation,
+    resolve_answer,
 )
 from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.storage.local_store import (
@@ -68,7 +71,7 @@ from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS
 from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
 from mathforge.ui.math_input_tools import MathInputTools
-from mathforge.ui.math_renderer import decimal_preview, render_math
+from mathforge.ui.math_renderer import render_math
 from mathforge.ui.matrix_fields import (
     OPERATION_CHOICES as MATRIX_OPERATIONS,
 )
@@ -109,6 +112,10 @@ class MainWindow(QMainWindow):
             self._angle_mode = self._store.load_angle_mode()
         except StorageError:
             self._angle_mode = DEFAULT_ANGLE_MODE
+        self._answer = ""
+        self._memory = ""
+        self._memory_pending = False
+        self._decimal_mode = False
         self._pending_request: CalculationRequest | None = None
         self._explaining = False
         self._pending_colors: tuple[str, ...] = ()
@@ -310,6 +317,34 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self._clear_expression)
         input_row.addWidget(self.clear_button)
         card_layout.addLayout(input_row)
+        self.calculator_memory_controls = QWidget()
+        memory_row = QHBoxLayout(self.calculator_memory_controls)
+        memory_row.setContentsMargins(0, 0, 0, 0)
+        memory_row.setSpacing(4)
+        self.memory_indicator = QLabel("M —")
+        self.memory_indicator.setObjectName("muted")
+        memory_row.addWidget(self.memory_indicator)
+        self.memory_buttons = {}
+        for key, label, action in (
+            ("Ans", "Insert previous exact answer", self._insert_answer),
+            ("MC", "Clear memory", self._clear_memory),
+            ("MR", "Recall memory into the expression", self._recall_memory),
+            ("MS", "Store the current exact result", self._store_memory),
+            ("M+", "Add the current exact result to memory", lambda: self._change_memory("+")),
+            (
+                "M-",
+                "Subtract the current exact result from memory",
+                lambda: self._change_memory("-"),
+            ),
+        ):
+            button = QPushButton(key)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.clicked.connect(action)
+            memory_row.addWidget(button)
+            self.memory_buttons[key] = button
+        memory_row.addStretch()
+        card_layout.addWidget(self.calculator_memory_controls)
         self.math_input_tools = MathInputTools(self.expression_input, separate_keypad=True)
         card_layout.addWidget(self.math_input_tools)
         card_layout.addWidget(self.advanced_fields.secondary_panel)
@@ -387,6 +422,28 @@ class MainWindow(QMainWindow):
         self.reuse_button.clicked.connect(self._reuse_result)
         result_header.addWidget(self.reuse_button)
         result_layout.addLayout(result_header)
+        self.calculator_display_controls = QWidget()
+        display_row = QHBoxLayout(self.calculator_display_controls)
+        display_row.setContentsMargins(0, 0, 0, 0)
+        self.decimal_toggle = QPushButton("Decimal")
+        self.decimal_toggle.setCheckable(True)
+        self.decimal_toggle.setToolTip("Switch exact/decimal without recalculating")
+        self.decimal_toggle.toggled.connect(self._decimal_mode_changed)
+        display_row.addWidget(self.decimal_toggle)
+        digits_label = QLabel("Significant digits")
+        self.precision_choice = QComboBox()
+        self.precision_choice.setAccessibleName("Display significant digits")
+        for digits in DISPLAY_PRECISIONS:
+            self.precision_choice.addItem(str(digits), digits)
+        self.precision_choice.setCurrentIndex(
+            self.precision_choice.findData(DEFAULT_DISPLAY_PRECISION)
+        )
+        self.precision_choice.currentIndexChanged.connect(self._refresh_decimal_display)
+        digits_label.setBuddy(self.precision_choice)
+        display_row.addWidget(digits_label)
+        display_row.addWidget(self.precision_choice)
+        display_row.addStretch()
+        result_layout.addWidget(self.calculator_display_controls)
 
         # A read-only text view keeps even large exact fractions selectable and scrollable.
         self.result_output = QPlainTextEdit()
@@ -523,6 +580,8 @@ class MainWindow(QMainWindow):
             else 16777215
         )
         self.calculator_angle_controls.setVisible(calculator_mode)
+        self.calculator_memory_controls.setVisible(calculator_mode)
+        self.calculator_display_controls.setVisible(calculator_mode)
         self.keypad_card.setVisible(calculator_mode)
         self.calculator_body.set_calculator_mode(calculator_mode)
         if calculator_mode:
@@ -873,6 +932,8 @@ class MainWindow(QMainWindow):
 
     def _update_draft_state(self, text: str) -> None:
         self._result = None
+        self._refresh_memory_controls()
+        self.decimal_toggle.setEnabled(False)
         self.steps_button.hide()
         self.step_viewer.reset()
         self.matrix_result_actions.hide()
@@ -913,6 +974,105 @@ class MainWindow(QMainWindow):
         self.expression_input.clear()
         self.expression_input.setFocus()
 
+    def _current_reusable_value(self) -> str:
+        if (
+            self._workspace == "calculator"
+            and self._result is not None
+            and self._result.status is CalculationStatus.EXACT
+        ):
+            return self._result.reuse_expression
+        return ""
+
+    def _refresh_memory_controls(self) -> None:
+        value = self._current_reusable_value()
+        self.memory_indicator.setText("M ✓" if self._memory else "M —")
+        self.memory_indicator.setToolTip(
+            f"Exact memory: {self._memory}" if self._memory else "Memory is empty"
+        )
+        self.memory_buttons["Ans"].setEnabled(bool(self._answer))
+        self.memory_buttons["Ans"].setToolTip(
+            f"Previous exact answer: {self._answer}"
+            if self._answer
+            else "No reusable previous answer"
+        )
+        for key in ("MC", "MR"):
+            self.memory_buttons[key].setEnabled(bool(self._memory))
+        for key in ("MS", "M+", "M-"):
+            self.memory_buttons[key].setEnabled(bool(value))
+
+    def _insert_answer(self) -> None:
+        self.math_input_tools.insert("Ans")
+
+    def _recall_memory(self) -> None:
+        if self._memory:
+            self.math_input_tools.insert(f"({self._memory})")
+
+    def _clear_memory(self) -> None:
+        self._memory = ""
+        self._refresh_memory_controls()
+
+    def _store_memory(self) -> None:
+        if value := self._current_reusable_value():
+            self._memory = value
+            self._refresh_memory_controls()
+
+    def _change_memory(self, operator: str) -> None:
+        value = self._current_reusable_value()
+        if not value or self._worker.busy:
+            return
+        expression = f"({self._memory or '0'}){operator}({value})"
+        try:
+            expression = inspect_calculator_input(expression).normalized
+        except (InvalidExpression, CalculationLimit) as error:
+            self.statusBar().showMessage(f"Memory unchanged: {error}")
+            return
+        self._memory_pending = True
+        self._set_busy(True)
+        self._worker.start(CalculationRequest(expression, CalculationOperation.SCIENTIFIC))
+
+    def _decimal_mode_changed(self, checked: bool) -> None:
+        self._decimal_mode = checked
+        self._refresh_decimal_display()
+
+    def _refresh_decimal_display(self, *_args) -> None:
+        if self._workspace != "calculator":
+            return
+        result = self._result
+        decimal, approximate = (
+            decimal_representation(result.text, result.decimal, self.precision_choice.currentData())
+            if result is not None and result.status is CalculationStatus.EXACT
+            else ("", False)
+        )
+        self.decimal_toggle.setEnabled(bool(decimal))
+        self.decimal_toggle.setText("Exact" if self._decimal_mode else "Decimal")
+        if not decimal or result is None:
+            return
+        title = "Approximate decimal" if approximate else "Decimal"
+        if self._decimal_mode:
+            self.result_title.setText(title)
+            self.result_output.setPlainText(decimal)
+            self.result_stack.setCurrentWidget(self.result_output)
+            self.result_stack.setFixedHeight(self._result_base_height)
+            self.result_presentation.hide()
+            self.decimal_label.hide()
+            self.result_note.hide()
+            self.copy_button.setToolTip("Copy displayed decimal")
+            self.latex_button.setToolTip("Copy exact LaTeX")
+        else:
+            self.result_title.setText("Exact result")
+            self.result_output.setPlainText(result.text)
+            if self._matrix_formula_available:
+                self.result_presentation.show()
+                self._apply_result_presentation()
+            self.copy_button.setToolTip("Copy exact result")
+            self.latex_button.setToolTip("Copy LaTeX")
+            if result.decimal:
+                self.result_note.setText(f"{title}: {decimal}")
+                self.result_note.show()
+            else:
+                self.decimal_label.setText(f"{title}: {decimal}" if "/" in result.text else "")
+                self.decimal_label.setVisible(bool(self.decimal_label.text()))
+
     def _update_angle_placeholder(self) -> None:
         angle = {"rad": "π/6", "deg": "30", "grad": "100"}[self._angle_mode]
         self.expression_input.setPlaceholderText(f"e.g. 1/3 + 1/6 or sin({angle})")
@@ -938,6 +1098,8 @@ class MainWindow(QMainWindow):
             except (InvalidExpression, CalculationLimit):
                 # Preserve the immediate legacy arithmetic error path for malformed input.
                 return CalculationRequest(expression)
+            if re.search(r"\bans\b", info.normalized):
+                expression = resolve_answer(info.normalized, self._answer)
             # New visual shorthand is normalized for the legacy arithmetic
             # evaluator; scientific requests already use the adapter themselves.
             if not info.scientific and any(char in expression for char in "²³·"):
@@ -986,7 +1148,16 @@ class MainWindow(QMainWindow):
             return
         if not self._has_input() or self._worker.busy:
             return
-        request = self._capture_math_request()
+        try:
+            request = self._capture_math_request()
+        except (InvalidExpression, CalculationLimit) as error:
+            status = (
+                CalculationStatus.LIMIT
+                if isinstance(error, CalculationLimit)
+                else CalculationStatus.INVALID
+            )
+            self._render_math_result(CalculationResult(status, str(error)))
+            return
         self._pending_request = request
         self._pending_colors = ()
         if request.operation is not CalculationOperation.ARITHMETIC:
@@ -1004,7 +1175,11 @@ class MainWindow(QMainWindow):
         elif self._workspace == "surface":
             request, colors = self.surface_workspace.capture(), ()
         else:
-            request, colors = self._capture_math_request(), ()
+            try:
+                request, colors = self._capture_math_request(), ()
+            except (InvalidExpression, CalculationLimit) as error:
+                self.statusBar().showMessage(str(error))
+                return
         title, accepted = QInputDialog.getText(self, "Save preset", "Preset name:")
         if not accepted:
             return
@@ -1109,6 +1284,8 @@ class MainWindow(QMainWindow):
             self.math_input_tools,
             self.keypad_card,
             self.calculator_angle_controls,
+            self.calculator_memory_controls,
+            self.calculator_display_controls,
             self.calculator_history,
         ):
             widget.setEnabled(not busy)
@@ -1181,6 +1358,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Solution steps" if derivation.steps else "Steps unavailable")
 
     def _show_result(self, result: CalculationResult) -> None:
+        if self._memory_pending:
+            self._memory_pending = False
+            self._set_busy(False)
+            value = result.reuse_expression if result.status is CalculationStatus.EXACT else ""
+            if value:
+                self._memory = value
+                self.statusBar().showMessage("Memory updated")
+            else:
+                self.statusBar().showMessage("Memory unchanged: " + result.text[:160])
+            self._refresh_memory_controls()
+            return
         if self._explaining:
             self._finish_steps(result)
             return
@@ -1216,6 +1404,12 @@ class MainWindow(QMainWindow):
                 self._pending_request, self._pending_colors = None, ()
             return
         self._set_busy(False)
+        if (
+            self._workspace == "calculator"
+            and self._pending_request is not None
+            and result.status is CalculationStatus.EXACT
+        ):
+            self._answer = result.reuse_expression
         self._render_math_result(result)
         self._record_result(result)
 
@@ -1332,11 +1526,7 @@ class MainWindow(QMainWindow):
         calculator_exact = self._workspace == "calculator" and is_exact
         reusable = False
         if calculator_exact:
-            try:
-                inspect_calculator_input(reusable_scientific_expression(result.text))
-                reusable = True
-            except (InvalidExpression, CalculationLimit):
-                pass
+            reusable = bool(result.reuse_expression)
         if self._workspace == "algebra" and is_exact:
             try:
                 self.math_input_tools.inspect(result.text)
@@ -1351,9 +1541,8 @@ class MainWindow(QMainWindow):
             if result.status is CalculationStatus.CONDITIONAL and self._workspace == "algebra"
             else "Result cannot be entered within the supported grammar and input budget"
         )
-        decimal = decimal_preview(result.text) if calculator_exact else ""
-        self.decimal_label.setText(decimal)
-        self.decimal_label.setVisible(bool(decimal))
+        self.decimal_label.clear()
+        self.decimal_label.hide()
         if is_exact:
             if self._workspace == "equations":
                 title = "Exact solution set"
@@ -1394,6 +1583,9 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(result.status.value.capitalize())
 
+        if self._workspace == "calculator":
+            self._refresh_memory_controls()
+            self._refresh_decimal_display()
         if self._workspace in (
             "algebra",
             "calculus",
@@ -1479,13 +1671,20 @@ class MainWindow(QMainWindow):
         if self.reuse_button.isEnabled() and self._result is not None:
             expression = self._result.text
             if self._workspace == "calculator":
-                expression = reusable_scientific_expression(expression)
+                expression = self._result.reuse_expression
             self.expression_input.setText(expression)
             self.expression_input.setFocus()
 
     def _copy_result(self) -> None:
         if self.copy_button.isEnabled() and self._result is not None:
-            QApplication.clipboard().setText(self._result.text)
+            text = (
+                self.result_output.toPlainText()
+                if self._workspace == "calculator"
+                and self._decimal_mode
+                and self.decimal_toggle.isEnabled()
+                else self._result.text
+            )
+            QApplication.clipboard().setText(text)
             self.statusBar().showMessage("Result copied")
 
     def _copy_latex(self) -> None:

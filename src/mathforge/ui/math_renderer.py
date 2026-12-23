@@ -1,7 +1,5 @@
 """Offline typesetting of trusted, engine-generated LaTeX."""
 
-from decimal import Context, Decimal, DecimalException, Inexact, localcontext
-
 import numpy as np
 from matplotlib.font_manager import FontProperties
 from matplotlib.mathtext import MathTextParser
@@ -46,17 +44,3 @@ def render_math(latex: str) -> QPixmap | None:
         return pixmap
     except (ValueError, RuntimeError, OSError, OverflowError, MemoryError):
         return None
-
-
-def decimal_preview(exact_text: str) -> str:
-    """Display a bounded decimal approximation of an exact rational fraction."""
-    if "/" not in exact_text:
-        return ""
-    numerator, denominator = exact_text.split("/", 1)
-    try:
-        with localcontext(Context(prec=12)) as context:
-            decimal = Decimal(numerator) / Decimal(denominator)
-            label = "Approximate decimal" if context.flags[Inexact] else "Decimal"
-    except DecimalException:
-        return ""
-    return f"{label}: {decimal}"

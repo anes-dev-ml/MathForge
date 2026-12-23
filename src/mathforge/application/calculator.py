@@ -22,7 +22,14 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
-from mathforge.engine.scientific import DEFAULT_ANGLE_MODE, evaluate_scientific, validate_angle_mode
+from mathforge.engine.scientific import (
+    DEFAULT_ANGLE_MODE,
+    cached_decimal,
+    checked_reusable_value,
+    scientific_note,
+    scientific_value,
+    validate_angle_mode,
+)
 from mathforge.engine.steps.models import SUPPORTED_OPERATIONS, Derivation
 from mathforge.engine.surface_calculus import SurfaceDifferential, evaluate_surface_calculus
 from mathforge.engine.surfaces import (
@@ -168,6 +175,8 @@ class CalculationResult:
     matrix_values: tuple[tuple[str, ...], ...] = ()
     surface_differential: SurfaceDifferential | None = None
     derivation: Derivation | None = None
+    decimal: str = ""
+    reuse_expression: str = ""
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
@@ -188,6 +197,7 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         )
         status = CalculationStatus.EXACT
         note = ""
+        decimal = ""
         if request.operation.value in {op.value for op in GraphCalculusOperation}:
             if (
                 request.operation is CalculationOperation.GRAPH_AREA
@@ -338,7 +348,9 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         if request.operation is CalculationOperation.ARITHMETIC:
             exact = evaluate_arithmetic(request.expression)
         elif request.operation is CalculationOperation.SCIENTIFIC:
-            exact, note = evaluate_scientific(request.expression, request.angle_mode)
+            exact = scientific_value(request.expression, request.angle_mode)
+            decimal = cached_decimal(exact)
+            note = scientific_note(exact, decimal)
         elif request.operation.value in {operation.value for operation in AdvancedOperation}:
             exact, note, approximate = evaluate_advanced(
                 request.expression,
@@ -470,6 +482,11 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             tex,
             note,
             derivation=derivation,
+            decimal=decimal,
+            reuse_expression=checked_reusable_value(exact)
+            if request.operation
+            in (CalculationOperation.ARITHMETIC, CalculationOperation.SCIENTIFIC)
+            else "",
             matrix_values=rational_matrix_values(exact)
             if request.operation.value in {op.value for op in MatrixOperation}
             else (),

@@ -2447,3 +2447,91 @@ def test_calculator_angle_mode_second_keys_and_history(window):
     window.calculator_nav.click()
     assert combo.currentData() == "deg"
     assert window._result.text == "30"
+
+
+def _calculator_result(window, expression, expected):
+    window.expression_input.setText(expression)
+    window.calculate_button.click()
+    _wait_until(lambda: window._result is not None and not window._worker.busy)
+    assert window._result.text == expected
+
+
+def test_c2_ans_exact_history_and_invalid_input(window):
+    from mathforge.application.calculator import CalculationStatus
+
+    assert not window.memory_buttons["Ans"].isEnabled()
+    window.expression_input.setText("Ans")
+    window.calculate_button.click()
+    assert "Ans is empty" in window._result.text
+    _calculator_result(window, "1/3", "1/3")
+    _calculator_result(window, "Ans*3", "1")
+    stored = window._store.entries("history")[0]
+    assert "ans" not in stored.request.expression.lower()
+    _calculator_result(window, "Ans+4", "5")
+    window.expression_input.setText("1/0")
+    window.calculate_button.click()
+    assert window._result.status == CalculationStatus.UNDEFINED
+    _calculator_result(window, "Ans^2", "25")
+    window._restore_entry(stored)
+    assert "ans" not in window.expression_input.text().lower()
+    window.calculate_button.click()
+    _wait_until(lambda: window._result is not None)
+    assert window._result.text == "1"
+
+
+def test_c2_ans_angle_mode_and_workspace_isolation(window):
+    _calculator_result(window, "sin(1)", "sin(1)")
+    window.angle_mode_choice.setCurrentIndex(window.angle_mode_choice.findData("deg"))
+    _calculator_result(window, "Ans", "sin(1)")
+    window.calculus_nav.click()
+    assert not window.calculator_memory_controls.isVisible()
+    assert not window.calculator_display_controls.isVisible()
+    window.calculator_nav.click()
+    _calculator_result(window, "Ans-Ans", "0")
+
+
+def test_c2_memory_exact_and_no_history_side_effects(window):
+    buttons = window.memory_buttons
+    assert not buttons["MR"].isEnabled()
+    _calculator_result(window, "1/3", "1/3")
+    buttons["MS"].click()
+    assert window._memory == "1/3"
+    _calculator_result(window, "1/6", "1/6")
+    count = len(window._store.entries("history"))
+    buttons["M+"].click()
+    _wait_until(lambda: not window._worker.busy and not window._memory_pending)
+    assert window._memory == "1/2"
+    assert window._result.text == "1/6"
+    assert window._answer == "1/6"
+    assert len(window._store.entries("history")) == count
+    buttons["M-"].click()
+    _wait_until(lambda: not window._worker.busy and not window._memory_pending)
+    assert window._memory == "1/3"
+    window.expression_input.clear()
+    buttons["MR"].click()
+    assert window.expression_input.text() == "(1/3)"
+    buttons["MC"].click()
+    assert not buttons["MR"].isEnabled()
+
+
+def test_c2_decimal_toggle_has_no_calculation_side_effects(window):
+    _calculator_result(window, "sqrt(2)", "sqrt(2)")
+    result = window._result
+    count = len(window._store.entries("history"))
+    window.decimal_toggle.click()
+    assert window.result_title.text() == "Approximate decimal"
+    assert window.result_output.toPlainText() == "1.41421356237"
+    window.precision_choice.setCurrentIndex(window.precision_choice.findData(20))
+    assert window.result_output.toPlainText() == "1.4142135623730950488"
+    window.copy_button.click()
+    assert QApplication.clipboard().text() == "1.4142135623730950488"
+    assert window._result is result
+    assert len(window._store.entries("history")) == count
+    assert not window._worker.busy
+    window.decimal_toggle.click()
+    assert window.result_title.text() == "Exact result"
+    assert window.result_output.toPlainText() == "sqrt(2)"
+    _calculator_result(window, "Ans^2", "2")
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0

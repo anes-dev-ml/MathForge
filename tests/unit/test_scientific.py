@@ -294,3 +294,42 @@ def test_scientific_angle_document_and_preference(tmp_path, mode):
         assert reopened.entries("preset")[0].request == request
     finally:
         reopened.close()
+
+
+def test_ans_expansion_is_bounded_exact_and_calculator_only():
+    from mathforge.engine.math_input import inspect_calculator_input
+    from mathforge.engine.scientific import resolve_answer, reusable_value
+
+    info = inspect_calculator_input("2Ans^2")
+    assert info.normalized == "2*ans^2"
+    assert resolve_answer(info.normalized, "1/3") == "2*(1/3)^2"
+    with pytest.raises(InvalidExpression, match="Ans is empty"):
+        resolve_answer(info.normalized, "")
+    with pytest.raises(InvalidExpression):
+        inspect_math_input("Ans")
+    with pytest.raises(CalculationLimit):
+        resolve_answer("ans*ans*ans", "1+" * 100 + "1")
+    assert not reusable_value("9" * 65)
+    assert not reusable_value("Ans")
+    result = calculate(CalculationRequest("sin(1)", Op.SCIENTIFIC))
+    frozen = resolve_answer("ans", reusable_value(result.text))
+    assert (
+        calculate(CalculationRequest(frozen, Op.SCIENTIFIC, angle_mode="deg")).text == result.text
+    )
+
+
+def test_decimal_cache_and_significant_precision():
+    from mathforge.application.protocol import decode_result, encode_result
+    from mathforge.engine.scientific import decimal_representation
+
+    result = calculate(CalculationRequest("sqrt(2)", Op.SCIENTIFIC))
+    assert result.text == "sqrt(2)"
+    assert decode_result(encode_result(result)) == result
+    assert decimal_representation(result.text, result.decimal, 6) == ("1.41421", True)
+    assert decimal_representation(result.text, result.decimal, 20) == (
+        "1.4142135623730950488",
+        True,
+    )
+    assert decimal_representation("1/3", "", 6) == ("0.333333", True)
+    assert decimal_representation("1/8", "", 6) == ("0.125", False)
+    assert decimal_representation("123456789", "", 6) == ("1.23457E+8", True)
