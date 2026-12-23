@@ -35,6 +35,11 @@ def main() -> None:
                 ),
                 "-1/6",
             ),
+            (CalculationRequest("3+4i", CalculationOperation.CALCULATOR_COMPLEX), "3 + 4*I"),
+            (
+                CalculationRequest("0xFF", CalculationOperation.PROGRAMMER, word_size=8),
+                "-1",
+            ),
         )
         for request, expected in cases:
             response = subprocess.run(

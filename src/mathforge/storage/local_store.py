@@ -565,7 +565,11 @@ class LocalStore:
             )
 
 
-class PreviewStore(LocalStore):
+class V2Store(LocalStore):
     """V2 storage; refuses to open an existing V1 database."""
 
     schema_version = PREVIEW_SCHEMA_VERSION
+
+
+# Compatibility for callers of the former V2 preview API.
+PreviewStore = V2Store

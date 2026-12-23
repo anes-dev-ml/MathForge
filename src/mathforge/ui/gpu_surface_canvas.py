@@ -1,4 +1,4 @@
-"""Experimental OpenGL implementation of the surface renderer contract."""
+"""Hardware-accelerated OpenGL implementation of the surface renderer contract."""
 
 from dataclasses import dataclass, replace
 

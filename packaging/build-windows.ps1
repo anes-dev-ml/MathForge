@@ -32,6 +32,9 @@ Invoke-Checked $Python ($common + @(
     "--hidden-import", "matplotlib.backends.backend_agg",
     "--collect-data", "pyqtgraph",
     "--hidden-import", "pyqtgraph",
+    "--hidden-import", "pyqtgraph.opengl",
+    "--hidden-import", "OpenGL.platform.win32",
+    "--collect-submodules", "OpenGL.arrays",
     "--exclude-module", "PyQt5", "--exclude-module", "PyQt6",
     "--exclude-module", "PySide2", "--exclude-module", "tkinter",
     "src\mathforge\__main__.py"
@@ -41,6 +44,7 @@ Invoke-Checked $Python ($common + @(
     "--workpath", "build\worker", "--specpath", "build\worker-spec",
     "--exclude-module", "PySide6", "--exclude-module", "matplotlib",
     "--exclude-module", "pyqtgraph",
+    "--exclude-module", "OpenGL",
     "--exclude-module", "tkinter", "packaging\worker_entry.py"
 ))
 Copy-Item -Recurse "build\worker-dist\MathForgeWorker" "dist\MathForge\worker"

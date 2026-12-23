@@ -177,7 +177,7 @@ def test_graph_renderer_explicit_legacy_and_missing_dependency_fallback(app, mon
     default = GraphWorkspace()
     try:
         assert isinstance(default.canvas, GraphCanvas)
-        assert default.renderer_status.text() == "Matplotlib 2D renderer"
+        assert default.renderer_status.text() == "2D compatibility rendering"
     finally:
         default.close()
     monkeypatch.setitem(sys.modules, "mathforge.ui.pyqtgraph_graph_preview", None)

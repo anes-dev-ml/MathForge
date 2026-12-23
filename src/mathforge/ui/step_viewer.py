@@ -1,5 +1,6 @@
 """Lazy, keyboard-accessible step presentation with a plain-text fallback."""
 
+import re
 from math import ceil
 
 from PySide6.QtCore import Qt
@@ -20,6 +21,11 @@ from PySide6.QtWidgets import (
 
 from mathforge.engine.steps.models import Derivation
 from mathforge.ui.math_renderer import render_math
+
+
+def _wrap_long_tokens(text: str) -> str:
+    """Allow Qt to wrap long mathematical tokens without changing copied steps."""
+    return re.sub(r"\S{24}(?=\S)", lambda match: match[0] + "\u200b", text)
 
 
 class StepViewer(QFrame):
@@ -115,7 +121,7 @@ class StepViewer(QFrame):
     def show_derivation(self, derivation: Derivation):
         self.reset()
         self._derivation = derivation
-        self.note.setText(derivation.note)
+        self.note.setText(_wrap_long_tokens(derivation.note))
         has_steps = bool(derivation.steps)
         self.content.setVisible(has_steps)
         self.level.setEnabled(has_steps)
@@ -133,7 +139,7 @@ class StepViewer(QFrame):
         step = self._derivation.steps[index]
         self.previous.setEnabled(index > 0)
         self.next.setEnabled(index + 1 < len(self._derivation.steps))
-        self.explanation.setText(step.explanation)
+        self.explanation.setText(_wrap_long_tokens(step.explanation))
         self.explanation.setVisible(self.level.currentIndex() == 0)
         if index != self._rendered_index:
             pixmap = render_math(step.formula)

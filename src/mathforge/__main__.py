@@ -19,6 +19,35 @@ def prefer_fast_graph() -> bool:
     return os.environ.get("MATHFORGE_GRAPH_RENDERER", "fast").strip().lower() != "matplotlib"
 
 
+def prefer_gpu_surface(platform_name: str = "") -> bool:
+    """Prefer hardware accelerated 3D unless the compatibility renderer is requested."""
+    return (
+        platform_name not in ("offscreen", "minimal")
+        and os.environ.get("MATHFORGE_SURFACE_RENDERER", "gpu").strip().lower() != "matplotlib"
+    )
+
+
+def v2_database_path() -> Path:
+    """Keep the existing V2 library without touching the V1 application database."""
+    from PySide6.QtCore import QCoreApplication, QStandardPaths
+
+    name = QCoreApplication.applicationName()
+    try:
+        # The previous V2 builds used this Qt storage namespace. Keep it stable
+        # independently of the public application name to preserve existing data.
+        QCoreApplication.setApplicationName("MathForge V2 Preview")
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        )
+    finally:
+        QCoreApplication.setApplicationName(name)
+    if not location:
+        from mathforge.storage.local_store import StorageError
+
+        raise StorageError("No writable local data location.")
+    return Path(location) / "mathforge.sqlite3"
+
+
 def main() -> int:
     """Dispatch worker mode before importing Qt; otherwise launch the desktop."""
     if sys.argv[1:] in (["--worker"], ["--graph-worker"]):
@@ -53,16 +82,16 @@ def main() -> int:
 def _launch_desktop(smoke_report: Path | None) -> int:
     from importlib.metadata import version
 
-    from PySide6.QtCore import QStandardPaths
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
-    from mathforge.storage.local_store import PreviewStore, StorageError
+    from mathforge.storage.local_store import StorageError, V2Store
     from mathforge.ui.main_window import MainWindow
     from mathforge.ui.theme import apply_theme
 
     app = QApplication([sys.argv[0]] if smoke_report else sys.argv)
-    app.setApplicationName("MathForge V2 Preview")
+    app.setApplicationName("MathForge")
+    app.setApplicationDisplayName("MathForge")
     app.setOrganizationName("MathForge")
     app.setApplicationVersion(version("mathforge"))
     app.setWindowIcon(QIcon(str(application_icon_path())))
@@ -75,21 +104,17 @@ def _launch_desktop(smoke_report: Path | None) -> int:
 
     warning = ""
     try:
-        location = QStandardPaths.writableLocation(
-            QStandardPaths.StandardLocation.AppLocalDataLocation
-        )
-        if not location:
-            raise StorageError("No writable local data location.")
-        store = PreviewStore(Path(location) / "mathforge.sqlite3")
+        store = V2Store(v2_database_path())
     except StorageError:
-        store = PreviewStore(":memory:")
+        store = V2Store(":memory:")
         warning = (
             "Local database unavailable. This session is temporary; existing data was not replaced."
         )
     window = MainWindow(
         store,
         warning,
-        prefer_gpu=os.environ.get("MATHFORGE_SURFACE_RENDERER") == "gpu",
+        # Headless Qt platforms cannot reliably create QOpenGLWidget contexts.
+        prefer_gpu=prefer_gpu_surface(app.platformName()),
         prefer_fast_graph=prefer_fast_graph(),
     )
     window.show()

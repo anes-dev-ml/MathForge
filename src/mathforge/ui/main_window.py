@@ -57,8 +57,8 @@ from mathforge.storage.local_store import (
     Entry,
     LocalStore,
     Preferences,
-    PreviewStore,
     StorageError,
+    V2Store,
     workspace_for,
 )
 from mathforge.ui.advanced_fields import (
@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
         prefer_fast_graph: bool = False,
     ) -> None:
         super().__init__()
-        self._store = store if store is not None else PreviewStore(":memory:")
+        self._store = store if store is not None else V2Store(":memory:")
         self._preferences = self._store.load_preferences()
         try:
             self._angle_mode = self._store.load_angle_mode()

@@ -36,7 +36,10 @@ def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path, render
     assert process.returncode == 0, (data, process.stderr)
     assert data["ok"]
     assert data["version"] == version("mathforge")
-    assert len(data["checks"]) == 15
+    assert len(data["checks"]) == 18
+    assert "GPU renderer dependencies" in data["checks"]
+    assert "complex calculator and polar representation" in data["checks"]
+    assert "programmer calculator and word size" in data["checks"]
     assert list(tmp_path.iterdir()) == [report]
 
 
@@ -96,3 +99,70 @@ def test_startup_renderer_policy(monkeypatch, value, fast):
     else:
         monkeypatch.setenv("MATHFORGE_GRAPH_RENDERER", value)
     assert prefer_fast_graph() is fast
+
+
+@pytest.mark.parametrize(
+    ("value", "platform", "gpu"),
+    [
+        (None, "windows", True),
+        ("GPU", "windows", True),
+        (" matplotlib ", "windows", False),
+        (None, "offscreen", False),
+        (None, "minimal", False),
+    ],
+)
+def test_startup_surface_renderer_policy(monkeypatch, value, platform, gpu):
+    from mathforge.__main__ import prefer_gpu_surface
+
+    if value is None:
+        monkeypatch.delenv("MATHFORGE_SURFACE_RENDERER", raising=False)
+    else:
+        monkeypatch.setenv("MATHFORGE_SURFACE_RENDERER", value)
+    assert prefer_gpu_surface(platform) is gpu
+
+
+def test_v2_database_path_preserves_existing_library_and_product_identity(
+    app, monkeypatch, tmp_path
+):
+    from PySide6.QtCore import QCoreApplication, QStandardPaths
+
+    from mathforge.__main__ import v2_database_path
+    from mathforge.application.calculator import CalculationRequest, calculate
+    from mathforge.storage.local_store import LocalStore, V2Store
+
+    name = app.applicationName()
+    org = app.organizationName()
+    app.setApplicationName("MathForge")
+    app.setOrganizationName("MathForge")
+    try:
+        monkeypatch.setattr(
+            QStandardPaths,
+            "writableLocation",
+            lambda _: str(tmp_path / QCoreApplication.applicationName()),
+        )
+        v1 = tmp_path / "MathForge" / "mathforge.sqlite3"
+        prior = tmp_path / "MathForge V2 Preview" / "mathforge.sqlite3"
+        original = LocalStore(v1)
+        original.close()
+        original_bytes = v1.read_bytes()
+        existing = V2Store(prior)
+        request = CalculationRequest("1+2")
+        existing.record(request, calculate(request))
+        existing.close()
+        assert v2_database_path() == prior
+        assert app.applicationName() == "MathForge"
+        reopened = V2Store(v2_database_path())
+        try:
+            assert reopened.entries("history")[0].result == "3"
+        finally:
+            reopened.close()
+        assert v1.read_bytes() == original_bytes
+        monkeypatch.setattr(QStandardPaths, "writableLocation", lambda _: "")
+        from mathforge.storage.local_store import StorageError
+
+        with pytest.raises(StorageError):
+            v2_database_path()
+        assert app.applicationName() == "MathForge"
+    finally:
+        app.setApplicationName(name)
+        app.setOrganizationName(org)
