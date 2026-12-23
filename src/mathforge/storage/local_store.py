@@ -87,7 +87,12 @@ class Entry:
 
 
 def workspace_for(operation: CalculationOperation) -> str:
-    if operation in (CalculationOperation.ARITHMETIC, CalculationOperation.SCIENTIFIC):
+    if operation in (
+        CalculationOperation.ARITHMETIC,
+        CalculationOperation.SCIENTIFIC,
+        CalculationOperation.CALCULATOR_COMPLEX,
+        CalculationOperation.PROGRAMMER,
+    ):
         return "calculator"
     if operation is CalculationOperation.GRAPH:
         return "graphing"
@@ -149,6 +154,10 @@ def request_summary(request: CalculationRequest) -> str:
     summary = request.expression
     if operation is CalculationOperation.SCIENTIFIC:
         summary += f"  |  {request.angle_mode.upper()}"
+    if operation is CalculationOperation.CALCULATOR_COMPLEX:
+        summary += "  |  Complex (RAD)"
+    if operation is CalculationOperation.PROGRAMMER:
+        summary += f"  |  {request.word_size}-bit {'signed' if request.signed else 'unsigned'}"
     if operation is CalculationOperation.SUBSTITUTE:
         summary += f"  |  {request.variable} = {request.point}"
     if workspace_for(operation) == "equations":

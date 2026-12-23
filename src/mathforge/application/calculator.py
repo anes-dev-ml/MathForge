@@ -4,9 +4,16 @@ import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
-from sympy import latex, pretty
+from sympy import Integer, latex, pretty
 
-from mathforge.engine.advanced import NAMED_RESULTS, AdvancedOperation, evaluate_advanced
+from mathforge.engine.advanced import (
+    NAMED_RESULTS,
+    AdvancedOperation,
+    checked_complex_reuse,
+    complex_calculator_value,
+    complex_polar_note,
+    evaluate_advanced,
+)
 from mathforge.engine.algebra import (
     AlgebraOperation,
     evaluate_algebra,
@@ -22,6 +29,12 @@ from mathforge.engine.graphing import GraphSeries, sample_graph
 from mathforge.engine.matrices import MatrixOperation, calculate_matrix, rational_matrix_values
 from mathforge.engine.parametric_surfaces import sample_parametric_geometry
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
+from mathforge.engine.programmer import (
+    DEFAULT_SIGNED,
+    DEFAULT_WORD_SIZE,
+    evaluate_programmer,
+    validate_word_settings,
+)
 from mathforge.engine.scientific import (
     DEFAULT_ANGLE_MODE,
     cached_decimal,
@@ -69,6 +82,8 @@ class CalculationStatus(StrEnum):
 class CalculationOperation(StrEnum):
     ARITHMETIC = "arithmetic"
     SCIENTIFIC = "scientific"
+    CALCULATOR_COMPLEX = "calculator_complex"
+    PROGRAMMER = "programmer"
     SIMPLIFY = "simplify"
     EXPAND = "expand"
     FACTOR = "factor"
@@ -160,6 +175,8 @@ class CalculationRequest:
     volume_z: tuple[float, float] = DEFAULT_VOLUME_Z
     explain: bool = False
     angle_mode: str = DEFAULT_ANGLE_MODE
+    word_size: int = DEFAULT_WORD_SIZE
+    signed: bool = DEFAULT_SIGNED
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,12 +194,18 @@ class CalculationResult:
     derivation: Derivation | None = None
     decimal: str = ""
     reuse_expression: str = ""
+    complex_parts: tuple[str, ...] = ()
 
 
 def calculate(request: CalculationRequest) -> CalculationResult:
     """Translate domain errors to UI-independent results."""
     try:
         validate_angle_mode(request.angle_mode)
+        validate_word_settings(request.word_size, request.signed)
+        if request.operation is not CalculationOperation.PROGRAMMER and (
+            request.word_size != DEFAULT_WORD_SIZE or request.signed != DEFAULT_SIGNED
+        ):
+            raise InvalidExpression("Word settings require programmer mode.")
         if (
             request.angle_mode != DEFAULT_ANGLE_MODE
             and request.operation is not CalculationOperation.SCIENTIFIC
@@ -198,6 +221,7 @@ def calculate(request: CalculationRequest) -> CalculationResult:
         status = CalculationStatus.EXACT
         note = ""
         decimal = ""
+        complex_parts = ()
         if request.operation.value in {op.value for op in GraphCalculusOperation}:
             if (
                 request.operation is CalculationOperation.GRAPH_AREA
@@ -351,6 +375,18 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             exact = scientific_value(request.expression, request.angle_mode)
             decimal = cached_decimal(exact)
             note = scientific_note(exact, decimal)
+        elif request.operation is CalculationOperation.CALCULATOR_COMPLEX:
+            exact = complex_calculator_value(request.expression)
+            real, imag = exact.as_real_imag()
+            complex_parts = (str(real), str(imag), cached_decimal(real), cached_decimal(imag))
+            if any(len(part) > MAX_RESULT_TEXT for part in complex_parts[:2]):
+                raise CalculationLimit("Complex components exceed the display budget.")
+            note = complex_polar_note(exact)
+            if len(note) > MAX_NOTE:
+                note = "Polar representation exceeds the display budget."
+        elif request.operation is CalculationOperation.PROGRAMMER:
+            value, note = evaluate_programmer(request.expression, request.word_size, request.signed)
+            exact = Integer(value)
         elif request.operation.value in {operation.value for operation in AdvancedOperation}:
             exact, note, approximate = evaluate_advanced(
                 request.expression,
@@ -485,8 +521,15 @@ def calculate(request: CalculationRequest) -> CalculationResult:
             decimal=decimal,
             reuse_expression=checked_reusable_value(exact)
             if request.operation
-            in (CalculationOperation.ARITHMETIC, CalculationOperation.SCIENTIFIC)
+            in (
+                CalculationOperation.ARITHMETIC,
+                CalculationOperation.SCIENTIFIC,
+                CalculationOperation.PROGRAMMER,
+            )
+            else checked_complex_reuse(exact)
+            if request.operation is CalculationOperation.CALCULATOR_COMPLEX
             else "",
+            complex_parts=complex_parts,
             matrix_values=rational_matrix_values(exact)
             if request.operation.value in {op.value for op in MatrixOperation}
             else (),

@@ -124,6 +124,8 @@ def test_frozen_legacy_payload_does_not_depend_on_worker_version(monkeypatch):
         volume_z=[-5.0, 5.0],
         explain=False,
         angle_mode="rad",
+        word_size=32,
+        signed=True,
     )
     assert protocol.decode_request(json.dumps(envelope).encode()) == expected
     monkeypatch.setattr(protocol, "PROTOCOL_VERSION", 99)
@@ -282,6 +284,8 @@ def test_new_preview_starts_with_own_schema_and_preferences(tmp_path):
         if op
         not in (
             Op.SCIENTIFIC,
+            Op.CALCULATOR_COMPLEX,
+            Op.PROGRAMMER,
             Op.CANCEL_RATIONAL,
             Op.SUBSTITUTE,
             Op.DERIVATIVE_AT,
@@ -329,6 +333,8 @@ def test_legacy_codec_matches_worker_shape(operation):
         "volume_z",
         "explain",
         "angle_mode",
+        "word_size",
+        "signed",
     ):
         del envelope["request"][field]
     assert decode_saved_request(json.dumps(envelope).encode(), legacy=True) == request
@@ -345,6 +351,8 @@ def test_legacy_codec_matches_worker_shape(operation):
         volume_z=[-5.0, 5.0],
         explain=False,
         angle_mode="rad",
+        word_size=32,
+        signed=True,
     )
     assert protocol.decode_request(json.dumps(saved).encode()) == request
 

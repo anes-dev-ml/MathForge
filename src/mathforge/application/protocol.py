@@ -13,6 +13,7 @@ from mathforge.application.calculator import (
     CalculationResult,
     CalculationStatus,
 )
+from mathforge.engine.advanced import complex_reusable_expression
 from mathforge.engine.graph_analysis import KINDS, MAX_EXACT_LABEL, MAX_LANDMARKS, GraphLandmark
 from mathforge.engine.graph_relations import MAX_RELATION_POINTS, RELATIONS
 from mathforge.engine.graphing import (
@@ -26,6 +27,7 @@ from mathforge.engine.graphing import (
 )
 from mathforge.engine.matrices import MAX_CELL_LENGTH, MAX_MATRIX_SIZE, RATIONAL_CELL
 from mathforge.engine.piecewise import MAX_PIECEWISE_BRANCHES
+from mathforge.engine.programmer import DEFAULT_SIGNED, DEFAULT_WORD_SIZE, validate_word_settings
 from mathforge.engine.scientific import (
     ANGLE_MODES,
     DEFAULT_ANGLE_MODE,
@@ -60,7 +62,7 @@ from mathforge.engine.surfaces import (
     validate_surface_parameters,
 )
 
-PROTOCOL_VERSION = 28
+PROTOCOL_VERSION = 29
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
@@ -197,6 +199,14 @@ def _request(data: dict) -> CalculationRequest:
         op is not CalculationOperation.SCIENTIFIC and data["angle_mode"] != DEFAULT_ANGLE_MODE
     ):
         raise ProtocolError("Invalid calculator angle mode.")
+    try:
+        validate_word_settings(data["word_size"], data["signed"])
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
+    if op is not CalculationOperation.PROGRAMMER and (
+        data["word_size"] != DEFAULT_WORD_SIZE or data["signed"] != DEFAULT_SIGNED
+    ):
+        raise ProtocolError("Word settings require programmer mode.")
     if type(data["explain"]) is not bool or (data["explain"] and op not in SUPPORTED_OPERATIONS):
         raise ProtocolError("Invalid explanation request.")
     size = data["surface_size"]
@@ -342,6 +352,28 @@ def _result(data: dict) -> CalculationResult:
         or not valid_decimal_cache(data["decimal"])
     ):
         raise ProtocolError("Invalid cached decimal result.")
+    parts = data["complex_parts"]
+    if not isinstance(parts, tuple | list) or len(parts) not in (0, 4):
+        raise ProtocolError("Invalid complex components.")
+    if parts:
+        if (
+            status is not CalculationStatus.EXACT
+            or series
+            or landmarks
+            or surface
+            or differential
+            or matrix_values
+            or data["decimal"]
+        ):
+            raise ProtocolError("Unexpected complex components.")
+        for part in parts[:2]:
+            _check_text(part, MAX_RESULT_TEXT, "Complex component")
+            if not part.strip():
+                raise ProtocolError("Missing complex component.")
+        for part in parts[2:]:
+            _check_text(part, MAX_DECIMAL_TEXT, "Complex decimal")
+            if part and not valid_decimal_cache(part):
+                raise ProtocolError("Invalid complex decimal.")
     if data["reuse_expression"] and (
         status is not CalculationStatus.EXACT
         or series
@@ -349,7 +381,8 @@ def _result(data: dict) -> CalculationResult:
         or surface
         or differential
         or matrix_values
-        or data["reuse_expression"] != reusable_value(data["text"])
+        or data["reuse_expression"]
+        != (complex_reusable_expression(data["text"]) if parts else reusable_value(data["text"]))
     ):
         raise ProtocolError("Invalid exact reuse expression.")
     derivation = _derivation(data["derivation"])
@@ -382,6 +415,7 @@ def _result(data: dict) -> CalculationResult:
             "matrix_values": matrix_values,
             "surface_differential": differential,
             "derivation": derivation,
+            "complex_parts": tuple(parts),
         }
     )
 
