@@ -65,6 +65,8 @@ def inspect_math_input(
         if match is None:
             raise InvalidExpression(f"Unsupported character at position {offset + 1}.")
         value = _ALIASES.get(match[0], match[0])
+        if "ans" in constants and value.lower() == "ans":
+            value = "ans"
         offset = match.end()
         if value in _SUPERSCRIPTS:
             # A single superscript attaches to a completed base, never to another
@@ -148,7 +150,7 @@ def inspect_math_input(
                 raise InvalidExpression("Use ordinary integer or decimal numbers.")
             return literal
         if isinstance(node, ast.Name) and node.id in variables | constants:
-            return {"pi": r"\pi", "e": "e"}.get(node.id, node.id)
+            return {"pi": r"\pi", "e": "e", "ans": r"\mathrm{Ans}"}.get(node.id, node.id)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
             operand = child(node.operand)
             if precedence(node.operand) <= 3:
@@ -217,4 +219,6 @@ def inspect_math_input(
 
 def inspect_calculator_input(source: str) -> MathInput:
     """Calculator-only extensions; the symbolic workspaces retain their grammar."""
-    return inspect_math_input(source, functions=CALCULATOR_FUNCTION_NAMES)
+    return inspect_math_input(
+        source, functions=CALCULATOR_FUNCTION_NAMES, constants=CONSTANT_NAMES | {"ans"}
+    )

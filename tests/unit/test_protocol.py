@@ -321,3 +321,11 @@ def test_matrix_result_requires_exact_status():
     result = CalculationResult(Status.APPROXIMATE, "Matrix([[1]])", matrix_values=(("1",),))
     with pytest.raises(ProtocolError):
         encode_result(result)
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "1e99999999", "1/3", "1" * 129, 1])
+def test_invalid_decimal_cache(value):
+    data = asdict(CalculationResult(Status.EXACT, "sqrt(2)"))
+    data["decimal"] = value
+    with pytest.raises(ProtocolError):
+        decode_result(json.dumps({"version": PROTOCOL_VERSION, "result": data}).encode())
