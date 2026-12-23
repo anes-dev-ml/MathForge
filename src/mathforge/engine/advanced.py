@@ -5,7 +5,9 @@ import math
 from enum import StrEnum
 
 from sympy import (
+    Abs,
     Add,
+    E,
     I,
     Interval,
     Matrix,
@@ -16,12 +18,24 @@ from sympy import (
     Tuple,
     acos,
     arg,
+    atan,
     binomial,
+    cos,
+    cosh,
+    exp,
     factorial,
+    im,
     interpolate,
+    log,
+    pi,
+    re,
     series,
     simplify,
+    sin,
+    sinh,
     sqrt,
+    tan,
+    tanh,
 )
 from sympy.core.evalf import PrecisionExhausted
 from sympy.core.function import PoleError
@@ -30,7 +44,7 @@ from sympy.polys.polyerrors import PolynomialError
 from mathforge.engine.arithmetic import evaluate_arithmetic
 from mathforge.engine.calculus import numeric_quadrature
 from mathforge.engine.functions import VARIABLES, parse_function, real_continuous_on_interval
-from mathforge.engine.math_input import inspect_math_input
+from mathforge.engine.math_input import inspect_complex_input, inspect_math_input
 from mathforge.engine.parsing import (
     CalculationLimit,
     InvalidExpression,
@@ -120,11 +134,43 @@ def _point_value(parsed, x, value):
     return result
 
 
-def _complex(source):
-    normalized = inspect_math_input(
-        source, variables=frozenset(("i",)), functions=frozenset(), constants=frozenset()
+def _complex(source, *, calculator=False):
+    """Share the bounded complex evaluator; legacy Advanced stays Gaussian-rational."""
+    normalized = (
+        inspect_complex_input(source)
+        if calculator
+        else inspect_math_input(
+            source, variables=frozenset(("i",)), functions=frozenset(), constants=frozenset()
+        )
     ).normalized
     tree, text = parse_expression(normalized, symbolic=True)
+    functions = {
+        "sqrt": sqrt,
+        "exp": exp,
+        "log": log,
+        "ln": log,
+        "sin": sin,
+        "cos": cos,
+        "tan": tan,
+        "sinh": sinh,
+        "cosh": cosh,
+        "tanh": tanh,
+        "abs": Abs,
+        "re": re,
+        "im": im,
+        "conj": lambda value: value.conjugate(),
+        "arg": arg,
+        "atan": atan,
+    }
+
+    def bounded(value):
+        if value.count_ops() > 256:
+            raise CalculationLimit("Complex expression exceeds the symbolic budget.")
+        for part in value.atoms(Rational):
+            if max(abs(int(part.p)).bit_length(), int(part.q).bit_length()) > 4096:
+                raise CalculationLimit("Complex value exceeds the exact size limit.")
+        if value.is_finite is not True:
+            raise UndefinedExpression("Complex result must be finite.")
 
     def visit(node, depth=0):
         check_depth(depth)
@@ -132,6 +178,20 @@ def _complex(source):
             value = read_literal(node, text)
         elif isinstance(node, ast.Name) and node.id == "i":
             value = I
+        elif calculator and isinstance(node, ast.Name) and node.id in ("pi", "e"):
+            value = pi if node.id == "pi" else E
+        elif (
+            calculator
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in functions
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            operand = visit(node.args[0], depth + 1)
+            if node.func.id in ("arg", "log", "ln") and operand.is_zero is True:
+                raise UndefinedExpression("The argument or logarithm of zero is undefined.")
+            value = functions[node.func.id](operand)
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
             value = visit(node.operand, depth + 1)
             if isinstance(node.op, ast.USub):
@@ -146,7 +206,7 @@ def _complex(source):
                 case ast.Mult():
                     value = a * b
                 case ast.Div():
-                    if b == 0:
+                    if b.is_zero is True:
                         raise UndefinedExpression("Complex division by zero.")
                     value = a / b
                 case ast.Pow():
@@ -154,22 +214,70 @@ def _complex(source):
                         raise InvalidExpression(
                             "Complex powers require integer exponents from -32 to 32."
                         )
-                    if a == 0 and b <= 0:
+                    if a.is_zero is True and b <= 0:
                         raise UndefinedExpression("Zero to a zero or negative power.")
                     value = a**b
                 case _:
                     raise InvalidExpression("Unsupported complex arithmetic operation.")
         else:
-            raise InvalidExpression("Use rational numbers, i, and explicit arithmetic operators.")
+            raise InvalidExpression("Use supported complex numbers and arithmetic operators.")
+        bounded(value)
         real, imag = value.expand(complex=True).as_real_imag()
         for part in (real, imag):
-            if not isinstance(part, Rational):
+            bounded(part)
+            if not calculator and not isinstance(part, Rational):
                 raise InvalidExpression("Only exact Gaussian rational numbers are supported.")
-            if max(abs(int(part.p)).bit_length(), int(part.q).bit_length()) > 4096:
-                raise CalculationLimit("Complex value exceeds the exact size limit.")
+            if part.is_real is not True:
+                raise UndefinedExpression(
+                    "Could not establish finite real and imaginary components."
+                )
         return real + I * imag
 
-    return visit(tree)
+    result = visit(tree)
+    if calculator:
+        # Canonicalize the final rectangular components only (not every AST node).
+        # This removes identities such as sqrt(1+i)^2 without repeatedly simplifying
+        # intermediate values; the worker retains its time and memory limits.
+        real, imag = (simplify(part) for part in result.as_real_imag())
+        for part in (real, imag):
+            bounded(part)
+            if part.is_real is not True:
+                raise UndefinedExpression("Could not establish real complex components.")
+        result = real + I * imag
+        bounded(result)
+    return result
+
+
+def complex_calculator_value(source):
+    return _complex(source, calculator=True)
+
+
+def complex_reusable_expression(text: str) -> str:
+    """The editor accepts SymPy's I alias, but never a live Ans reference."""
+    try:
+        normalized = inspect_complex_input(text).normalized
+        if "ans" not in normalized:
+            return normalized
+    except (InvalidExpression, CalculationLimit):
+        pass
+    return ""
+
+
+def checked_complex_reuse(value) -> str:
+    expression = complex_reusable_expression(str(value))
+    if expression:
+        try:
+            if complex_calculator_value(expression) == value:
+                return expression
+        except (InvalidExpression, UndefinedExpression, CalculationLimit, ValueError):
+            pass
+    return ""
+
+
+def complex_polar_note(value) -> str:
+    if value.is_zero is True:
+        return "Magnitude: 0 · Argument undefined at zero."
+    return f"Magnitude: {abs(value)} · Principal argument (rad): {arg(value)}"
 
 
 def _numeric_root(parsed, x, lower, upper, *, trace=None):

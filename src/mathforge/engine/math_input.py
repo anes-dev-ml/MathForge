@@ -22,6 +22,9 @@ CALCULATOR_FUNCTION_NAMES = FUNCTION_NAMES | frozenset(
 # Explicit radian functions also allow exact results to be reused in any mode.
 RADIAN_FUNCTION_NAMES = frozenset("sin cos tan sec csc cot asin acos atan asec acsc acot".split())
 CALCULATOR_FUNCTION_NAMES |= frozenset(name + "rad" for name in RADIAN_FUNCTION_NAMES)
+COMPLEX_FUNCTION_NAMES = frozenset(
+    "sqrt exp log ln sin cos tan sinh cosh tanh abs re im conj arg atan".split()
+)
 CONSTANT_NAMES = frozenset(("pi", "e"))
 _TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[A-Za-z]+[0-9]*|[π√²³]|\*\*|[()+*/^×÷−·-]")
 _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+")
@@ -67,6 +70,8 @@ def inspect_math_input(
         value = _ALIASES.get(match[0], match[0])
         if "ans" in constants and value.lower() == "ans":
             value = "ans"
+        if "i" in constants and value == "I":
+            value = "i"
         offset = match.end()
         if value in _SUPERSCRIPTS:
             # A single superscript attaches to a completed base, never to another
@@ -221,4 +226,11 @@ def inspect_calculator_input(source: str) -> MathInput:
     """Calculator-only extensions; the symbolic workspaces retain their grammar."""
     return inspect_math_input(
         source, functions=CALCULATOR_FUNCTION_NAMES, constants=CONSTANT_NAMES | {"ans"}
+    )
+
+
+def inspect_complex_input(source: str) -> MathInput:
+    """Calculator-only complex syntax. Advanced retains its existing strict grammar."""
+    return inspect_math_input(
+        source, functions=COMPLEX_FUNCTION_NAMES, constants=CONSTANT_NAMES | {"i", "ans"}
     )

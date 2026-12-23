@@ -42,6 +42,7 @@ from mathforge.engine.parsing import CalculationLimit, InvalidExpression, Undefi
 ANGLE_MODES = ("rad", "deg", "grad")
 DEFAULT_ANGLE_MODE = "rad"
 DISPLAY_PRECISIONS = (6, 12, 20, 30)
+DISPLAY_NOTATIONS = ("auto", "scientific", "engineering")
 DEFAULT_DISPLAY_PRECISION = 12
 DECIMAL_CACHE_DIGITS = 40
 MAX_DECIMAL_TEXT = 128
@@ -163,14 +164,14 @@ def checked_reusable_value(value) -> str:
     return ""
 
 
-def resolve_answer(normalized: str, answer: str) -> str:
+def resolve_answer(normalized: str, answer: str, *, inspector=inspect_calculator_input) -> str:
     """Freeze Ans as an explicitly grouped exact value for calculation and history."""
     if not re.search(r"\bans\b", normalized):
         return normalized
     if not answer:
         raise InvalidExpression("Ans is empty. Calculate a reusable exact result first.")
     expanded = re.sub(r"\bans\b", lambda _: f"({answer})", normalized)
-    return inspect_calculator_input(expanded).normalized
+    return inspector(expanded).normalized
 
 
 def cached_decimal(value) -> str:
@@ -197,18 +198,31 @@ def valid_decimal_cache(text: str) -> bool:
         return False
 
 
-def decimal_representation(exact: str, approximation: str, digits: int) -> tuple[str, bool]:
+def decimal_representation(
+    exact: str, approximation: str, digits: int, notation: str = "auto"
+) -> tuple[str, bool]:
     """Return display text and whether rounding/approximation occurred."""
     if digits not in DISPLAY_PRECISIONS:
         raise ValueError("Unsupported display precision.")
+    if notation not in DISPLAY_NOTATIONS:
+        raise ValueError("Unsupported decimal notation.")
+
+    def display(value: Decimal) -> str:
+        if notation == "scientific":
+            return format(value, "E")
+        if notation == "engineering":
+            exponent = (value.adjusted() // 3) * 3 if value else 0
+            return f"{format(value.scaleb(-exponent), 'f')}E{exponent:+d}"
+        return str(value)
+
     rational = re.fullmatch(r"(-?\d+)(?:/(\d+))?", exact)
     try:
         with localcontext(Context(prec=digits)) as context:
             if rational:
                 value = Decimal(rational[1]) / Decimal(rational[2] or "1")
-                return str(value), bool(context.flags[Inexact])
+                return display(value), bool(context.flags[Inexact])
             if approximation and valid_decimal_cache(approximation):
-                return str(+Decimal(approximation)), True
+                return display(+Decimal(approximation)), True
     except DecimalException:
         pass
     return "", False

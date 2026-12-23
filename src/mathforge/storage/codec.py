@@ -18,6 +18,7 @@ from mathforge.engine.graphing import (
     validate_y_viewport,
 )
 from mathforge.engine.piecewise import is_piecewise
+from mathforge.engine.programmer import DEFAULT_SIGNED, DEFAULT_WORD_SIZE, validate_word_settings
 from mathforge.engine.scientific import ANGLE_MODES, DEFAULT_ANGLE_MODE
 from mathforge.engine.surfaces import (
     DEFAULT_SURFACE_PARAMETERS,
@@ -53,6 +54,8 @@ PARAMETER_SURFACE_DOCUMENT_VERSION = 14
 VOLUME_SURFACE_DOCUMENT_VERSION = 15
 PARAMETRIC_SURFACE_DOCUMENT_VERSION = 16
 ANGLE_DOCUMENT_VERSION = 17
+CALCULATOR_MODES_DOCUMENT_VERSION = 18
+_WORD_FIELDS = frozenset(("word_size", "signed"))
 _ADVANCED_V12_OPERATIONS = frozenset(
     (
         "vector_angle",
@@ -129,6 +132,7 @@ def _request(
     *,
     scientific: bool = False,
     angle: bool = False,
+    calculator_modes: bool = False,
     extended_graph: bool = False,
     relations: bool = False,
     parametric: bool = False,
@@ -146,6 +150,8 @@ def _request(
     expected = (_FIELDS | _Y_FIELDS if relations else _FIELDS) | (
         {"angle_mode"} if angle else set()
     )
+    if calculator_modes:
+        expected |= _WORD_FIELDS
     if not isinstance(data, dict) or set(data) != expected:
         raise SavedRequestError("Unexpected or missing saved request fields.")
     if angle and data["angle_mode"] not in ANGLE_MODES:
@@ -154,7 +160,9 @@ def _request(
     for name in _TEXT_FIELDS:
         _text(data[name], 512)
     operations = (
-        frozenset(("scientific",))
+        frozenset(("calculator_complex", "programmer"))
+        if calculator_modes
+        else frozenset(("scientific",))
         if scientific
         else frozenset(("cancel_rational", "substitute"))
         if algebra
@@ -183,6 +191,12 @@ def _request(
     )
     if not isinstance(data["operation"], str) or data["operation"] not in operations:
         raise SavedRequestError("Unsupported saved operation.")
+    if calculator_modes:
+        validate_word_settings(data["word_size"], data["signed"])
+        if data["operation"] != "programmer" and (
+            data["word_size"] != DEFAULT_WORD_SIZE or data["signed"] != DEFAULT_SIGNED
+        ):
+            raise SavedRequestError("Word settings require programmer mode.")
     if type(data["order"]) is not int or not 1 <= data["order"] <= 10:
         raise SavedRequestError("Invalid saved order.")
     matrices = {}
@@ -353,6 +367,16 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         ):
             raise SavedRequestError("Only complete surface scenes can be saved.")
         data = asdict(request)
+        calculator_modes = not legacy and request.operation in (
+            CalculationOperation.CALCULATOR_COMPLEX,
+            CalculationOperation.PROGRAMMER,
+        )
+        validate_word_settings(request.word_size, request.signed)
+        if not calculator_modes:
+            if (request.word_size, request.signed) != (DEFAULT_WORD_SIZE, DEFAULT_SIGNED):
+                raise SavedRequestError("Word settings require a calculator modes document.")
+            for field in _WORD_FIELDS:
+                data.pop(field)
         angle = not legacy and request.operation is CalculationOperation.SCIENTIFIC
         if request.angle_mode not in ANGLE_MODES or (
             not angle and request.angle_mode != DEFAULT_ANGLE_MODE
@@ -425,6 +449,7 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
                 data,
                 scientific=scientific,
                 angle=angle,
+                calculator_modes=calculator_modes,
                 extended_graph=extended_graph,
                 relations=relations,
                 parametric=parametric,
@@ -440,12 +465,16 @@ def encode_saved_request(request: CalculationRequest, *, legacy: bool = False) -
         fields = (_FIELDS | _Y_FIELDS if relations else _FIELDS) | (
             {"angle_mode"} if angle else set()
         )
+        if calculator_modes:
+            fields |= _WORD_FIELDS
         payload = {key: payload[key] for key in fields}
         envelope = (
             {"version": LEGACY_VERSION, "request": payload}
             if legacy
             else {
-                "document_version": PIECEWISE_DOCUMENT_VERSION
+                "document_version": CALCULATOR_MODES_DOCUMENT_VERSION
+                if calculator_modes
+                else PIECEWISE_DOCUMENT_VERSION
                 if piecewise
                 else ALGEBRA_DOCUMENT_VERSION
                 if algebra
@@ -508,6 +537,7 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
                     version,
                     SCIENTIFIC_DOCUMENT_VERSION,
                     ANGLE_DOCUMENT_VERSION,
+                    CALCULATOR_MODES_DOCUMENT_VERSION,
                     EXTENDED_GRAPH_DOCUMENT_VERSION,
                     RELATION_DOCUMENT_VERSION,
                     PARAMETRIC_DOCUMENT_VERSION,
@@ -545,6 +575,8 @@ def decode_saved_request(raw: bytes, *, legacy: bool = False) -> CalculationRequ
             envelope[payload_key],
             scientific=not legacy and envelope[version_key] == SCIENTIFIC_DOCUMENT_VERSION,
             angle=not legacy and envelope[version_key] == ANGLE_DOCUMENT_VERSION,
+            calculator_modes=not legacy
+            and envelope[version_key] == CALCULATOR_MODES_DOCUMENT_VERSION,
             extended_graph=not legacy and envelope[version_key] == EXTENDED_GRAPH_DOCUMENT_VERSION,
             relations=not legacy and envelope[version_key] == RELATION_DOCUMENT_VERSION,
             parametric=not legacy and envelope[version_key] == PARAMETRIC_DOCUMENT_VERSION,

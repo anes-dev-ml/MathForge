@@ -2535,3 +2535,66 @@ def test_c2_decimal_toggle_has_no_calculation_side_effects(window):
     window.resize(760, 480)
     QApplication.processEvents()
     assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+
+
+def _choose_calculator_mode(window, mode):
+    window.calculator_mode_choice.setCurrentIndex(window.calculator_mode_choice.findData(mode))
+
+
+def test_c3_complex_modes_decimal_and_memory(window):
+    _calculator_result(window, "1/3", "1/3")
+    window.memory_buttons["MS"].click()
+    _choose_calculator_mode(window, "complex")
+    assert not window.calculator_angle_controls.isVisible()
+    assert window.math_input_tools.mode_keypads["complex"].isVisible()
+    assert not window.memory_buttons["MR"].isEnabled()
+    _calculator_result(window, "3+4i", "3 + 4*I")
+    assert "Magnitude: 5" in window.result_note.text()
+    window.memory_buttons["MS"].click()
+    _calculator_result(window, "Ans+1", "4 + 4*I")
+    window.memory_buttons["M-"].click()
+    _wait_until(lambda: not window._worker.busy and not window._memory_pending)
+    assert window._memory == "-1"
+    _calculator_result(window, "sqrt(-2)", "sqrt(2)*I")
+    window.decimal_toggle.click()
+    assert "1.41421356237i" in window.result_output.toPlainText()
+    assert "Principal argument" in window.result_note.text()
+    window.precision_choice.setCurrentIndex(window.precision_choice.findData(20))
+    assert "1.4142135623730950488i" in window.result_output.toPlainText()
+    _choose_calculator_mode(window, "scientific")
+    assert window._memory == "1/3" and window._answer == "1/3"
+    assert window.expression_input.text() == "1/3"
+    assert window.calculator_angle_controls.isVisible()
+
+
+def test_c3_programmer_profile_history_and_keypad(window):
+    _choose_calculator_mode(window, "programmer")
+    window.word_size_choice.setCurrentIndex(window.word_size_choice.findData(8))
+    assert not window.calculator_display_controls.isVisible()
+    assert not window.calculator_angle_controls.isVisible()
+    _calculator_result(window, "0xFF", "-1")
+    window.memory_buttons["MS"].click()
+    assert "HEX: 0xFF" in window.result_note.text()
+    entry = window._store.entries("history")[0]
+    window.signed_choice.setCurrentIndex(window.signed_choice.findData(False))
+    assert not window.memory_buttons["MR"].isEnabled()
+    _calculator_result(window, "0xFF", "255")
+    _calculator_result(window, "Ans+1", "0")
+    window.expression_input.clear()
+    window.math_input_tools.mode_buttons["programmer"]["^"].click()
+    assert window.expression_input.text() == "^"
+    and_button = window.math_input_tools.mode_buttons["programmer"]["&"]
+    assert and_button.text() == "&&"  # Qt escapes a literal ampersand.
+    and_button.click()
+    assert window.expression_input.text() == "^&"
+    window._restore_entry(entry)
+    assert window.word_size_choice.currentData() == 8 and window.signed_choice.currentData()
+    assert window._memory == "-1"
+    _calculator_result(window, window.expression_input.text(), "-1")
+    window.resize(760, 480)
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+    window.calculus_nav.click()
+    assert not window.calculator_mode_controls.isVisible()
+    window.calculator_nav.click()
+    assert window._result.text == "-1"

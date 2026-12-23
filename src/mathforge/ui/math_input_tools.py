@@ -18,12 +18,15 @@ from mathforge.engine.algebra import ALLOWED_SYMBOLS
 from mathforge.engine.equations import normalize_equation
 from mathforge.engine.math_input import (
     CALCULATOR_FUNCTION_NAMES,
+    COMPLEX_FUNCTION_NAMES,
     FUNCTION_NAMES,
     MathInput,
     inspect_calculator_input,
+    inspect_complex_input,
     inspect_math_input,
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
+from mathforge.engine.programmer import inspect_programmer_input
 from mathforge.ui.math_renderer import render_math
 
 
@@ -34,6 +37,7 @@ class MathInputTools(QWidget):
         super().__init__()
         self.editor = editor
         self.workspace = "calculator"
+        self.calculator_mode = "scientific"
         self.variable = "x"
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -197,6 +201,102 @@ class MathInputTools(QWidget):
             "floor": ("floor", "ceil", "ceil"),
         }
         keypad_layout.addWidget(self.keypad)
+        self.mode_keypads = {}
+        self.mode_buttons = {}
+        for mode, templates in (
+            (
+                "complex",
+                (
+                    "7",
+                    "8",
+                    "9",
+                    "/",
+                    "i",
+                    "conj",
+                    "4",
+                    "5",
+                    "6",
+                    "*",
+                    "re",
+                    "im",
+                    "1",
+                    "2",
+                    "3",
+                    "-",
+                    "abs",
+                    "arg",
+                    "0",
+                    ".",
+                    "group",
+                    "+",
+                    "sqrt",
+                    "exp",
+                    "pi",
+                    "e",
+                    "^",
+                    "sin",
+                    "cos",
+                    "ln",
+                ),
+            ),
+            (
+                "programmer",
+                (
+                    "7",
+                    "8",
+                    "9",
+                    "/",
+                    "&",
+                    "|",
+                    "4",
+                    "5",
+                    "6",
+                    "*",
+                    "^",
+                    "~",
+                    "1",
+                    "2",
+                    "3",
+                    "-",
+                    "<<",
+                    ">>",
+                    "0",
+                    "group",
+                    "%",
+                    "+",
+                    "0x",
+                    "0b",
+                    "A",
+                    "B",
+                    "C",
+                    "D",
+                    "E",
+                    "F",
+                    "0o",
+                ),
+            ),
+        ):
+            panel = QWidget()
+            grid = QGridLayout(panel)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(5)
+            buttons = {}
+            for index, template in enumerate(templates):
+                label = {"group": "( )", "^": "XOR" if mode == "programmer" else "a^b"}.get(
+                    template, template
+                )
+                button = QPushButton(label.replace("&", "&&"))
+                button.setObjectName("mathKey")
+                button.setToolTip(f"Insert {template}")
+                button.clicked.connect(lambda _, value=template: self.insert(value))
+                row, col = divmod(index, 6)
+                grid.addWidget(button, row, col)
+                grid.setColumnStretch(col, 1)
+                buttons[template] = button
+            self.mode_keypads[mode] = panel
+            self.mode_buttons[mode] = buttons
+            keypad_layout.addWidget(panel)
+            panel.hide()
         if not separate_keypad:
             layout.addWidget(self.keypad_panel)
         self.timer = QTimer(self)
@@ -211,12 +311,27 @@ class MathInputTools(QWidget):
             "Insert fraction; Ctrl+Space moves to next empty field"
         )
 
+    def set_calculator_mode(self, mode: str) -> None:
+        self.calculator_mode = mode
+        self.configure(self.workspace, self.variable)
+
+    def _function_names(self):
+        if self.workspace != "calculator":
+            return FUNCTION_NAMES
+        if self.calculator_mode == "complex":
+            return COMPLEX_FUNCTION_NAMES
+        if self.calculator_mode == "programmer":
+            return frozenset()
+        return CALCULATOR_FUNCTION_NAMES
+
     def configure(self, workspace: str, variable: str = "x") -> None:
         self.workspace = workspace
         self.variable = variable
         supported = workspace in ("calculator", "algebra", "calculus", "equation")
         self.setVisible(supported)
         self.keypad_panel.setVisible(workspace == "calculator")
+        programmer = workspace == "calculator" and self.calculator_mode == "programmer"
+        self.quick_tools.setVisible(not programmer)
         self.quick_buttons["sqrt"].setVisible(workspace not in ("algebra", "equation"))
         self.quick_buttons["pi"].setVisible(workspace not in ("algebra", "equation"))
         self.functions_button.setVisible(workspace not in ("algebra", "equation"))
@@ -235,7 +350,7 @@ class MathInputTools(QWidget):
 
     def _populate_functions(self) -> None:
         self.functions_menu.clear()
-        names = CALCULATOR_FUNCTION_NAMES if self.workspace == "calculator" else FUNCTION_NAMES
+        names = self._function_names()
         for name in sorted(names):
             if not name.endswith("rad") and name != "ceiling":
                 self.functions_menu.addAction(name, lambda value=name: self.insert(value))
@@ -261,8 +376,11 @@ class MathInputTools(QWidget):
             button.setToolTip(f"Insert {template}")
 
     def _update_keypad(self) -> None:
-        self.second_button.setVisible(self._keypad_open)
-        self.keypad.setVisible(self.workspace == "calculator" and self._keypad_open)
+        opened = self.workspace == "calculator" and self._keypad_open
+        self.second_button.setVisible(opened and self.calculator_mode == "scientific")
+        self.keypad.setVisible(opened and self.calculator_mode == "scientific")
+        for mode, panel in self.mode_keypads.items():
+            panel.setVisible(opened and self.calculator_mode == mode)
         self.keypad_toggle.setText("Hide keypad" if self._keypad_open else "Show keypad")
 
     def inspect(self, text: str):
@@ -284,6 +402,12 @@ class MathInputTools(QWidget):
             )
         if self.workspace == "calculus":
             return inspect_math_input(text, variables=frozenset((self.variable,)))
+        if self.calculator_mode == "complex":
+            return inspect_complex_input(text)
+        if self.calculator_mode == "programmer":
+            # The integer parser validates syntax; no MathText interpretation of
+            # programmer XOR, shifts or raw base literals.
+            return MathInput(inspect_programmer_input(text), "", False)
         return inspect_calculator_input(text)
 
     def schedule_preview(self, *_args) -> None:
@@ -311,6 +435,10 @@ class MathInputTools(QWidget):
             info = self.inspect(self.editor.text())
         except (InvalidExpression, CalculationLimit) as error:
             self.message.setText(f"Syntax: {error}")
+            self.message.show()
+            return
+        if self.workspace == "calculator" and self.calculator_mode == "programmer":
+            self.message.setText("Integer syntax valid · evaluate to see all bases")
             self.message.show()
             return
         pixmap = render_math(info.latex)
@@ -342,9 +470,7 @@ class MathInputTools(QWidget):
             return
         selected = self.editor.selectedText()
         start = self.editor.selectionStart() if selected else self.editor.cursorPosition()
-        if template in (
-            CALCULATOR_FUNCTION_NAMES if self.workspace == "calculator" else FUNCTION_NAMES
-        ):
+        if template in self._function_names():
             text = f"{template}({selected})"
             cursor = len(template) + 1 + len(selected)
         elif template == "group":
@@ -356,7 +482,9 @@ class MathInputTools(QWidget):
         elif template == "square":
             text = f"({selected})^2" if selected else "^2"
             cursor = len(text)
-        elif template == "^":
+        elif template == "^" and not (
+            self.workspace == "calculator" and self.calculator_mode == "programmer"
+        ):
             text = f"({selected})^()" if selected else "^()"
             cursor = len(text) - 1
         else:

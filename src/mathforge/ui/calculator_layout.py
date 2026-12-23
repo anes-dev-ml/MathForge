@@ -64,7 +64,12 @@ class CalculatorHistory(QFrame):
             recent = store.entries(
                 "history",
                 operations=frozenset(
-                    (CalculationOperation.ARITHMETIC, CalculationOperation.SCIENTIFIC)
+                    (
+                        CalculationOperation.ARITHMETIC,
+                        CalculationOperation.SCIENTIFIC,
+                        CalculationOperation.CALCULATOR_COMPLEX,
+                        CalculationOperation.PROGRAMMER,
+                    )
                 ),
                 max_entries=RECENT_LIMIT,
             )
@@ -84,6 +89,12 @@ class CalculatorHistory(QFrame):
             expression = " ".join(entry.request.expression.split())
             if entry.request.operation is CalculationOperation.SCIENTIFIC:
                 expression += f"  ·  {entry.request.angle_mode.upper()}"
+            elif entry.request.operation is CalculationOperation.CALCULATOR_COMPLEX:
+                expression += "  ·  Complex"
+            elif entry.request.operation is CalculationOperation.PROGRAMMER:
+                expression += (
+                    f"  ·  {entry.request.word_size}-bit {'S' if entry.request.signed else 'U'}"
+                )
             result = " ".join(entry.result.split())
             item = QListWidgetItem(f"{expression}\n{result}")
             item.setData(Qt.ItemDataRole.UserRole, entry)

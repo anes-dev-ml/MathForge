@@ -672,12 +672,43 @@ rerunning the calculation. Decimal copy copies the displayed digits; Use result
 and Ans always reuse the exact value. Precision is a display setting, not a
 change to the mathematical value.
 
-This is a real-valued, bounded grammar, not a universal expression evaluator.
+Calculator has three explicit modes. **Scientific** retains the real-only
+grammar above. **Complex** shares the Advanced complex arithmetic engine with
+calculator-only extensions: use `i`, `sqrt`, `exp`, `log`/`ln`, circular and
+hyperbolic trig, `re`, `im`, `conj`, `abs` and `arg`. Square roots and logarithms
+use principal complex values, arguments and trig are always in radians, and
+powers are bounded integer exponents from −32 to 32. The result displays
+rectangular form plus exact magnitude and principal argument; arg(0) is
+undefined. Decimal precision applies separately to each rectangular component.
+The Advanced workspace keeps its original Gaussian-rational grammar.
+
+**Programmer** accepts decimal integers or explicit prefixes `0b`, `0o`, and
+`0x`. Choose 8, 16, 32 or 64 bits and signed or unsigned interpretation.
+All arithmetic and bitwise operations wrap modulo the selected word size.
+A positive literal must fit the raw word. Negative literals use unary minus.
+Signed values use two's complement; signed right shift sign-extends, unsigned
+right shift zero-fills. Division (`/` or `//`) truncates toward zero and
+remainder (`%`) has the dividend's sign. Shift counts must be nonnegative and
+less than the word width. `&`, `|`, `^`, `~`, `<<`, `>>` use integer precedence
+(multiplication/division before addition, then shifts, AND, XOR, OR); `^` is
+XOR in programmer mode only. Powers and fractional literals are not supported.
+All four base representations are shown together, including the full word's
+bit pattern. Programmer history and presets restore the selected word context.
+
+Ans and memory are isolated by calculator mode, and by programmer word size
+and signedness. Switching modes preserves the last input for each mode but
+invalidates the displayed result. Registers remain session-local. Scientific
+and complex decimal views also offer Auto, Scientific and Engineering notation,
+with a base-10 exponent divisible by three in Engineering mode. Switching
+notation does not alter the stored value.
+
+Calculator inputs remain bounded, not a universal expression evaluator.
 
 The angle preference is saved locally in a V2-only settings table. Scientific
 history and presets retain the angle unit; restoring a scientific entry restores
 its unit. Existing scientific document v2 entries default to radians, while
-DEG/GRAD entries use document v17. The worker protocol is separate from saved
+DEG/GRAD entries use document v17. Complex/programmer entries use document v18.
+The worker protocol is separate from saved
 documents. No V1 database changes or new runtime dependencies are required.
 
 Implicit multiplication is also accepted in the algebra and calculus text

@@ -32,9 +32,18 @@ from mathforge.application.calculator import (
 )
 from mathforge.engine.equations import normalize_equation
 from mathforge.engine.graphing import MAX_GRAPH_FUNCTIONS
-from mathforge.engine.math_input import inspect_calculator_input, inspect_math_input
+from mathforge.engine.math_input import (
+    inspect_calculator_input,
+    inspect_complex_input,
+    inspect_math_input,
+)
 from mathforge.engine.matrices import reusable_matrix
 from mathforge.engine.parsing import MAX_INPUT_LENGTH, CalculationLimit, InvalidExpression
+from mathforge.engine.programmer import (
+    DEFAULT_WORD_SIZE,
+    WORD_SIZES,
+    resolve_programmer_answer,
+)
 from mathforge.engine.scientific import (
     ANGLE_MODES,
     DEFAULT_ANGLE_MODE,
@@ -112,6 +121,9 @@ class MainWindow(QMainWindow):
             self._angle_mode = self._store.load_angle_mode()
         except StorageError:
             self._angle_mode = DEFAULT_ANGLE_MODE
+        self._calculator_context = ("scientific",)
+        self._calculator_registers: dict[tuple, tuple[str, str]] = {}
+        self._calculator_inputs: dict[str, str] = {}
         self._answer = ""
         self._memory = ""
         self._memory_pending = False
@@ -277,6 +289,30 @@ class MainWindow(QMainWindow):
         self.expression_input.setAccessibleName("Mathematical expression")
         self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6 or sin(π/6)")
         label.setBuddy(self.expression_input)
+        self.calculator_mode_controls = QWidget()
+        mode_row = QHBoxLayout(self.calculator_mode_controls)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_label = QLabel("Mode")
+        self.calculator_mode_choice = QComboBox()
+        self.calculator_mode_choice.setAccessibleName("Calculator mode")
+        for mode in ("scientific", "complex", "programmer"):
+            self.calculator_mode_choice.addItem(mode.capitalize(), mode)
+        mode_label.setBuddy(self.calculator_mode_choice)
+        mode_row.addWidget(mode_label)
+        mode_row.addWidget(self.calculator_mode_choice)
+        self.word_size_choice = QComboBox()
+        self.word_size_choice.setAccessibleName("Programmer word size")
+        for bits in WORD_SIZES:
+            self.word_size_choice.addItem(f"{bits}-bit", bits)
+        self.word_size_choice.setCurrentIndex(self.word_size_choice.findData(DEFAULT_WORD_SIZE))
+        self.signed_choice = QComboBox()
+        self.signed_choice.setAccessibleName("Programmer signedness")
+        self.signed_choice.addItem("Signed", True)
+        self.signed_choice.addItem("Unsigned", False)
+        mode_row.addWidget(self.word_size_choice)
+        mode_row.addWidget(self.signed_choice)
+        mode_row.addStretch()
+        card_layout.addWidget(self.calculator_mode_controls)
         self.calculator_angle_controls = QWidget()
         angle_row = QHBoxLayout(self.calculator_angle_controls)
         angle_row.setContentsMargins(0, 0, 0, 0)
@@ -442,6 +478,16 @@ class MainWindow(QMainWindow):
         digits_label.setBuddy(self.precision_choice)
         display_row.addWidget(digits_label)
         display_row.addWidget(self.precision_choice)
+        self.notation_choice = QComboBox()
+        self.notation_choice.setAccessibleName("Decimal notation")
+        for title, notation in (
+            ("Auto", "auto"),
+            ("Scientific", "scientific"),
+            ("Engineering", "engineering"),
+        ):
+            self.notation_choice.addItem(title, notation)
+        self.notation_choice.currentIndexChanged.connect(self._refresh_decimal_display)
+        display_row.addWidget(self.notation_choice)
         display_row.addStretch()
         result_layout.addWidget(self.calculator_display_controls)
 
@@ -513,6 +559,9 @@ class MainWindow(QMainWindow):
         self.calculator_body.workbench_layout.addWidget(self.keypad_card)
         self.calculator_body.workbench_layout.addStretch()
         layout.addWidget(self.calculator_body)
+        self.calculator_mode_choice.currentIndexChanged.connect(self._calculator_context_changed)
+        self.word_size_choice.currentIndexChanged.connect(self._calculator_context_changed)
+        self.signed_choice.currentIndexChanged.connect(self._calculator_context_changed)
         self.expression_input.textChanged.connect(self._update_draft_state)
         self.operation_choice.currentIndexChanged.connect(self._operation_changed)
         # A hidden editor can commit when a workspace is being switched.
@@ -579,9 +628,9 @@ class MainWindow(QMainWindow):
             in ("calculator", "algebra", "calculus", "equations", "linear algebra", "advanced")
             else 16777215
         )
-        self.calculator_angle_controls.setVisible(calculator_mode)
+        self.calculator_mode_controls.setVisible(calculator_mode)
         self.calculator_memory_controls.setVisible(calculator_mode)
-        self.calculator_display_controls.setVisible(calculator_mode)
+        self._sync_calculator_controls()
         self.keypad_card.setVisible(calculator_mode)
         self.calculator_body.set_calculator_mode(calculator_mode)
         if calculator_mode:
@@ -1022,13 +1071,13 @@ class MainWindow(QMainWindow):
             return
         expression = f"({self._memory or '0'}){operator}({value})"
         try:
-            expression = inspect_calculator_input(expression).normalized
+            request = self._mode_request(expression, memory=True)
         except (InvalidExpression, CalculationLimit) as error:
             self.statusBar().showMessage(f"Memory unchanged: {error}")
             return
         self._memory_pending = True
         self._set_busy(True)
-        self._worker.start(CalculationRequest(expression, CalculationOperation.SCIENTIFIC))
+        self._worker.start(request)
 
     def _decimal_mode_changed(self, checked: bool) -> None:
         self._decimal_mode = checked
@@ -1038,11 +1087,32 @@ class MainWindow(QMainWindow):
         if self._workspace != "calculator":
             return
         result = self._result
-        decimal, approximate = (
-            decimal_representation(result.text, result.decimal, self.precision_choice.currentData())
-            if result is not None and result.status is CalculationStatus.EXACT
-            else ("", False)
-        )
+        if self._mode() == "programmer":
+            self.decimal_toggle.setEnabled(False)
+            return
+        notation = self.notation_choice.currentData()
+        if result and result.complex_parts:
+            real, imag, real_cache, imag_cache = result.complex_parts
+            digits = self.precision_choice.currentData()
+            a, a_approx = decimal_representation(real, real_cache, digits, notation)
+            b, b_approx = decimal_representation(imag, imag_cache, digits, notation)
+            if a and b:
+                decimal = (
+                    a
+                    if imag == "0"
+                    else (f"{a} {'-' if b.startswith('-') else '+'} {b.lstrip('-')}i")
+                )
+                approximate = a_approx or b_approx
+            else:
+                decimal, approximate = "", False
+        else:
+            decimal, approximate = (
+                decimal_representation(
+                    result.text, result.decimal, self.precision_choice.currentData(), notation
+                )
+                if result is not None and result.status is CalculationStatus.EXACT
+                else ("", False)
+            )
         self.decimal_toggle.setEnabled(bool(decimal))
         self.decimal_toggle.setText("Exact" if self._decimal_mode else "Decimal")
         if not decimal or result is None:
@@ -1055,7 +1125,7 @@ class MainWindow(QMainWindow):
             self.result_stack.setFixedHeight(self._result_base_height)
             self.result_presentation.hide()
             self.decimal_label.hide()
-            self.result_note.hide()
+            self.result_note.setVisible(bool(result.complex_parts and result.note))
             self.copy_button.setToolTip("Copy displayed decimal")
             self.latex_button.setToolTip("Copy exact LaTeX")
         else:
@@ -1066,14 +1136,83 @@ class MainWindow(QMainWindow):
                 self._apply_result_presentation()
             self.copy_button.setToolTip("Copy exact result")
             self.latex_button.setToolTip("Copy LaTeX")
-            if result.decimal:
+            if result.complex_parts:
+                self.result_note.setText(result.note)
+                self.result_note.setVisible(bool(result.note))
+                self.decimal_label.setText(f"{title}: {decimal}")
+                self.decimal_label.show()
+            elif result.decimal:
                 self.result_note.setText(f"{title}: {decimal}")
                 self.result_note.show()
             else:
-                self.decimal_label.setText(f"{title}: {decimal}" if "/" in result.text else "")
+                self.decimal_label.setText(
+                    f"{title}: {decimal}" if "/" in result.text or notation != "auto" else ""
+                )
                 self.decimal_label.setVisible(bool(self.decimal_label.text()))
 
+    def _mode(self) -> str:
+        return self.calculator_mode_choice.currentData()
+
+    def _sync_calculator_controls(self) -> None:
+        active = self._workspace == "calculator"
+        mode = self._mode()
+        self.calculator_angle_controls.setVisible(active and mode == "scientific")
+        self.calculator_display_controls.setVisible(active and mode != "programmer")
+        self.word_size_choice.setVisible(active and mode == "programmer")
+        self.signed_choice.setVisible(active and mode == "programmer")
+        if active:
+            self.math_input_tools.set_calculator_mode(mode)
+            self._update_angle_placeholder()
+
+    def _calculator_context_changed(self, *_args) -> None:
+        mode = self._mode()
+        context = (
+            (mode, self.word_size_choice.currentData(), self.signed_choice.currentData())
+            if mode == "programmer"
+            else (mode,)
+        )
+        old = self._calculator_context
+        if context == old:
+            return
+        self._calculator_registers[old] = (self._answer, self._memory)
+        self._answer, self._memory = self._calculator_registers.get(context, ("", ""))
+        self._calculator_context = context
+        if self._workspace == "calculator":
+            if mode != old[0]:
+                self._calculator_inputs[old[0]] = self.expression_input.text()
+                self.expression_input.setText(self._calculator_inputs.get(mode, ""))
+            self._sync_calculator_controls()
+            self._update_draft_state(self.expression_input.text())
+
+    def _mode_request(self, expression: str, *, memory=False) -> CalculationRequest:
+        mode = self._mode()
+        if mode == "programmer":
+            expression = resolve_programmer_answer(expression, self._answer)
+            return CalculationRequest(
+                expression,
+                CalculationOperation.PROGRAMMER,
+                word_size=self.word_size_choice.currentData(),
+                signed=self.signed_choice.currentData(),
+            )
+        if mode == "complex":
+            info = inspect_complex_input(expression)
+            expression = resolve_answer(
+                info.normalized, self._answer, inspector=inspect_complex_input
+            )
+            return CalculationRequest(expression, CalculationOperation.CALCULATOR_COMPLEX)
+        if memory:
+            return CalculationRequest(
+                inspect_calculator_input(expression).normalized, CalculationOperation.SCIENTIFIC
+            )
+        raise InvalidExpression("Invalid calculator mode.")
+
     def _update_angle_placeholder(self) -> None:
+        if self._mode() == "complex":
+            self.expression_input.setPlaceholderText("e.g. (3+4i)/(1-i), sqrt(-2) · radians")
+            return
+        if self._mode() == "programmer":
+            self.expression_input.setPlaceholderText("e.g. 0xFF & 0b1010 or 1 << 4")
+            return
         angle = {"rad": "π/6", "deg": "30", "grad": "100"}[self._angle_mode]
         self.expression_input.setPlaceholderText(f"e.g. 1/3 + 1/6 or sin({angle})")
 
@@ -1093,6 +1232,8 @@ class MainWindow(QMainWindow):
     def _capture_math_request(self) -> CalculationRequest:
         expression = self.expression_input.text()
         if self._workspace == "calculator":
+            if self._mode() != "scientific":
+                return self._mode_request(expression)
             try:
                 info = inspect_calculator_input(expression)
             except (InvalidExpression, CalculationLimit):
@@ -1201,10 +1342,26 @@ class MainWindow(QMainWindow):
         elif workspace == "surface":
             self.surface_workspace.restore(request)
         else:
-            if workspace == "calculator" and request.operation is CalculationOperation.SCIENTIFIC:
-                self.angle_mode_choice.setCurrentIndex(
-                    self.angle_mode_choice.findData(request.angle_mode)
+            if workspace == "calculator":
+                mode = (
+                    "complex"
+                    if request.operation is CalculationOperation.CALCULATOR_COMPLEX
+                    else "programmer"
+                    if request.operation is CalculationOperation.PROGRAMMER
+                    else "scientific"
                 )
+                self.calculator_mode_choice.setCurrentIndex(
+                    self.calculator_mode_choice.findData(mode)
+                )
+                if mode == "programmer":
+                    self.word_size_choice.setCurrentIndex(
+                        self.word_size_choice.findData(request.word_size)
+                    )
+                    self.signed_choice.setCurrentIndex(self.signed_choice.findData(request.signed))
+                if request.operation is CalculationOperation.SCIENTIFIC:
+                    self.angle_mode_choice.setCurrentIndex(
+                        self.angle_mode_choice.findData(request.angle_mode)
+                    )
             if workspace != "calculator":
                 self.operation_choice.setCurrentIndex(
                     self.operation_choice.findData(request.operation.value)
@@ -1284,6 +1441,7 @@ class MainWindow(QMainWindow):
             self.math_input_tools,
             self.keypad_card,
             self.calculator_angle_controls,
+            self.calculator_mode_controls,
             self.calculator_memory_controls,
             self.calculator_display_controls,
             self.calculator_history,
