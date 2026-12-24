@@ -34,6 +34,7 @@ from mathforge.engine.matrices import (
     MatrixOperation,
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression, UndefinedExpression
+from mathforge.ui.flow_layout import FlowLayout
 
 # The first label is also the stable backing combo label.
 OPERATIONS = (
@@ -176,12 +177,11 @@ class MatrixOperationPicker(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(9)
-        categories = QHBoxLayout()
+        categories = FlowLayout()
         self.categories = QButtonGroup(self)
         self.category_buttons = []
         self.buttons = {}
         self.groups = []
-        self._wide = False
         self.operation_group = QButtonGroup(self)
         for category, operations in OPERATIONS:
             button = QPushButton(category)
@@ -194,9 +194,9 @@ class MatrixOperationPicker(QFrame):
                 lambda _checked=False, op=operations[0][2]: self.operation_requested.emit(op.value)
             )
             panel = QWidget()
-            grid = QGridLayout(panel)
+            grid = FlowLayout(panel)
             grid.setContentsMargins(0, 0, 0, 0)
-            for i, (_, label, operation, description) in enumerate(operations):
+            for _, label, operation, description in operations:
                 action = QPushButton(label)
                 action.setObjectName("algebraOperation")
                 action.setCheckable(True)
@@ -206,8 +206,7 @@ class MatrixOperationPicker(QFrame):
                 action.clicked.connect(
                     lambda _checked=False, op=operation: self.operation_requested.emit(op.value)
                 )
-                grid.addWidget(action, i // 3, i % 3)
-                grid.setColumnStretch(i % 3, 1)
+                grid.addWidget(action, 1)
             self.groups.append(panel)
         layout.addLayout(categories)
         for panel in self.groups:
@@ -232,23 +231,6 @@ class MatrixOperationPicker(QFrame):
         row.addWidget(self.description, 1)
         layout.addLayout(row)
         self.configure(Op.MATRIX_ADD)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        wide = event.size().width() >= 930
-        if wide == self._wide:
-            return
-        self._wide = wide
-        for panel, (_, operations) in zip(self.groups, OPERATIONS, strict=True):
-            grid = panel.layout()
-            for col in range(6):
-                grid.setColumnStretch(col, 0)
-            columns = len(operations) if wide else 3
-            for i, (_, _, operation, _) in enumerate(operations):
-                button = self.buttons[operation]
-                grid.removeWidget(button)
-                grid.addWidget(button, i // columns, i % columns)
-                grid.setColumnStretch(i % columns, 1)
 
     def configure(self, operation: Op):
         for i, (_, operations) in enumerate(OPERATIONS):
@@ -318,24 +300,21 @@ class MatrixEditor(QFrame):
         self.table.setItemDelegate(MatrixCellDelegate(self.table))
         self.table.itemChanged.connect(lambda _item: self.changed.emit())
         layout.addWidget(self.table, 3, 0, 1, 2)
-        self.actions = QGridLayout()
+        self.actions = FlowLayout()
         self.actions.setSpacing(5)
         self.action_buttons = []
-        self._wide = False
-        for i, (label, action) in enumerate(
-            (
-                ("Copy", self.copy),
-                ("Paste", self.paste),
-                ("Identity", self.identity),
-                ("Zeros", self.zeros),
-                ("Transpose", self.transpose),
-            )
+        for label, action in (
+            ("Copy", self.copy),
+            ("Paste", self.paste),
+            ("Identity", self.identity),
+            ("Zeros", self.zeros),
+            ("Transpose", self.transpose),
         ):
             button = QPushButton(label)
             button.setObjectName("mathQuickKey")
             button.setAccessibleName(f"{label} matrix {name}")
             button.clicked.connect(action)
-            self.actions.addWidget(button, i // 3, i % 3)
+            self.actions.addWidget(button, 1)
             self.action_buttons.append(button)
             if label == "Identity":
                 self.identity_button = button
@@ -346,16 +325,6 @@ class MatrixEditor(QFrame):
         self.message.hide()
         layout.addWidget(self.message, 5, 0, 1, 2)
         self._resize()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        wide = event.size().width() >= 460
-        if wide != self._wide:
-            self._wide = wide
-            columns = 5 if wide else 3
-            for i, button in enumerate(self.action_buttons):
-                self.actions.removeWidget(button)
-                self.actions.addWidget(button, i // columns, i % columns)
 
     def _resize(self, *_args) -> None:
         with QSignalBlocker(self.table):
@@ -440,7 +409,8 @@ class MatrixFields(QWidget):
         layout.addWidget(self.help)
         self.a = MatrixEditor("A")
         self.b = MatrixEditor("B")
-        self.editors = QHBoxLayout()
+        self.editors = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.editors.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.editors.addWidget(self.a, 1)
         self.editors.addWidget(self.b, 1)

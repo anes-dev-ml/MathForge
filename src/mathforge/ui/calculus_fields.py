@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from mathforge.application.calculator import CalculationOperation as Op
 from mathforge.application.calculator import CalculationRequest
 from mathforge.engine.functions import VARIABLES
+from mathforge.ui.flow_layout import FlowLayout
 
 OPERATIONS = (
     ("Derivative", Op.DERIVATIVE, "Differentiate symbolically, up to order 10.", "x*exp(x^2)"),
@@ -68,11 +69,11 @@ class CalculusFields(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(9)
-        choices = QGridLayout()
+        choices = FlowLayout()
         choices.setSpacing(6)
         self.group = QButtonGroup(self)
         self.buttons = {}
-        for i, (label, operation, description, _) in enumerate(OPERATIONS):
+        for label, operation, description, _ in OPERATIONS:
             button = QPushButton(label)
             button.setObjectName("algebraOperation")
             button.setCheckable(True)
@@ -82,8 +83,7 @@ class CalculusFields(QFrame):
             )
             self.group.addButton(button)
             self.buttons[operation] = button
-            choices.addWidget(button, i // 4, i % 4)
-            choices.setColumnStretch(i % 4, 1)
+            choices.addWidget(button, 1)
         outer.addLayout(choices)
         self.description = QLabel()
         self.description.setObjectName("muted")

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from mathforge.application.calculator import CalculationOperation as Op
 from mathforge.application.calculator import CalculationRequest
 from mathforge.engine.algebra import ALLOWED_SYMBOLS
+from mathforge.ui.flow_layout import FlowLayout
 
 OPERATIONS = (
     (
@@ -58,7 +59,7 @@ class EquationFields(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(9)
-        choices = QHBoxLayout()
+        choices = FlowLayout()
         choices.setSpacing(6)
         self.group = QButtonGroup(self)
         self.buttons = {}

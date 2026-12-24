@@ -27,6 +27,7 @@ from mathforge.engine.math_input import (
 )
 from mathforge.engine.parsing import CalculationLimit, InvalidExpression
 from mathforge.engine.programmer import inspect_programmer_input
+from mathforge.ui.flow_layout import FlowLayout
 from mathforge.ui.math_renderer import render_math
 
 
@@ -43,7 +44,7 @@ class MathInputTools(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         self.quick_tools = QWidget()
-        quick = QHBoxLayout(self.quick_tools)
+        quick = FlowLayout(self.quick_tools)
         quick.setContentsMargins(0, 0, 0, 0)
         quick.setSpacing(5)
         self.quick_buttons = {}
@@ -75,7 +76,6 @@ class MathInputTools(QWidget):
         self.functions_button.setMenu(self.functions_menu)
         self._populate_functions()
         quick.addWidget(self.functions_button)
-        quick.addStretch()
         layout.addWidget(self.quick_tools)
 
         self.preview_slot = QWidget()

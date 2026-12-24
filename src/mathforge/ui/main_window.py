@@ -76,6 +76,7 @@ from mathforge.ui.calculus_fields import OPERATIONS as CALCULUS_WORKSPACE_OPERAT
 from mathforge.ui.calculus_fields import CalculusFields
 from mathforge.ui.equation_fields import OPERATIONS as EQUATION_OPERATIONS
 from mathforge.ui.equation_fields import EquationFields
+from mathforge.ui.flow_layout import FlowLayout
 from mathforge.ui.graph_calculus_panel import CALCULUS_OPERATIONS
 from mathforge.ui.graph_workspace import GraphWorkspace
 from mathforge.ui.library_workspace import LibraryWorkspace
@@ -290,7 +291,7 @@ class MainWindow(QMainWindow):
         self.expression_input.setPlaceholderText("e.g. 1/3 + 1/6 or sin(π/6)")
         label.setBuddy(self.expression_input)
         self.calculator_mode_controls = QWidget()
-        mode_row = QHBoxLayout(self.calculator_mode_controls)
+        mode_row = FlowLayout(self.calculator_mode_controls)
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_label = QLabel("Mode")
         self.calculator_mode_choice = QComboBox()
@@ -311,7 +312,6 @@ class MainWindow(QMainWindow):
         self.signed_choice.addItem("Unsigned", False)
         mode_row.addWidget(self.word_size_choice)
         mode_row.addWidget(self.signed_choice)
-        mode_row.addStretch()
         card_layout.addWidget(self.calculator_mode_controls)
         self.calculator_angle_controls = QWidget()
         angle_row = QHBoxLayout(self.calculator_angle_controls)
@@ -329,9 +329,8 @@ class MainWindow(QMainWindow):
         angle_label.setBuddy(self.angle_mode_choice)
         angle_row.addWidget(angle_label)
         angle_row.addWidget(self.angle_mode_choice)
-        expression_header = QHBoxLayout()
-        expression_header.addWidget(label)
-        expression_header.addStretch()
+        expression_header = FlowLayout()
+        expression_header.addWidget(label, 1)
         expression_header.addWidget(self.calculator_angle_controls)
         card_layout.addLayout(expression_header)
         self.angle_mode_choice.currentIndexChanged.connect(self._angle_mode_changed)
@@ -354,7 +353,7 @@ class MainWindow(QMainWindow):
         input_row.addWidget(self.clear_button)
         card_layout.addLayout(input_row)
         self.calculator_memory_controls = QWidget()
-        memory_row = QHBoxLayout(self.calculator_memory_controls)
+        memory_row = FlowLayout(self.calculator_memory_controls)
         memory_row.setContentsMargins(0, 0, 0, 0)
         memory_row.setSpacing(4)
         self.memory_indicator = QLabel("M —")
@@ -379,7 +378,6 @@ class MainWindow(QMainWindow):
             button.clicked.connect(action)
             memory_row.addWidget(button)
             self.memory_buttons[key] = button
-        memory_row.addStretch()
         card_layout.addWidget(self.calculator_memory_controls)
         self.math_input_tools = MathInputTools(self.expression_input, separate_keypad=True)
         card_layout.addWidget(self.math_input_tools)
@@ -398,7 +396,7 @@ class MainWindow(QMainWindow):
         self.calculate_button.clicked.connect(self._calculate)
         self.expression_input.returnPressed.connect(self._calculate)
         self.advanced_fields.secondary.returnPressed.connect(self._calculate)
-        action_row = QHBoxLayout()
+        action_row = FlowLayout()
         action_row.addWidget(self.calculate_button, 1)
         self.save_preset_button = QPushButton("Save preset")
         self.save_preset_button.setEnabled(False)
@@ -427,11 +425,10 @@ class MainWindow(QMainWindow):
         result_layout.setContentsMargins(16, 16, 16, 16)
         result_layout.setSpacing(10)
 
-        result_header = QHBoxLayout()
+        result_header = FlowLayout()
         self.result_title = QLabel("Result")
         self.result_title.setObjectName("fieldLabel")
-        result_header.addWidget(self.result_title)
-        result_header.addStretch()
+        result_header.addWidget(self.result_title, 1)
         self.result_presentation = QPushButton("Text")
         self.result_presentation.setObjectName("resultPresentation")
         self.result_presentation.setToolTip("Switch between typeset and text result")
@@ -459,7 +456,7 @@ class MainWindow(QMainWindow):
         result_header.addWidget(self.reuse_button)
         result_layout.addLayout(result_header)
         self.calculator_display_controls = QWidget()
-        display_row = QHBoxLayout(self.calculator_display_controls)
+        display_row = FlowLayout(self.calculator_display_controls)
         display_row.setContentsMargins(0, 0, 0, 0)
         self.decimal_toggle = QPushButton("Decimal")
         self.decimal_toggle.setCheckable(True)
@@ -488,7 +485,6 @@ class MainWindow(QMainWindow):
             self.notation_choice.addItem(title, notation)
         self.notation_choice.currentIndexChanged.connect(self._refresh_decimal_display)
         display_row.addWidget(self.notation_choice)
-        display_row.addStretch()
         result_layout.addWidget(self.calculator_display_controls)
 
         # A read-only text view keeps even large exact fractions selectable and scrollable.
@@ -516,12 +512,11 @@ class MainWindow(QMainWindow):
         self.result_stack.addWidget(self.matrix_result_table)
         result_layout.addWidget(self.result_stack)
         self.matrix_result_actions = QWidget()
-        matrix_actions = QHBoxLayout(self.matrix_result_actions)
+        matrix_actions = FlowLayout(self.matrix_result_actions)
         matrix_actions.setContentsMargins(0, 0, 0, 0)
         self.matrix_result_shape = QLabel()
         self.matrix_result_shape.setObjectName("muted")
-        matrix_actions.addWidget(self.matrix_result_shape)
-        matrix_actions.addStretch()
+        matrix_actions.addWidget(self.matrix_result_shape, 1)
         self.matrix_copy_cells = QPushButton("Copy cells")
         self.matrix_copy_cells.clicked.connect(self._copy_matrix_cells)
         matrix_actions.addWidget(self.matrix_copy_cells)
