@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 10
     env:
       QT_QPA_PLATFORM: offscreen
-      QT_QPA_FONTDIR: 'C:\Windows\Fonts'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +29,9 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: Configure Windows Qt fonts
+        if: runner.os == 'Windows'
+        run: '"QT_QPA_FONTDIR=$env:WINDIR\Fonts" >> $env:GITHUB_ENV'
       - name: Install Linux Qt runtime libraries
         if: runner.os == 'Linux'
         run: |

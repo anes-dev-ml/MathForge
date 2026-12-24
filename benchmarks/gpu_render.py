@@ -3,17 +3,16 @@ import json
 from time import perf_counter
 
 import numpy as np
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QApplication
-
 import pyqtgraph.opengl as gl
-from OpenGL.GL import glGetString, GL_RENDERER, GL_VENDOR
+from OpenGL.GL import GL_RENDERER, GL_VENDOR, glGetString
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication
 
 DURATION = 15
 FRAME_INTERVAL_MS = 16
 
-class BenchmarkView(gl.GLViewWidget):
 
+class BenchmarkView(gl.GLViewWidget):
     def __init__(self):
         super().__init__()
 
@@ -54,11 +53,7 @@ def main():
     view.resize(1000, 700)
     view.setWindowTitle(f"MathForge GPU Test — {args.size}")
 
-    view.setCameraPosition(
-        distance=18,
-        elevation=27,
-        azimuth=-55
-    )
+    view.setCameraPosition(distance=18, elevation=27, azimuth=-55)
 
     x = np.linspace(-5, 5, args.size)
     y = np.linspace(-5, 5, args.size)
@@ -74,7 +69,7 @@ def main():
         shader=None,
         smooth=False,
         computeNormals=False,
-        showGrid=True
+        showGrid=True,
     )
 
     view.addItem(surface)
@@ -95,28 +90,20 @@ def main():
 
             result = {
                 "resolution": args.size,
-                "vertices": args.size ** 2,
+                "vertices": args.size**2,
                 "quadrilateral_cells": (args.size - 1) ** 2,
                 "duration_seconds": round(elapsed, 2),
                 "completed_frames": view.completed_frames,
                 "fps": round(view.completed_frames / elapsed, 2),
-                "average_paint_ms": (
-                    round(float(np.mean(times)), 2)
-                    if times else None
-                ),
-                "p95_paint_ms": (
-                    round(float(np.percentile(times, 95)), 2)
-                    if times else None
-                )
+                "average_paint_ms": (round(float(np.mean(times)), 2) if times else None),
+                "p95_paint_ms": (round(float(np.percentile(times, 95)), 2) if times else None),
             }
 
             print(json.dumps(result, indent=2))
             app.quit()
             return
 
-        view.setCameraPosition(
-            azimuth=-55 + elapsed * 30
-        )
+        view.setCameraPosition(azimuth=-55 + elapsed * 30)
 
     def start_benchmark():
         nonlocal start_time
