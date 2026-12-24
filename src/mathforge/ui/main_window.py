@@ -104,6 +104,17 @@ class WorkspaceDraft:
     cursor: int = 0
 
 
+class WorkbenchScrollContent(QWidget):
+    """Keep wrapped controls at their required height inside the scroll area."""
+
+    def heightForWidth(self, width: int) -> int:
+        preferred = super().heightForWidth(width)
+        layout = self.layout()
+        if layout is None:
+            return preferred
+        return max(preferred, layout.minimumHeightForWidth(width))
+
+
 class MainWindow(QMainWindow):
     """Own the main layout and coordinate the arithmetic use case."""
 
@@ -232,7 +243,7 @@ class MainWindow(QMainWindow):
             self.math_input_tools.resize_for_window(event.size().height())
 
     def _build_workspace(self) -> QWidget:
-        workspace = QWidget()
+        workspace = WorkbenchScrollContent()
         workspace.setObjectName("workspace")
         outer = QVBoxLayout(workspace)
         outer.setContentsMargins(24, 20, 24, 20)

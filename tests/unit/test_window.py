@@ -2621,7 +2621,8 @@ def test_long_solution_step_tokens_do_not_expand_compact_workspace(window):
     assert "\u200b" not in QApplication.clipboard().text()
 
 
-def test_compact_workbench_reflows_with_large_font_metrics(app):
+@pytest.mark.parametrize("point_size", [18, 22])
+def test_compact_workbench_reflows_with_large_font_metrics(app, point_size):
     from PySide6.QtGui import QFont
 
     from mathforge.application.calculator import CalculationOperation as Op
@@ -2629,14 +2630,15 @@ def test_compact_workbench_reflows_with_large_font_metrics(app):
     from mathforge.ui.flow_layout import FlowLayout
 
     original = app.font()
-    app.setFont(QFont("DejaVu Sans", 18))
+    app.setFont(QFont("DejaVu Sans", point_size))
     widget = MainWindow()
     try:
         widget.show()
         widget.resize(760, 480)
 
         def assert_fit():
-            app.processEvents()
+            # A workspace switch queues several nested Qt layout requests.
+            QTest.qWait(50)
             assert widget.workspace_scroll.horizontalScrollBar().maximum() == 0
             for flow in widget.workspace_scroll.widget().findChildren(FlowLayout):
                 items = [
