@@ -145,6 +145,26 @@ def test_workspace_default_ignores_optional_gpu_and_missing_import_falls_back(ap
         experimental.close()
 
 
+def test_gpu_driver_initialization_failure_uses_compatibility_renderer(app, monkeypatch):
+    import pytest
+
+    pytest.importorskip("pyqtgraph.opengl")
+    from mathforge.ui import gpu_surface_canvas
+
+    def fail():
+        raise AttributeError("Driver could not resolve OpenGL function")
+
+    monkeypatch.setattr(gpu_surface_canvas, "GpuSurfaceCanvas", fail)
+    workspace = SurfaceWorkspace(prefer_gpu=True)
+    try:
+        assert isinstance(workspace.canvas, SurfaceCanvas)
+        assert "GPU unavailable" in workspace.renderer_status.text()
+        assert "Driver could not resolve" in workspace.renderer_status.toolTip()
+        assert not workspace._gpu_active
+    finally:
+        workspace.close()
+
+
 def test_workspace_gpu_failure_preserves_surface_limits_and_worker_request(app):
     import pytest
 
@@ -170,7 +190,7 @@ def test_workspace_gpu_failure_preserves_surface_limits_and_worker_request(app):
         assert isinstance(workspace.canvas, SurfaceCanvas)
         assert workspace.canvas.mesh is mesh
         assert workspace.canvas.get_z_limits() == (-0.5, 0.5)
-        assert "Simulated OpenGL failure" in workspace.renderer_status.text()
+        assert "Simulated OpenGL failure" in workspace.renderer_status.toolTip()
         assert not workspace._gpu_active
         assert len(requests) == 1
         # A stale duplicate notification cannot replace the fallback again.

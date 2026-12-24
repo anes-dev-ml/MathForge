@@ -860,19 +860,24 @@ class SurfaceWorkspace(QWidget):
                 from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
 
                 canvas = GpuSurfaceCanvas()
-            except (ImportError, OSError, RuntimeError) as error:
-                self._show_renderer_status(f"Using Matplotlib: GPU unavailable ({error}).")
+            # Driver/plugin imports can fail with errors other than ImportError.
+            # This optional backend must never prevent the desktop from opening.
+            except Exception as error:
+                self._show_renderer_status(
+                    "GPU unavailable · using compatibility renderer", str(error)
+                )
             else:
                 self._gpu_active = True
                 canvas.rendering_failed.connect(
                     self._fallback_to_matplotlib, Qt.ConnectionType.QueuedConnection
                 )
-                self._show_renderer_status("Experimental GPU renderer · world-coordinate axes")
+                self._show_renderer_status("Hardware-accelerated 3D")
                 return canvas
         return SurfaceCanvas()
 
-    def _show_renderer_status(self, message: str):
+    def _show_renderer_status(self, message: str, detail: str = ""):
         self.renderer_status.setText(message)
+        self.renderer_status.setToolTip(detail)
         self.renderer_status.show()
 
     def _fallback_to_matplotlib(self, reason: str):
@@ -897,7 +902,7 @@ class SurfaceWorkspace(QWidget):
         else:
             self._refresh_differential_overlay()
         self._show_renderer_status(
-            f"Using Matplotlib: {reason} Camera reset; surfaces and Z limits retained."
+            "GPU rendering unavailable · camera reset; surfaces and Z limits retained.", reason
         )
 
     @staticmethod

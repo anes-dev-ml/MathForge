@@ -1,6 +1,6 @@
-"""Experimental Qt scene renderer for evaluating 2D rendering performance.
+"""Retained Qt raster renderer for interactive 2D plotting.
 
-Optional retained Qt raster canvas. The workspace owns mathematical requests;
+The default desktop 2D canvas. The workspace owns mathematical requests;
 this class owns geometry, view controls and interaction.
 """
 

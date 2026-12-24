@@ -2,7 +2,6 @@
 
 A Windows-first, fully offline mathematical workstation.
 
-**Version:** 1.0.0 — first Windows release.
 The desktop workstation supports rational arithmetic, symbolic polynomial
 operations, calculus, equation solving, linear algebra, interactive graphs, advanced mathematics and offline typeset results.
 
@@ -11,12 +10,11 @@ design direction, planned features, and contribution workflow.
 
 ## Install MathForge on Windows (64-bit)
 
-When the Windows release workflow succeeds, download the installer or portable
-ZIP from [Releases](https://github.com/anes-dev-ml/MathForge/releases). Before
-publication, the same files are available as the `MathForge-windows-x64`
-artifact in the successful Windows release Actions run.
+Download the latest published Windows installer or portable ZIP from
+[Releases](https://github.com/anes-dev-ml/MathForge/releases). The repository
+may contain newer features than the latest published build.
 
-- **Installer:** `MathForge-1.0.0-windows-x64-setup.exe`. Installs for the current
+- **Installer:** `MathForge-<version>-windows-x64-setup.exe`. Installs for the current
   user without administrator rights and adds a Start menu shortcut.
 - **Portable:** extract the entire ZIP, then run `MathForge.exe`. Keep the
   `_internal` and `worker` directories together with the executable.
@@ -54,9 +52,9 @@ The installed app does not use network services.
 - Examples: `1/3 + 1/6` → `1/2`, `0.1 + 0.2` → `3/10`,
   `(2/3)^-2` → `9/4`.
 - Invalid syntax, division by zero, and resource limits produce a visible error.
-  This phase deliberately rejects variables, calls, scientific notation,
-  implicit multiplication and non-integer exponents; later modules will add
-  richer mathematics.
+  The exact rational arithmetic engine rejects unsupported syntax; the
+  Scientific calculator routes supported functions, implicit multiplication
+  and non-integer powers to the symbolic worker.
 - Arithmetic limits: 512 input characters, 128 AST nodes, depth 32,
   64 literal digits, absolute integer exponent 128, and 4096-bit rational
   numerator/denominator. Powers use a conservative size estimate, so some
@@ -120,7 +118,7 @@ Open **Calculus** and select the operation with its relevant parameters.
   Cancel (or Escape) terminates a pending calculation. Editing any request
   field clears outdated output. No cloud, server or external TeX.
 
-### Solution steps (preview)
+### Solution steps
 
 After calculating an exact, supported conditional or supported numerical result,
 click **Show steps**.
@@ -169,7 +167,7 @@ Complex spectral expressions can exceed verification budgets. Large finite sums,
 complicated Taylor rules and some LU pivot patterns can exceed scope. Up to 64 bounded
 steps are generated, with at most 12 nesting levels. No model, internet or new dependencies.
 
-Benchmark the opt-in path separately:
+Benchmark step generation separately:
 
 ```powershell
 python benchmarks/math_workspaces.py --steps --frames 6
@@ -267,7 +265,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   respects both coordinate domains and reports underresolved intervals.
   Trace follows the nearest sampled path in two dimensions; it reports x/y,
   not the parameter t. Exact landmark and visual calculus tools skip these
-  curves for now. Parametric presets/history use preview document v5; V1
+  curves for now. Parametric presets/history use saved document v5; V1
   remains isolated.
 - Select **+ Polar** to insert `polar(3*cos(5*theta), 0, 2*pi)`.
   Enter one radial expression and two increasing angular bounds in radians;
@@ -276,7 +274,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   radial domain restrictions and negative radii. Polar paths share the
   Cartesian canvas, trace, parameter sliders, and independent angular
   interval; they do not yet provide a polar grid or polar calculus.
-  Preview document v6 stores polar paths alongside earlier graph types
+  Saved document v6 stores polar paths alongside earlier graph types
   without changing V1 storage.
 - Select **+ Piecewise** to insert `piece(x^2,x<0;x+1,x>=0)`.
   Use up to eight disjoint branches with one expression and one condition
@@ -288,7 +286,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   branch limits use open circles, included values use filled circles, and
   isolated values are supported. Intrinsic holes inside branches are
   sampled with gaps, but only explicit branch boundaries get markers.
-  Piecewise rows use preview document v7 and are not yet included in
+  Piecewise rows use saved document v7 and are not yet included in
   symbolic graph analysis or visual calculus.
 - Turn on **Trace** and drag along a curve to follow its approximate sampled
   coordinates. Trace never bridges missing segments. Ordinary drag pans.
@@ -345,7 +343,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   not on every animation frame.
   Saved presets/history retain visible evaluated expressions, colors and
   x/y limits, not hidden rows or parameter recipes. New relation or nondefault
-  y-bound presets use preview document v4; historical V1 readers stay independent.
+  y-bound presets use saved document v4; historical V1 readers stay independent.
 
 - The original function's continuity/domain guards are checked in the
   worker. Known disconnected components are drawn separately: `1/x`,
@@ -366,7 +364,7 @@ Try `sin(x)`, `y=2x+1`, `x^2+y^2=25`, or `y>2x+1`.
   evaluates expressions. The same cancellation, deadline and resource
   monitoring apply. No web view, server, or new package is required.
 
-### 3D graphing (preview)
+### 3D graphing
 
 Open **3D graphing** (3D in the compact sidebar). Enter up to four explicit, implicit or parametric
 real surfaces / spatial curves, e.g. `sin(x)*cos(y)`, `z=x^2-y^2`, `4` or
@@ -466,9 +464,8 @@ scaling whenever any non-height geometry is present.
 
 Constant powers within ±128 are supported. Variable coordinate powers,
 3D inequalities and general implicit/parametric symbolic calculus are deferred.
-The existing 2D workspace and its history remain separate. The GPU backend
-remains opt-in via `MATHFORGE_SURFACE_RENDERER=gpu` with the optional GPU extra;
-the normal raster backend and fallback remain available.
+The existing 2D workspace and its history remain separate. The hardware-accelerated OpenGL renderer is the desktop default;
+Matplotlib remains the compatibility fallback.
 
 ### Stronger real limits and L’Hôpital’s rule
 
@@ -551,8 +548,8 @@ server. The calculation worker does not open the database.
 - Preferences: enable/disable automatic history, remember window size, choose
   startup mathematical workspace. Save changes explicitly. Position and
   maximized state are not stored.
-- SQLite transactions protect each write and retention operation. The V2
-  preview uses schema 2 and independent saved-document versions; the original
+- SQLite transactions protect each write and retention operation. V2
+  uses schema 2 and independent saved-document versions; the original
   V1 schema 1 database is not modified. Unknown schemas and unrelated
   databases are refused rather than replaced.
 - If opening the database fails, the app visibly falls back to a temporary
@@ -564,9 +561,10 @@ server. The calculation worker does not open the database.
 
 ## Computation safety and recovery
 
-- Every symbolic calculation uses a fresh local process with one request and
-  one response. It cannot interfere with the next calculation's output.
-- The versioned JSON protocol (version 9) validates the exact request/result fields,
+- Symbolic calculations run in an isolated local process. Graph and surface
+  requests may reuse a bounded, supervised worker with framed, sequenced
+  requests and responses; unrelated symbolic work runs in a fresh process.
+- The versioned JSON protocol validates the exact request/result fields,
   enums, types, encoding and size. It rejects malformed messages, duplicate
   keys, unsupported versions and unknown fields. No pickle or raw code.
 - Transport budgets: 16 KiB request, 3 MiB response, 32 KiB stderr.
@@ -590,9 +588,8 @@ server. The calculation worker does not open the database.
   checks dimensions before rasterization.
 - `python -m mathforge --worker` dispatches the worker before loading Qt. Source workers use Python isolated
   mode to avoid accidental current-directory and PYTHONPATH imports.
-  Frozen-executable argument routing is prepared, but the actual Windows
-  installer, windowed executable stdio and worker packaging must be verified
-  during release engineering.
+  The Windows release gate verifies frozen GUI startup, worker communication,
+  and the installer before publication.
 - Regression tests exercise failed launches, crashes/nonzero exits, malformed
   responses, output floods, memory checks, cancellation, deadlines, shutdown,
   repeated jobs, UI responsiveness, and arithmetic compared with Python's
@@ -608,9 +605,9 @@ $env:QT_QPA_PLATFORM = "offscreen"
 Remove-Item Env:QT_QPA_PLATFORM
 ```
 
-Direct dependencies are pinned for this initial Python 3.12 baseline. A full
-transitive lock, offline installer and native Windows visual validation are
-future steps. Windows CI runs lint, formatting and desktop smoke tests when requested.
+Dependencies are pinned for Python 3.12; the Windows packaging environment pins
+transitive dependencies too. The release gate still requires native Windows
+visual validation. CI runs lint, formatting and tests on demand.
 
 ## Development workflow
 
@@ -629,13 +626,12 @@ installer checks. A manual build produces artifacts but never publishes a
 release. Pushing a matching version tag still triggers the release workflow.
 
 
-### V2 scientific calculator preview
+### Scientific, complex and programmer calculator
 
-Development builds now use a **separate** Qt application data identity
-(`MathForge V2 Preview`) and schema-2 preview database. The installed V1
-application and its schema-1 database are not changed. Existing V1 entries
-are not automatically imported; the copy-backed importer remains an explicit
-backend API until the library migration UI is implemented.
+V2 uses a separate schema-2 local database. The previous V2 data directory
+is retained for compatibility with existing V2 users. The public application
+name is MathForge. The V1 schema-1 database is not changed or automatically
+imported; a copy-backed V1 importer remains available as a backend API.
 
 Type a fraction or basic arithmetic as before. The calculator automatically
 routes scientific syntax (e.g. `2sin(π/6)`, `sqrt(2)`, `2^(1/2)`, `ln(e)`)
@@ -714,13 +710,13 @@ documents. No V1 database changes or new runtime dependencies are required.
 Implicit multiplication is also accepted in the algebra and calculus text
 editors (e.g. `2x+3x`, `3x^2`). Those editors pass canonical explicit
 multiplication to the unchanged V1 engines and save the canonical request.
-The graph, equation, matrix and advanced grammars have not yet been changed.
+Input rules are specific to each workspace; ambiguous expressions are rejected.
 Ambiguous concatenation such as `xy` or scientific-notation text `1e3`
 is rejected; use explicit multiplication or powers of ten.
 
 For graph renderer and sampling measurements, see [V2 graph benchmark](docs/V2_GRAPH_BENCHMARK.md).
 
-### Fast 2D graph renderer
+### Graph rendering
 
 The Qt raster renderer is the desktop startup default after the Windows
 interaction and performance QA. It does not require an OpenGL context.
@@ -734,21 +730,25 @@ python -m mathforge
 
 The graph toolbar identifies the renderer. The calculation worker, sampled
 geometry, parameters, analysis and visual calculus are shared with Matplotlib.
-The separate optional GPU dependency is still available for 3D.
+3D uses OpenGL with PyOpenGL included in the standard dependencies and
+Windows distribution. If the required imports or GPU context are unavailable,
+MathForge switches to the compatibility renderer without discarding sampled
+geometry or displayed Z limits.
 
-If you need the legacy 2D canvas, close the app and run:
+If you need either compatibility renderer, close the app and run:
 
 ```powershell
 $env:MATHFORGE_GRAPH_RENDERER = "matplotlib"
+$env:MATHFORGE_SURFACE_RENDERER = "matplotlib"
 python -m mathforge
 ```
 
-Remove the environment variable to restore the default. Missing imports or
+Remove either environment variable to restore its default. Missing imports or
 renderer initialization runtime errors fall back to Matplotlib with an
 explanatory message. The fast renderer has thinner non-antialiased lines;
-Matplotlib can still be quicker for trace-only workloads. The Windows release
-packaging gate checks both backends, and a release must pass that gate before
-distribution.
+Matplotlib can still be quicker for trace-only workloads. The Windows packaging gate checks both 2D backends, the bundled GPU imports,
+and the 3D compatibility canvas. Native GPU interaction needs a separate
+Windows visual check before release.
 
 With the fast renderer and **Live** enabled, graph sampling now includes a
 small offscreen margin. Ordinary pans reuse those samples instead of revealing

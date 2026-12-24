@@ -6,9 +6,10 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QGraphicsPathItem
 
-from mathforge.storage.local_store import PreviewStore
+from mathforge.storage.local_store import V2Store
 from mathforge.ui.main_window import MainWindow
 
 
@@ -34,11 +35,24 @@ def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True
     error = None
     failure_traceback = None
     try:
-        window = MainWindow(PreviewStore(":memory:"), prefer_fast_graph=prefer_fast_graph)
+        # Offscreen Qt cannot validate an actual GL context. Require the GPU
+        # backend to import (including in a frozen bundle), then test 3D
+        # mathematical correctness with the compatibility canvas.
+        from mathforge.ui.gpu_surface_canvas import GpuSurfaceCanvas
+
+        _require(issubclass(GpuSurfaceCanvas, QOpenGLWidget), "GPU renderer unavailable.")
+        checks.append("GPU renderer dependencies")
+        window = MainWindow(
+            V2Store(":memory:"), prefer_gpu=False, prefer_fast_graph=prefer_fast_graph
+        )
         window.show()
         app.processEvents()
         _require(not app.windowIcon().pixmap(32, 32).isNull(), "Application icon missing.")
         _require(bool(app.applicationVersion()), "Application version missing.")
+        _require(
+            app.applicationName() == "MathForge" and app.applicationDisplayName() == "MathForge",
+            "Application identity incorrect.",
+        )
         checks.append("startup and icon")
         window.expression_input.setText("1/3+1/6")
         window.calculate_button.click()
@@ -50,6 +64,28 @@ def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True
         _wait(app, lambda: window.copy_button.isEnabled())
         _require(window._result.text == "1", "Scientific worker result incorrect.")
         checks.append("scientific worker and implicit multiplication")
+
+        mode = window.calculator_mode_choice
+        mode.setCurrentIndex(mode.findData("complex"))
+        window.expression_input.setText("3+4i")
+        window.calculate_button.click()
+        _wait(app, lambda: window.copy_button.isEnabled())
+        _require(
+            window._result.text == "3 + 4*I" and "Magnitude: 5" in window.result_note.text(),
+            "Complex calculator result incorrect.",
+        )
+        checks.append("complex calculator and polar representation")
+        mode.setCurrentIndex(mode.findData("programmer"))
+        window.word_size_choice.setCurrentIndex(window.word_size_choice.findData(8))
+        window.expression_input.setText("0xFF")
+        window.calculate_button.click()
+        _wait(app, lambda: window.copy_button.isEnabled())
+        _require(
+            window._result.text == "-1" and "HEX: 0xFF" in window.result_note.text(),
+            "Programmer calculator result or base representation incorrect.",
+        )
+        checks.append("programmer calculator and word size")
+        mode.setCurrentIndex(mode.findData("scientific"))
 
         window.calculus_nav.click()
         window.operation_choice.setCurrentText("Limit (L’Hôpital)")

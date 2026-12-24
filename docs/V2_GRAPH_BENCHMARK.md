@@ -1,5 +1,10 @@
 # V2 graph accuracy and renderer baseline
 
+> Current startup policy: fast Qt raster 2D and GPU OpenGL 3D are enabled by
+> default on the desktop, with Matplotlib compatibility renderers. The entries
+> below are historical benchmark records and describe the policy at each milestone.
+
+
 ## Scope and decision
 
 PR 16 repairs the renderer-independent sampling contract. Keep Matplotlib as

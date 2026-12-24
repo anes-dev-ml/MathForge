@@ -2598,3 +2598,24 @@ def test_c3_programmer_profile_history_and_keypad(window):
     assert not window.calculator_mode_controls.isVisible()
     window.calculator_nav.click()
     assert window._result.text == "-1"
+
+
+def test_long_solution_step_tokens_do_not_expand_compact_workspace(window):
+    from mathforge.engine.steps.models import Derivation, Step
+
+    window.calculus_nav.click()
+    window.resize(760, 480)
+    value = "1234567890" * 40
+    explanation = f"Verified exact value: {value}"
+    note = f"Result: {value}"
+    window.step_viewer.show_derivation(
+        Derivation("complete", (Step("exact", "Exact value", explanation, "x^2", value),), note)
+    )
+    QApplication.processEvents()
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
+    assert window.step_viewer.explanation.text().replace("\u200b", "") == explanation
+    assert window.step_viewer.note.text().replace("\u200b", "") == note
+    window.step_viewer.copy.click()
+    assert explanation in QApplication.clipboard().text()
+    assert note in QApplication.clipboard().text()
+    assert "\u200b" not in QApplication.clipboard().text()

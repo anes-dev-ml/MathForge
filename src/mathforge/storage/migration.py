@@ -15,8 +15,8 @@ from mathforge.storage.local_store import (
     PREVIEW_SCHEMA_VERSION,
     SCHEMA_VERSION,
     LocalStore,
-    PreviewStore,
     StorageError,
+    V2Store,
 )
 
 MAX_DATABASE_BYTES = 64 * 1024 * 1024
@@ -49,7 +49,7 @@ def import_v1_database(source: Path, destination: Path) -> ImportReport:
             _snapshot(source, snapshot)
             report = _migrate(snapshot)
             # Verify using the actual preview reader before publishing.
-            preview = PreviewStore(snapshot)
+            preview = V2Store(snapshot)
             try:
                 if len(preview.entries("history")) != report.history:
                     raise StorageError("History count changed during migration.")

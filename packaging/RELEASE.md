@@ -1,10 +1,10 @@
-# MathForge 1.0.0 — Windows release
+# MathForge — Windows release
 
-The first desktop distribution targets 64-bit Windows 10/11. The installer
+The desktop distribution targets 64-bit Windows 10/11. The installer
 requires no administrator privileges. The portable distribution is a folder,
 not a single executable: both bundles contain the Python runtime and libraries.
-User data is still stored locally in Qt's AppLocalDataLocation; portable does
-not mean that history travels with the ZIP.
+User data remains in the per-user V2 data directory (including data created
+by earlier V2 builds); portable does not mean that history travels with the ZIP.
 
 ## Architecture
 
@@ -31,7 +31,10 @@ Setup and the hosted runner image can change; this is not a bit-reproducible
 build. The build tests the actual executable with a separate temporary
 working directory and an in-memory database. The frozen GUI smoke test runs
 with both the default Qt raster 2D renderer and the Matplotlib fallback. A
-silent fallback when testing Qt raster is a release failure. Use `-TestInstaller` **only**
+silent fallback when testing Qt raster is a release failure. Both smoke runs
+require the bundled OpenGL backend to import and use the 3D compatibility
+canvas in headless Qt. Native Windows GPU rotation and fallback are separate
+manual release checks. Use `-TestInstaller` **only**
 on a disposable test VM or CI runner: Inno Setup registers an installation
 for the current user, and the test uninstalls it afterward.
 
@@ -44,7 +47,9 @@ for the current user, and the test uninstalls it afterward.
    SHA256SUMS.txt (PowerShell: `Get-FileHash -Algorithm SHA256 <file>`).
 3. On a clean Windows computer or VM without Python, use the app offline.
    Verify icon, DPI, Start menu, calculator, symbolic calculus, graph,
-   cancellation/recovery, history persistence and uninstall.
+   cancellation/recovery, history persistence and uninstall. Check GPU
+   rotation/zoom, then launch with MATHFORGE_SURFACE_RENDERER=matplotlib
+   and verify that the same geometries can be plotted.
 4. Before distributing publicly, review upstream licensing and source
    distribution obligations. The generated notices are a starting point, not
    a complete license compliance audit.
@@ -53,8 +58,12 @@ for the current user, and the test uninstalls it afterward.
 ```powershell
 git switch main
 git pull --ff-only
-git tag -a v1.0.0 -m "MathForge 1.0.0"
-git push origin v1.0.0
+# Confirm pyproject.toml has the intended new release version first.
+$version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+$tag = "v$version"
+if (git tag --list $tag) { throw "Release tag already exists; do not retag" }
+git tag -a $tag -m "MathForge $version"
+git push origin $tag
 ```
 
 The tag build verifies the package version, reruns the release checks, then
@@ -69,4 +78,5 @@ PR builds never publish. Tag only after the clean-machine review.
   can be rejected, time out or remain unevaluated. No universal CAS guarantees.
 - The installer preserves the existing local database. Back up important
   history before changing versions.
-- Existing source-development mode remains supported.
+- The native GPU path depends on the system graphics driver. A compatibility
+  renderer is available if OpenGL cannot initialize.

@@ -361,19 +361,21 @@ class GraphWorkspace(QWidget):
         canvas_layout.setContentsMargins(0, 0, 0, 0)
         canvas_layout.setSpacing(5)
         renderer_message = ""
+        renderer_detail = ""
         if prefer_fast:
             try:
                 from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
 
                 self.canvas = PyQtGraphPreview(fast=True)
                 self._buffer_navigation = True
-                renderer_message = "Fast 2D renderer · Qt raster"
-            except (ImportError, RuntimeError) as error:
+                renderer_message = "Fast 2D rendering"
+            except (ImportError, OSError, RuntimeError) as error:
                 self.canvas = GraphCanvas()
-                renderer_message = f"Using Matplotlib: fast renderer unavailable ({error})."
+                renderer_message = "Fast renderer unavailable · using compatibility renderer"
+                renderer_detail = str(error)
         else:
             self.canvas = GraphCanvas()
-            renderer_message = "Matplotlib 2D renderer"
+            renderer_message = "2D compatibility rendering"
         # Legacy Matplotlib inspection attributes; workspace logic uses get_view.
         self.axes = getattr(self.canvas, "axes", None)
         self.figure = getattr(self.canvas, "figure", None)
@@ -408,6 +410,7 @@ class GraphWorkspace(QWidget):
         self.renderer_status.setObjectName("muted")
         self.renderer_status.setTextFormat(Qt.TextFormat.PlainText)
         self.renderer_status.setWordWrap(True)
+        self.renderer_status.setToolTip(renderer_detail)
         self.renderer_status.setVisible(bool(renderer_message))
         canvas_layout.addWidget(self.renderer_status)
 
