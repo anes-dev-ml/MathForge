@@ -52,6 +52,7 @@ Copy-Item -Recurse "build\worker-dist\MathForgeWorker" "dist\MathForge\worker"
 # Include dependency metadata and license files available in installed wheels.
 Invoke-Checked $Python @("packaging\collect-notices.py", "dist\MathForge\THIRD_PARTY")
 Copy-Item "README.md" "dist\MathForge\README.md"
+Copy-Item "CHANGELOG.md" "dist\MathForge\CHANGELOG.md"
 & $Python -m pip freeze --exclude-editable | Set-Content "dist\MathForge\BUILD-DEPENDENCIES.txt" -Encoding utf8
 if ($LASTEXITCODE -ne 0) { throw "pip freeze failed" }
 

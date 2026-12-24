@@ -86,7 +86,7 @@ def test_packaging_verifier_exposes_failed_gui_report(monkeypatch, tmp_path, cap
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, b"", b"")
     )
     with pytest.raises(RuntimeError, match="Math rendering failed"):
-        verifier["verify_gui"](tmp_path / "MathForge.exe", report, "1.0.0", {})
+        verifier["verify_gui"](tmp_path / "MathForge.exe", report, version("mathforge"), {})
     assert "Math rendering failed" in capsys.readouterr().out
 
 

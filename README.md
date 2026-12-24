@@ -2,6 +2,8 @@
 
 A Windows-first, fully offline mathematical workstation.
 
+See the [changelog](CHANGELOG.md) for version-specific changes.
+
 The desktop workstation supports rational arithmetic, symbolic polynomial
 operations, calculus, equation solving, linear algebra, interactive graphs, advanced mathematics and offline typeset results.
 
