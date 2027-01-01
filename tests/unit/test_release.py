@@ -2,13 +2,59 @@
 
 import json
 import os
+import runpy
+import shutil
 import subprocess
 import sys
+import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 from PIL import Image
+
+
+def test_release_dependency_pins_match_project():
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    release_lines = (root / "requirements/windows-release.txt").read_text(encoding="utf-8")
+    release = {
+        line.strip()
+        for line in release_lines.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    expected = (
+        project["build-system"]["requires"]
+        + project["project"]["dependencies"]
+        + project["project"]["optional-dependencies"]["dev"]
+    )
+    missing = set(expected) - release
+    assert not missing, f"Project dependency pins missing from the Windows release: {missing}"
+
+
+def test_packaging_verifier_checks_bundled_docs(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    verifier = runpy.run_path(str(root / "packaging/verify-windows.py"))
+    for relative in (
+        "LICENSE",
+        "README.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "docs/USAGE.md",
+        "docs/BENCHMARKS.md",
+        "packaging/RELEASE.md",
+    ):
+        destination = tmp_path / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / relative, destination)
+    verifier["verify_bundled_docs"](tmp_path)
+    usage = tmp_path / "docs/USAGE.md"
+    usage.unlink()
+    with pytest.raises(RuntimeError, match="docs/USAGE.md"):
+        verifier["verify_bundled_docs"](tmp_path)
+    usage.write_text("incorrect content", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="docs/USAGE.md"):
+        verifier["verify_bundled_docs"](tmp_path)
 
 
 def test_application_icon_has_windows_sizes():
@@ -77,10 +123,6 @@ def test_smoke_reports_startup_errors(monkeypatch, tmp_path):
 
 
 def test_packaging_verifier_exposes_failed_gui_report(monkeypatch, tmp_path, capsys):
-    import runpy
-
-    import pytest
-
     verifier = runpy.run_path(
         str(Path(__file__).resolve().parents[2] / "packaging/verify-windows.py")
     )

@@ -18,13 +18,27 @@ from mathforge.application.protocol import (
 )
 
 
+def verify_bundled_docs(bundle: Path) -> None:
+    """Ensure the bundled README links and project license survive packaging."""
+    root = Path(__file__).resolve().parents[1]
+    for relative in (
+        "LICENSE",
+        "README.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "docs/USAGE.md",
+        "docs/BENCHMARKS.md",
+        "packaging/RELEASE.md",
+    ):
+        actual = bundle / relative
+        if not actual.is_file() or actual.read_bytes() != (root / relative).read_bytes():
+            raise RuntimeError(f"Windows distribution is missing or has modified {relative}.")
+
+
 def main() -> None:
     bundle = Path(sys.argv[1]).resolve()
     version = sys.argv[2]
-    license_file = bundle / "LICENSE"
-    source_license = Path(__file__).resolve().parents[1] / "LICENSE"
-    if not license_file.is_file() or license_file.read_bytes() != source_license.read_bytes():
-        raise RuntimeError("The Windows distribution must contain the MathForge license.")
+    verify_bundled_docs(bundle)
     executable = bundle / "MathForge.exe"
     worker = bundle / "worker" / "MathForgeWorker.exe"
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
