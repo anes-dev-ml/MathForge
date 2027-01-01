@@ -21,6 +21,10 @@ from mathforge.application.protocol import (
 def main() -> None:
     bundle = Path(sys.argv[1]).resolve()
     version = sys.argv[2]
+    license_file = bundle / "LICENSE"
+    source_license = Path(__file__).resolve().parents[1] / "LICENSE"
+    if not license_file.is_file() or license_file.read_bytes() != source_license.read_bytes():
+        raise RuntimeError("The Windows distribution must contain the MathForge license.")
     executable = bundle / "MathForge.exe"
     worker = bundle / "worker" / "MathForgeWorker.exe"
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
