@@ -48,7 +48,7 @@ for the current user, and the test uninstalls it afterward.
 
 ## Review and publish
 
-1. Open the Windows release workflow for the release PR. Wait for tests,
+1. Run the Windows release workflow manually for the reviewed commit. Wait for tests,
    packaging, frozen GUI and worker smoke tests, installer installation,
    installed GUI/worker smoke tests, and uninstall to pass.
 2. Download the Actions artifact within 14 days (the workflow's retention period).
@@ -59,12 +59,15 @@ for the current user, and the test uninstalls it afterward.
    cancellation/recovery, history persistence and uninstall. Check GPU
    rotation/zoom, then launch with MATHFORGE_SURFACE_RENDERER=matplotlib
    and verify that the same geometries can be plotted.
-4. Before distributing binaries, provide the corresponding source for the exact
-   release, including build scripts, and meet the source and notice obligations
-   of the bundled components (especially Qt/PySide6). Provide clear directions
-   to the source alongside the downloads. MathForge is GPL-3.0-only; third-party
-   components retain their own licenses. Generated notices alone do not establish
-   compliance.
+4. Before distributing binaries, inspect the actual frozen artifact. Confirm
+   the licenses and notices for the Python runtime, bundled wheels, native
+   libraries, Qt plugins and fonts. Some wheels omit license files; retrieve
+   missing notices from the corresponding upstream releases. Include the
+   applicable license texts, acknowledgements and any required notices in the
+   distribution. For Qt/PySide6, provide access to the exact corresponding
+   source (including any downstream patches and build/installation information),
+   and preserve users' ability to replace the LGPL libraries. The generated
+   THIRD_PARTY index is a starting point, not a compliance certificate.
 5. Merge the reviewed PR into main. Then deliberately tag the merged commit:
 
 ```powershell
@@ -79,8 +82,12 @@ git push origin $tag
 ```
 
 The tag build verifies the package version, reruns the release checks, then
-creates the GitHub release with the installer, portable ZIP and checksums.
-PR builds never publish. Tag only after the clean-machine review.
+creates a **draft** GitHub release with the installer, portable ZIP and checksums.
+Manual builds never publish. Before making the draft public, verify its artifacts
+and provide clear access to the exact corresponding source, including MathForge's
+build scripts and any source required for bundled components. Do not publish the
+draft until the notice and source checks are complete. Tag only after the
+clean-machine review.
 
 ## Known limitations
 

@@ -132,7 +132,7 @@ def production_canvas_benchmark(frames, *, factory=None, overlays=False):
             "environment": {
                 "platform": platform.platform(),
                 "python": platform.python_version(),
-                "qt": importlib.metadata.version("PySide6"),
+                "qt": importlib.metadata.version("PySide6_Essentials"),
                 "matplotlib": importlib.metadata.version("matplotlib"),
                 "numpy": np.__version__,
                 "qt_platform": QApplication.platformName(),
@@ -495,7 +495,7 @@ def main():
             "processor": platform.processor(),
             "logical_cpus": os.cpu_count(),
             "python": platform.python_version(),
-            "qt": importlib.metadata.version("PySide6"),
+            "qt": importlib.metadata.version("PySide6_Essentials"),
             "matplotlib": importlib.metadata.version("matplotlib"),
             "numpy": np.__version__,
             "pyqtgraph": pg.__version__ if pg else "not installed",
