@@ -25,6 +25,9 @@ def main() -> None:
     worker = bundle / "worker" / "MathForgeWorker.exe"
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
     env["QT_QPA_PLATFORM"] = "offscreen"
+    # Deliberately supply conflicting settings: both the frozen entry and the
+    # GUI supervisor must enforce the worker policy, not depend on the runner.
+    env.update(OPENBLAS_NUM_THREADS="16", OMP_NUM_THREADS="16")
     with tempfile.TemporaryDirectory(prefix="MathForge smoke ") as directory:
         report = Path(directory) / "report.json"
         cases = (
@@ -67,6 +70,7 @@ def main() -> None:
                 graph_functions=("sin(x)", "x^2+y^2=5"),
             ),
             CalculationRequest("sin(x)", CalculationOperation.GRAPH_DERIVATIVE),
+            CalculationRequest("sin(x)*cos(y)", CalculationOperation.SURFACE),
         )
         graph_response = subprocess.run(
             [str(worker), "--graph-worker"],
@@ -116,6 +120,13 @@ def verify_gui(executable: Path, report: Path, version: str, env: dict[str, str]
     print(json.dumps(result, indent=2), flush=True)
     if response.returncode != 0 or not result["ok"] or result.get("version") != version:
         raise RuntimeError(f"GUI smoke test failed (exit {response.returncode}): {result}")
+    memory = result["worker_memory"]
+    if (
+        not 0
+        < max(memory["peak_rss_bytes"], memory["peak_private_bytes"])
+        <= memory["budget_bytes"]
+    ):
+        raise RuntimeError(f"Invalid or excessive sampled worker memory: {memory}")
 
 
 if __name__ == "__main__":

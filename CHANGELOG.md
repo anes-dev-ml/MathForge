@@ -28,6 +28,8 @@ A major update to the offline mathematical workstation for Windows.
 
 ### Reliability and usability
 
+- Bounded native calculation threads to prevent Windows worker memory failures
+  on ordinary 2D and 3D plots.
 - Shared solution-step viewer with compact-window layout fixes.
 - Local history, favorites and presets, including calculator and graph contexts.
 - Preserved V2 data location and protection of existing V1 databases.

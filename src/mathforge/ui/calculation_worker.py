@@ -4,7 +4,16 @@ import sys
 from pathlib import Path
 
 import psutil
-from PySide6.QtCore import QElapsedTimer, QObject, QProcess, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QObject,
+    QProcess,
+    QProcessEnvironment,
+    Qt,
+    QTimer,
+    Signal,
+    Slot,
+)
 
 from mathforge.application.calculator import (
     CalculationOperation,
@@ -26,6 +35,7 @@ from mathforge.application.protocol import (
     encode_graph_frame,
     encode_request,
 )
+from mathforge.application.worker_environment import WORKER_THREAD_ENV
 
 DEFAULT_TIMEOUT_MS = 8000
 EXTENDED_TIMEOUT_MS = 20000
@@ -79,6 +89,8 @@ class CalculationWorker(QObject):
         self._configured_timeout_ms = timeout_ms
         self._timeout_ms = timeout_ms if timeout_ms is not None else DEFAULT_TIMEOUT_MS
         self._memory_bytes = memory_bytes
+        self._peak_rss_bytes = 0
+        self._peak_private_bytes = 0
         self._process: QProcess | None = None
         self._active = False
         self._reuse_graph = reuse_graph
@@ -106,6 +118,15 @@ class CalculationWorker(QObject):
     @property
     def busy(self) -> bool:
         return self._active
+
+    @property
+    def memory_diagnostics(self) -> dict[str, int]:
+        """Highest sampled worker memory values in this supervisor session."""
+        return {
+            "peak_rss_bytes": self._peak_rss_bytes,
+            "peak_private_bytes": self._peak_private_bytes,
+            "budget_bytes": self._memory_bytes,
+        }
 
     def start(self, request: CalculationRequest) -> bool:
         """Return False if busy/closed; accepted requests complete exactly once."""
@@ -164,6 +185,12 @@ class CalculationWorker(QObject):
         process.errorOccurred.connect(self._error_signal)
 
         executable, arguments = graph_worker_command() if persistent else worker_command()
+        # Set the policy before the bootloader or Python can import NumPy.
+        # Do not change the GUI's environment or inherit conflicting thread counts.
+        environment = QProcessEnvironment.systemEnvironment()
+        for name, value in WORKER_THREAD_ENV.items():
+            environment.insert(name, value)
+        process.setProcessEnvironment(environment)
         process.setProgram(executable)
         process.setArguments(arguments)
         process.start()
@@ -261,14 +288,21 @@ class CalculationWorker(QObject):
             return
         try:
             memory = psutil.Process(pid).memory_info()
-            used = max(memory.rss, getattr(memory, "private", 0))
+            private = getattr(memory, "private", 0)
+            self._peak_rss_bytes = max(self._peak_rss_bytes, memory.rss)
+            self._peak_private_bytes = max(self._peak_private_bytes, private)
+            used = max(memory.rss, private)
         except psutil.NoSuchProcess:
             return  # normal exit notification may be queued
         except (psutil.AccessDenied, OSError):
             self._stop(CalculationStatus.FAILED, "Unable to monitor worker memory.")
             return
         if used > self._memory_bytes:
-            self._stop(CalculationStatus.LIMIT, "Calculation exceeded the worker memory budget.")
+            self._stop(
+                CalculationStatus.LIMIT,
+                "Calculation exceeded the worker memory budget "
+                f"({used / 2**20:.1f} MiB used; {self._memory_bytes / 2**20:.1f} MiB allowed).",
+            )
 
     def cancel(self) -> None:
         if self._active:
