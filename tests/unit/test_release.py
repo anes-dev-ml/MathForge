@@ -70,6 +70,23 @@ def test_packaging_verifier_checks_bundled_docs(tmp_path):
         verifier["verify_bundled_docs"](tmp_path)
 
 
+def test_notice_index_tracks_installed_qt_versions(tmp_path):
+    from PySide6.QtCore import qVersion
+
+    root = Path(__file__).resolve().parents[2]
+    subprocess.run(
+        [sys.executable, str(root / "packaging/collect-notices.py"), str(tmp_path)],
+        check=True,
+        timeout=30,
+    )
+    index = (tmp_path / "INDEX.txt").read_text(encoding="utf-8")
+    qt = qVersion()
+    series = ".".join(qt.split(".")[:2])
+    assert f"/qt/{series}/{qt}/single/" in index
+    assert f"/pyside6/PySide6-{version('PySide6_Essentials')}-src/" in index
+    assert "pillow " in index.lower()
+
+
 def test_application_icon_has_windows_sizes():
     path = Path(__file__).resolve().parents[2] / "src/mathforge/assets/mathforge.ico"
     with Image.open(path) as icon:
