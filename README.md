@@ -2,6 +2,9 @@
 
 A Windows-first, fully offline mathematical workstation.
 
+Licensed under the [GNU General Public License v3.0 only](LICENSE) (GPL-3.0-only).
+Copyright (C) 2026–2027 MathForge contributors.
+
 See the [changelog](CHANGELOG.md) for version-specific changes.
 
 The desktop workstation supports rational arithmetic, symbolic polynomial

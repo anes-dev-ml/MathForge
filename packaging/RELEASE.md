@@ -14,6 +14,7 @@ by earlier V2 builds); portable does not mean that history travels with the ZIP.
   Workers force a single OpenBLAS/OpenMP thread before numerical imports to
   prevent CPU-count-dependent Windows startup memory allocations.
 - _internal directories: bundled dependencies, Qt plugins and fonts.
+- LICENSE: MathForge's GPL-3.0-only license.
 - THIRD_PARTY: package notices and available upstream license files.
 - BUILD-DEPENDENCIES.txt: actual build environment versions.
 
@@ -54,9 +55,12 @@ for the current user, and the test uninstalls it afterward.
    cancellation/recovery, history persistence and uninstall. Check GPU
    rotation/zoom, then launch with MATHFORGE_SURFACE_RENDERER=matplotlib
    and verify that the same geometries can be plotted.
-4. Before distributing publicly, review upstream licensing and source
-   distribution obligations. The generated notices are a starting point, not
-   a complete license compliance audit.
+4. Before distributing binaries, provide the corresponding source for the exact
+   release, including build scripts, and meet the source and notice obligations
+   of the bundled components (especially Qt/PySide6). Provide clear directions
+   to the source alongside the downloads. MathForge is GPL-3.0-only; third-party
+   components retain their own licenses. Generated notices alone do not establish
+   compliance.
 5. Merge the reviewed PR into main. Then deliberately tag the merged commit:
 
 ```powershell
