@@ -49,11 +49,12 @@ python benchmarks/graph_render.py --navigation-latency --frames 12
 python benchmarks/graph_render.py --sampling-only --frames 7
 python benchmarks/graph_render.py --navigation-buffer --frames 12
 python benchmarks/gpu_surface_preview.py --size 129 --extra-expression "4" --extra-expression "sqrt(9-x^2-y^2)"
+python benchmarks/matplotlib_render.py
 python benchmarks/math_workspaces.py --frames 6
 python benchmarks/math_workspaces.py --steps --frames 6
 ```
 
-Repeat the GPU preview at size 257 if the hardware supports it. Use a native graphical session for GPU measurements. For comparisons, record CPU/GPU, OS, dependency versions, display scaling, workload, frame count and percentile statistics. Offscreen Linux timings and native Windows timings are not interchangeable.
+The Matplotlib 3D script measures compatibility-canvas draws in a separate workload; do not compare its draw count directly with GPU frame swaps. Repeat the GPU preview at size 257 if the hardware supports it. Use a native graphical session for GPU measurements. For comparisons, record CPU/GPU, OS, dependency versions, display scaling, workload, frame count and percentile statistics. Offscreen Linux timings and native Windows timings are not interchangeable.
 
 The original milestone logs and detailed acceptance notes remain in Git history. To inspect them:
 

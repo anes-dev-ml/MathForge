@@ -1,7 +1,7 @@
 """Reproducible source-mode graph sampling and renderer benchmark.
 
 Run with QT_QPA_PLATFORM=offscreen on Linux or on a desktop session on Windows.
-PyQtGraph comparison is optional (install the GPU extra to include it).
+PyQtGraph is included in the standard project dependencies.
 No benchmark timing assertions enter unit tests.
 """
 
@@ -419,11 +419,11 @@ def main():
         try:
             from mathforge.ui.pyqtgraph_graph_preview import PyQtGraphPreview
         except ImportError:
-            parser.error('Install the optional GPU extra: python -m pip install -e ".[gpu]"')
+            parser.error("Cannot import the Qt raster renderer; check the project installation.")
         if args.candidate_preview:
             view = PyQtGraphPreview(fast=True)
             view.resize(WIDTH, HEIGHT)
-            view.setWindowTitle("MathForge — experimental 2D renderer (fast raster)")
+            view.setWindowTitle("MathForge — fast Qt raster renderer")
             for key, series in enumerate(
                 sample_graph(
                     ("sin(x)", "cos(x)", "1/x", "x^2+y^2<=4", "piece(x^2,x<0;x-1,x>=0)"),
