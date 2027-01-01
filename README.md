@@ -4,6 +4,8 @@ MathForge is an offline desktop mathematics application for Windows. It combines
 
 It uses Python, PySide6, SymPy and NumPy. No account or internet connection is required to use the installed application.
 
+![Hardware-accelerated 3D graph of a radial cosine surface](docs/screenshots/graphing-3d.webp)
+
 ## Features
 
 - **Calculator:** exact and decimal results, scientific functions, complex numbers, programmer arithmetic and memory registers.
@@ -14,6 +16,16 @@ It uses Python, PySide6, SymPy and NumPy. No account or internet connection is r
 - **3D graphing:** explicit and implicit surfaces, parametric surfaces and spatial curves, sections and surface calculus.
 - **Advanced mathematics:** series, vectors, statistics, probability, interpolation and numerical methods.
 - **Local library:** searchable history, favorites, saved presets and preferences.
+
+## Screenshots
+
+| 2D graphing | Scientific calculator |
+| --- | --- |
+| ![Explicit and implicit curves with detected graph landmarks](docs/screenshots/graphing-2d.webp) | ![Scientific calculation with exact and decimal results](docs/screenshots/calculator.webp) |
+
+| Differentiation | Integration |
+| --- | --- |
+| ![Symbolic derivative with a product-rule solution step](docs/screenshots/differentiation.webp) | ![Symbolic antiderivative with an integration-by-parts solution step](docs/screenshots/integration.webp) |
 
 ## Install on Windows
 

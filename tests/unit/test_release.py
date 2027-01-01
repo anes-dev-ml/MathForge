@@ -42,12 +42,25 @@ def test_packaging_verifier_checks_bundled_docs(tmp_path):
         "CONTRIBUTING.md",
         "docs/USAGE.md",
         "docs/BENCHMARKS.md",
+        "docs/screenshots/graphing-3d.webp",
+        "docs/screenshots/graphing-2d.webp",
+        "docs/screenshots/calculator.webp",
+        "docs/screenshots/differentiation.webp",
+        "docs/screenshots/integration.webp",
         "packaging/RELEASE.md",
     ):
         destination = tmp_path / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / relative, destination)
     verifier["verify_bundled_docs"](tmp_path)
+    screenshot = tmp_path / "docs/screenshots/graphing-3d.webp"
+    screenshot.unlink()
+    with pytest.raises(RuntimeError, match="docs/screenshots/graphing-3d.webp"):
+        verifier["verify_bundled_docs"](tmp_path)
+    screenshot.write_bytes(b"incorrect image")
+    with pytest.raises(RuntimeError, match="docs/screenshots/graphing-3d.webp"):
+        verifier["verify_bundled_docs"](tmp_path)
+    shutil.copy2(root / "docs/screenshots/graphing-3d.webp", screenshot)
     usage = tmp_path / "docs/USAGE.md"
     usage.unlink()
     with pytest.raises(RuntimeError, match="docs/USAGE.md"):

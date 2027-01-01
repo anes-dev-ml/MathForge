@@ -57,6 +57,8 @@ Copy-Item "CHANGELOG.md" "dist\MathForge\CHANGELOG.md"
 Copy-Item "CONTRIBUTING.md" "dist\MathForge\CONTRIBUTING.md"
 New-Item -ItemType Directory -Force "dist\MathForge\docs", "dist\MathForge\packaging" | Out-Null
 Copy-Item "docs\USAGE.md", "docs\BENCHMARKS.md" "dist\MathForge\docs"
+New-Item -ItemType Directory -Force "dist\MathForge\docs\screenshots" | Out-Null
+Copy-Item "docs\screenshots\*.webp" "dist\MathForge\docs\screenshots"
 Copy-Item "packaging\RELEASE.md" "dist\MathForge\packaging\RELEASE.md"
 & $Python -m pip freeze --exclude-editable | Set-Content "dist\MathForge\BUILD-DEPENDENCIES.txt" -Encoding utf8
 if ($LASTEXITCODE -ne 0) { throw "pip freeze failed" }
