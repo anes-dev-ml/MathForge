@@ -50,7 +50,8 @@ for the current user, and the test uninstalls it afterward.
 1. Open the Windows release workflow for the release PR. Wait for tests,
    packaging, frozen GUI and worker smoke tests, installer installation,
    installed GUI/worker smoke tests, and uninstall to pass.
-2. Download the Actions artifact. Unzip it and verify both archives against
+2. Download the Actions artifact within 14 days (the workflow's retention period).
+   Unzip it and verify both archives against
    SHA256SUMS.txt (PowerShell: `Get-FileHash -Algorithm SHA256 <file>`).
 3. On a clean Windows computer or VM without Python, use the app offline.
    Verify icon, DPI, Start menu, calculator, symbolic calculus, graph,
