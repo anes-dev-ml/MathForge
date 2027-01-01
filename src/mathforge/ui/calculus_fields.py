@@ -5,18 +5,19 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from mathforge.application.calculator import CalculationOperation as Op
 from mathforge.application.calculator import CalculationRequest
 from mathforge.engine.functions import VARIABLES
+from mathforge.ui.flow_layout import FlowLayout
 
 OPERATIONS = (
     ("Derivative", Op.DERIVATIVE, "Differentiate symbolically, up to order 10.", "x*exp(x^2)"),
@@ -68,11 +69,11 @@ class CalculusFields(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(9)
-        choices = QGridLayout()
+        choices = FlowLayout()
         choices.setSpacing(6)
         self.group = QButtonGroup(self)
         self.buttons = {}
-        for i, (label, operation, description, _) in enumerate(OPERATIONS):
+        for label, operation, description, _ in OPERATIONS:
             button = QPushButton(label)
             button.setObjectName("algebraOperation")
             button.setCheckable(True)
@@ -82,8 +83,7 @@ class CalculusFields(QFrame):
             )
             self.group.addButton(button)
             self.buttons[operation] = button
-            choices.addWidget(button, i // 4, i % 4)
-            choices.setColumnStretch(i % 4, 1)
+            choices.addWidget(button, 1)
         outer.addLayout(choices)
         self.description = QLabel()
         self.description.setObjectName("muted")
@@ -98,9 +98,7 @@ class CalculusFields(QFrame):
         example_row.addStretch()
         outer.addLayout(example_row)
 
-        layout = QGridLayout()
-        layout.setHorizontalSpacing(12)
-        layout.setVerticalSpacing(6)
+        layout = FlowLayout(spacing=12)
         outer.addLayout(layout)
         self.variable = QComboBox()
         self.variable.addItems(VARIABLES)
@@ -114,22 +112,27 @@ class CalculusFields(QFrame):
             self.direction.addItem(title, value)
 
         self._labels = {}
-        for widget, title, column in (
-            (self.variable, "Variable (real)", 0),
-            (self.order, "Derivative order", 1),
-            (self.lower, "Lower bound", 1),
-            (self.upper, "Upper bound", 2),
-            (self.point, "Approach point", 1),
-            (self.direction, "Direction", 2),
+        self._fields = {}
+        for widget, title in (
+            (self.variable, "Variable (real)"),
+            (self.order, "Derivative order"),
+            (self.lower, "Lower bound"),
+            (self.upper, "Upper bound"),
+            (self.point, "Approach point"),
+            (self.direction, "Direction"),
         ):
+            field = QWidget()
+            pair = QVBoxLayout(field)
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.setSpacing(6)
             label = QLabel(title)
             label.setBuddy(widget)
             widget.setAccessibleName(title)
             self._labels[widget] = label
-            layout.addWidget(label, 0, column)
-            layout.addWidget(widget, 1, column)
-        for column in range(3):
-            layout.setColumnStretch(column, 1)
+            self._fields[widget] = field
+            pair.addWidget(label)
+            pair.addWidget(widget)
+            layout.addWidget(field, 1)
         self.variable.currentIndexChanged.connect(lambda _value: self.changed.emit())
         self.order.valueChanged.connect(lambda _value: self.changed.emit())
         self.lower.textChanged.connect(lambda _value: self.changed.emit())
@@ -172,9 +175,8 @@ class CalculusFields(QFrame):
         self.point.setPlaceholderText(
             "e.g. 0, pi/2" if operation is Op.DERIVATIVE_AT else "e.g. 0, pi/2, oo"
         )
-        for widget, label in self._labels.items():
-            widget.setVisible(widget in visible)
-            label.setVisible(widget in visible)
+        for widget, field in self._fields.items():
+            field.setVisible(widget in visible)
 
     def has_required_inputs(self, operation: Op) -> bool:
         if operation in INTEGRALS:

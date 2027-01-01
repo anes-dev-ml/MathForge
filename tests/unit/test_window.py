@@ -2619,3 +2619,66 @@ def test_long_solution_step_tokens_do_not_expand_compact_workspace(window):
     assert explanation in QApplication.clipboard().text()
     assert note in QApplication.clipboard().text()
     assert "\u200b" not in QApplication.clipboard().text()
+
+
+@pytest.mark.parametrize("point_size", [18, 22])
+def test_compact_workbench_reflows_with_large_font_metrics(app, point_size):
+    from PySide6.QtGui import QFont
+
+    from mathforge.application.calculator import CalculationOperation as Op
+    from mathforge.engine.steps.models import Derivation, Step
+    from mathforge.ui.flow_layout import FlowLayout
+
+    original = app.font()
+    app.setFont(QFont("DejaVu Sans", point_size))
+    widget = MainWindow()
+    try:
+        widget.show()
+        widget.resize(760, 480)
+
+        def assert_fit():
+            # A workspace switch queues several nested Qt layout requests.
+            QTest.qWait(50)
+            assert widget.workspace_scroll.horizontalScrollBar().maximum() == 0
+            for flow in widget.workspace_scroll.widget().findChildren(FlowLayout):
+                items = [
+                    flow.itemAt(i)
+                    for i in range(flow.count())
+                    if flow.itemAt(i).widget().isVisible()
+                ]
+                for i, item in enumerate(items):
+                    assert flow.parentWidget().rect().contains(item.geometry())
+                    if not flow.geometry().isEmpty():
+                        assert flow.geometry().contains(item.geometry())
+                    assert all(
+                        not item.geometry().intersects(other.geometry()) for other in items[i + 1 :]
+                    )
+
+        assert_fit()
+        for mode in ("complex", "programmer", "scientific"):
+            _choose_calculator_mode(widget, mode)
+            assert_fit()
+        widget.algebra_nav.click()
+        widget.algebra_fields.buttons[Op.SUBSTITUTE].click()
+        assert_fit()
+        widget.calculus_nav.click()
+        widget.calculus_fields.buttons[Op.LIMIT].click()
+        widget.step_viewer.show_derivation(
+            Derivation(
+                "complete",
+                (Step("exact", "Exact result", "Value: " + "1234567890" * 40, "x^2", "x^2"),),
+            )
+        )
+        assert_fit()
+        widget.matrices_nav.click()
+        widget.matrix_picker.buttons[Op.MATRIX_POWER].click()
+        assert_fit()
+        widget.advanced_nav.click()
+        widget.advanced_fields.buttons[Op.VECTOR_PROJECT].click()
+        assert_fit()
+        widget.equations_nav.click()
+        assert_fit()
+    finally:
+        widget.close()
+        app.setFont(original)
+        app.processEvents()

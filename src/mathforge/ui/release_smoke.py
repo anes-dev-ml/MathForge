@@ -34,6 +34,7 @@ def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True
     checks = []
     error = None
     failure_traceback = None
+    worker_memory = None
     try:
         # Offscreen Qt cannot validate an actual GL context. Require the GPU
         # backend to import (including in a frozen bundle), then test 3D
@@ -303,6 +304,7 @@ def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True
         failure_traceback = traceback.format_exc()
     finally:
         if window is not None:
+            worker_memory = window._worker.memory_diagnostics
             window.close()
     report.write_text(
         json.dumps(
@@ -312,6 +314,7 @@ def run_smoke(app: QApplication, report: Path, *, prefer_fast_graph: bool = True
                 "checks": checks,
                 "error": error,
                 "traceback": failure_traceback,
+                "worker_memory": worker_memory,
             },
             indent=2,
         ),

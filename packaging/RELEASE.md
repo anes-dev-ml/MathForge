@@ -11,6 +11,8 @@ by earlier V2 builds); portable does not mean that history travels with the ZIP.
 - MathForge.exe: windowed Qt application.
 - worker/MathForgeWorker.exe: console bootloader with private stdin/stdout
   pipes. Existing QProcess timeout, memory limit and cancellation apply.
+  Workers force a single OpenBLAS/OpenMP thread before numerical imports to
+  prevent CPU-count-dependent Windows startup memory allocations.
 - _internal directories: bundled dependencies, Qt plugins and fonts.
 - THIRD_PARTY: package notices and available upstream license files.
 - BUILD-DEPENDENCIES.txt: actual build environment versions.
@@ -34,7 +36,9 @@ with both the default Qt raster 2D renderer and the Matplotlib fallback. A
 silent fallback when testing Qt raster is a release failure. Both smoke runs
 require the bundled OpenGL backend to import and use the 3D compatibility
 canvas in headless Qt. Native Windows GPU rotation and fallback are separate
-manual release checks. Use `-TestInstaller` **only**
+manual release checks. Smoke checks deliberately supply conflicting BLAS
+thread settings and report peak sampled RSS, private committed memory and
+the worker budget. Use `-TestInstaller` **only**
 on a disposable test VM or CI runner: Inno Setup registers an installation
 for the current user, and the test uninstalls it afterward.
 

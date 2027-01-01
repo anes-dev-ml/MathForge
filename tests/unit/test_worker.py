@@ -426,3 +426,114 @@ def test_graph_worker_dispatch_commands(monkeypatch):
     )
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert module.graph_worker_command() == (module.worker_command()[0], ["--graph-worker"])
+
+
+def test_child_thread_policy_and_graph_surface_recovery(app, monkeypatch):
+    """Inherit ordinary env, override BLAS threads before the child imports anything."""
+    import os
+
+    from mathforge.application.calculator import CalculationOperation, calculate
+
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "16")
+    monkeypatch.setenv("OMP_NUM_THREADS", "12")
+    monkeypatch.setenv("MATHFORGE_TEST_INHERIT", "yes")
+    program = (
+        "import os,sys; "
+        "assert os.environ['OPENBLAS_NUM_THREADS'] == '1'; "
+        "assert os.environ['OMP_NUM_THREADS'] == '1'; "
+        "assert os.environ['MATHFORGE_TEST_INHERIT'] == 'yes'; "
+        "from mathforge.application.worker import main; "
+        "raise SystemExit(main())"
+    )
+    inject(monkeypatch, program)
+    inject_graph(
+        monkeypatch,
+        program.replace("raise SystemExit", "sys.argv.append('--graph-worker'); raise SystemExit"),
+    )
+    worker = CalculationWorker(reuse_graph=True)
+    results = []
+    worker.finished.connect(results.append)
+    requests = (
+        graph_request(),
+        CalculationRequest("sin(x)*cos(y)", CalculationOperation.SURFACE, surface_size=257),
+        CalculationRequest("2+3"),
+    )
+    try:
+        for index, request in enumerate(requests, 1):
+            assert worker.start(request)
+            wait_for_result(results, index)
+            assert results[-1] == calculate(request)
+            if index == 1:
+                child = worker._process
+                assert child is not None
+            elif index == 2:
+                assert worker._process is child
+        memory = worker.memory_diagnostics
+        assert 0 < memory["peak_rss_bytes"] <= memory["budget_bytes"]
+        assert memory["peak_private_bytes"] <= memory["budget_bytes"]
+        assert os.environ["OPENBLAS_NUM_THREADS"] == "16"
+        assert os.environ["OMP_NUM_THREADS"] == "12"
+    finally:
+        worker.shutdown()
+
+
+def test_windows_private_commit_still_enforces_memory_limit(app, monkeypatch):
+    from types import SimpleNamespace
+
+    budget = module.DEFAULT_MEMORY_BYTES
+    rss = 70 * 2**20
+    private = 400 * 2**20
+    monkeypatch.setattr(
+        module.psutil,
+        "Process",
+        lambda pid: SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=rss, private=private)),
+    )
+    inject(monkeypatch, "import time; time.sleep(3)")
+    worker = CalculationWorker()
+    results = []
+    worker.finished.connect(results.append)
+    try:
+        assert worker.start(CalculationRequest("1"))
+        wait_for_result(results)
+        assert results[0].status is Status.LIMIT
+        assert "400.0 MiB" in results[0].text
+        assert "384.0 MiB" in results[0].text
+        assert worker.memory_diagnostics == {
+            "peak_rss_bytes": rss,
+            "peak_private_bytes": private,
+            "budget_bytes": budget,
+        }
+    finally:
+        worker.shutdown()
+
+
+def test_direct_worker_configures_threads_before_numpy_import(monkeypatch):
+    import subprocess
+
+    from mathforge.application.protocol import decode_result, encode_request
+
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "16")
+    monkeypatch.setenv("OMP_NUM_THREADS", "12")
+    program = """
+import builtins
+import os
+import sys
+from mathforge.application.worker import main
+assert 'numpy' not in sys.modules
+original_import = builtins.__import__
+def checked_import(name, *args, **kwargs):
+    if name == 'numpy' or name.startswith('numpy.'):
+        assert os.environ['OPENBLAS_NUM_THREADS'] == '1'
+        assert os.environ['OMP_NUM_THREADS'] == '1'
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = checked_import
+raise SystemExit(main())
+"""
+    process = subprocess.run(
+        [sys.executable, "-I", "-c", program],
+        input=encode_request(CalculationRequest("2+3")),
+        capture_output=True,
+        timeout=20,
+        check=True,
+    )
+    assert decode_result(process.stdout).text == "5"

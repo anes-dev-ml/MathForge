@@ -19,6 +19,7 @@ from mathforge.application.calculator import CalculationOperation as Op
 from mathforge.application.calculator import CalculationRequest
 from mathforge.engine.advanced import PARAMETER_OPERATIONS
 from mathforge.engine.functions import VARIABLES
+from mathforge.ui.flow_layout import FlowLayout
 
 # Stable combo labels retain compatibility with saved operation identifiers and tests.
 GROUPS = (
@@ -222,13 +223,12 @@ class AdvancedFields(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(9)
-        categories = QHBoxLayout()
+        categories = FlowLayout()
         self.categories = QButtonGroup(self)
         self.category_buttons = []
         self.buttons = {}
         self.groups = []
         self.operation_group = QButtonGroup(self)
-        self._wide = False
         self._operation = Op.TAYLOR
         self._secondary_drafts = {}
         for category, operations in GROUPS:
@@ -242,9 +242,9 @@ class AdvancedFields(QFrame):
                 lambda _checked=False, op=operations[0][2]: self.operation_requested.emit(op.value)
             )
             panel = QWidget()
-            grid = QGridLayout(panel)
+            grid = FlowLayout(panel)
             grid.setContentsMargins(0, 0, 0, 0)
-            for i, (_, label, op, _, description) in enumerate(operations):
+            for _, label, op, _, description in operations:
                 action = QPushButton(label)
                 action.setObjectName("algebraOperation")
                 action.setCheckable(True)
@@ -256,8 +256,7 @@ class AdvancedFields(QFrame):
                         operation.value
                     )
                 )
-                grid.addWidget(action, i // 3, i % 3)
-                grid.setColumnStretch(i % 3, 1)
+                grid.addWidget(action, 1)
             self.groups.append(panel)
         layout.addLayout(categories)
         for panel in self.groups:
@@ -314,23 +313,6 @@ class AdvancedFields(QFrame):
         for field in (self.point, self.lower, self.upper):
             field.textChanged.connect(lambda _: self.changed.emit())
         self.configure(Op.TAYLOR)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        wide = event.size().width() >= 950
-        if wide == self._wide:
-            return
-        self._wide = wide
-        for panel, (_, operations) in zip(self.groups, GROUPS, strict=True):
-            grid = panel.layout()
-            for col in range(4):
-                grid.setColumnStretch(col, 0)
-            columns = 4 if wide else 3
-            for i, (_, _, op, _, _) in enumerate(operations):
-                action = self.buttons[op]
-                grid.removeWidget(action)
-                grid.addWidget(action, i // columns, i % columns)
-                grid.setColumnStretch(i % columns, 1)
 
     def configure(self, operation: Op) -> None:
         if operation != self._operation:

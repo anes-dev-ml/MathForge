@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from mathforge.engine.steps.models import Derivation
+from mathforge.ui.flow_layout import FlowLayout
 from mathforge.ui.math_renderer import render_math
 
 
@@ -36,11 +36,10 @@ class StepViewer(QFrame):
         self._rendered_index = -1
         self._has_formula = False
         layout = QVBoxLayout(self)
-        controls = QHBoxLayout()
+        controls = FlowLayout()
         title = QLabel("Solution steps")
         title.setObjectName("fieldLabel")
         controls.addWidget(title)
-        controls.addStretch()
         self.level = QComboBox()
         self.level.addItems(["Detailed", "Concise"])
         self.level.setAccessibleName("Explanation detail")
@@ -66,13 +65,17 @@ class StepViewer(QFrame):
         self.content = QWidget()
         body = QVBoxLayout(self.content)
         body.setContentsMargins(0, 0, 0, 0)
-        nav = QHBoxLayout()
+        nav = FlowLayout()
         self.previous = QPushButton("Previous")
         self.previous.clicked.connect(
             lambda: self.selector.setCurrentIndex(self.selector.currentIndex() - 1)
         )
         self.selector = QComboBox()
         self.selector.setAccessibleName("Select solution step")
+        self.selector.setMinimumContentsLength(10)
+        self.selector.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         self.selector.currentIndexChanged.connect(self._refresh)
         self.next = QPushButton("Next")
         self.next.clicked.connect(
@@ -91,6 +94,8 @@ class StepViewer(QFrame):
         self.formula_scroll = QScrollArea()
         self.formula_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.formula_scroll.setWidgetResizable(True)
+        self.formula_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.formula_scroll.setMinimumWidth(0)
         self.formula_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.formula_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.formula_scroll.setWidget(self.formula)
@@ -157,7 +162,9 @@ class StepViewer(QFrame):
                     ceil(pixmap.deviceIndependentSize().height()),
                 )
                 self.formula_scroll.setFixedHeight(
-                    ceil(pixmap.deviceIndependentSize().height()) + 24
+                    ceil(pixmap.deviceIndependentSize().height())
+                    + self.formula_scroll.horizontalScrollBar().sizeHint().height()
+                    + 4
                 )
             self.text.setPlainText(step.text)
             lines = max(1, len(step.text.splitlines()))

@@ -28,7 +28,12 @@ def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path, render
     process = subprocess.run(
         [sys.executable, "-m", "mathforge", "--smoke-test", str(report)],
         cwd=tmp_path,
-        env={**os.environ, "MATHFORGE_GRAPH_RENDERER": renderer},
+        env={
+            **os.environ,
+            "MATHFORGE_GRAPH_RENDERER": renderer,
+            "OPENBLAS_NUM_THREADS": "16",
+            "OMP_NUM_THREADS": "16",
+        },
         capture_output=True,
         timeout=100,
     )
@@ -37,6 +42,8 @@ def test_release_smoke_uses_source_worker_and_temporary_storage(tmp_path, render
     assert data["ok"]
     assert data["version"] == version("mathforge")
     assert len(data["checks"]) == 18
+    memory = data["worker_memory"]
+    assert 0 < max(memory["peak_rss_bytes"], memory["peak_private_bytes"]) <= memory["budget_bytes"]
     assert "GPU renderer dependencies" in data["checks"]
     assert "complex calculator and polar representation" in data["checks"]
     assert "programmer calculator and word size" in data["checks"]
@@ -86,7 +93,7 @@ def test_packaging_verifier_exposes_failed_gui_report(monkeypatch, tmp_path, cap
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, b"", b"")
     )
     with pytest.raises(RuntimeError, match="Math rendering failed"):
-        verifier["verify_gui"](tmp_path / "MathForge.exe", report, "1.0.0", {})
+        verifier["verify_gui"](tmp_path / "MathForge.exe", report, version("mathforge"), {})
     assert "Math rendering failed" in capsys.readouterr().out
 
 
