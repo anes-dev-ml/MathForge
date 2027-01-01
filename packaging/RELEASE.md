@@ -15,7 +15,8 @@ by earlier V2 builds); portable does not mean that history travels with the ZIP.
   prevent CPU-count-dependent Windows startup memory allocations.
 - _internal directories: bundled dependencies, Qt plugins and fonts.
 - LICENSE: MathForge's GPL-3.0-only license.
-- README, usage guide, benchmarks, contributing guide, changelog and release guide.
+- README, screenshots, usage guide, benchmarks, contributing guide, changelog
+  and release guide.
   Their relative layout is preserved in both distributions.
 - THIRD_PARTY: package notices and available upstream license files.
 - BUILD-DEPENDENCIES.txt: actual build environment versions.

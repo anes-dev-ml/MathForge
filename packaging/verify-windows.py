@@ -28,6 +28,11 @@ def verify_bundled_docs(bundle: Path) -> None:
         "CONTRIBUTING.md",
         "docs/USAGE.md",
         "docs/BENCHMARKS.md",
+        "docs/screenshots/graphing-3d.webp",
+        "docs/screenshots/graphing-2d.webp",
+        "docs/screenshots/calculator.webp",
+        "docs/screenshots/differentiation.webp",
+        "docs/screenshots/integration.webp",
         "packaging/RELEASE.md",
     ):
         actual = bundle / relative
