@@ -1,7 +1,9 @@
 name: MathForge CI
 
 on:
-  # Run on demand; Windows remains available for platform validation.
+  pull_request:
+    branches: [main]
+  # Windows and private-repository validation remain on demand.
   workflow_dispatch:
     inputs:
       runner:
@@ -16,14 +18,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.runner || 'ubuntu-latest' }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ${{ inputs.runner }}
+    # Preserve manual compute usage while the repository is private.
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.private == false
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

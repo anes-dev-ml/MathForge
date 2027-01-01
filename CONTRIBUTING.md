@@ -48,6 +48,8 @@ Remove-Item Env:QT_QPA_PLATFORM, Env:QT_QPA_FONTDIR
 - Describe what changed and how you tested it. Include actual screenshots for visual changes.
 - Do not claim a GUI or packaging check passed unless it was run.
 
-GitHub Actions **MathForge CI** is manual, with Linux and Windows runner options. Use native Windows validation for desktop or graphics changes. See [release instructions](packaging/RELEASE.md) for packaging checks; do not push a release tag during ordinary development.
+GitHub Actions **MathForge CI** runs Linux lint, formatting and tests on pull requests to `main` when the repository is public. In private mode, checks remain manual. Linux and Windows are available on demand from the Actions tab. First-time contributors may need a maintainer to approve a workflow run.
+
+Use native Windows validation for desktop or graphics changes. See [release instructions](packaging/RELEASE.md) for packaging checks; do not push a release tag during ordinary development.
 
 Contributions to MathForge are made under the project's [GPL-3.0-only license](LICENSE).
